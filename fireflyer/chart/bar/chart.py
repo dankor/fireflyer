@@ -4,6 +4,7 @@ from pathlib import Path
 import jinja2
 import polars as pl
 
+from fireflyer import dictionaries
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
 from fireflyer.params import (
@@ -153,19 +154,38 @@ NO_DATE_LABEL = "(no date)"
 _X_LABEL = "__x_label__"
 _Y_LABEL = "__y_label__"
 _TOTAL = "__total__"
+_X_NAME = "__x_name__"
+_X_UNKNOWN = "__x_unknown__"
 _BUCKET = "__bucket__"
 _BUCKET_END = "__bucket_end__"
 
 
-def _label_expr(column: str, grain) -> pl.Expr:
+def _relabel(bars: list[dict], legend: list[dict], dx, dy) -> None:
+    """Names for ids, in place: the axis labels and tooltips of a dictionary's
+    `x`, the series of a dictionary's `y` — the keys (and so the click tokens)
+    stay the ids. Each relabelled item says whether it's Unknown."""
+    for b in bars:
+        if dx is not None:
+            b["label"], b["is_unknown"] = dictionaries.shown(b["label"], dx)
+        for s in b["segments"]:
+            if dx is not None:
+                s["x_label"], s["x_unknown"] = dictionaries.shown(s["x_label"], dx)
+            if dy is not None:
+                s["label"], s["is_unknown"] = dictionaries.shown(s["label"], dy)
+    for row in legend if dy is not None else ():
+        row["label"], row["is_unknown"] = dictionaries.shown(row["label"], dy)
+
+
+def _label_expr(column: str, grain, null: str = "") -> pl.Expr:
     """Axis label for each bucket, as a Polars expression so hundreds of them
     are formatted in one vectorized pass instead of a Python `strftime` per row:
     `2026-06-01`, `2026-06`, `2026 Q2`, `2026`. Quarters have no strftime code,
     so they're composed from the year and quarter parts. A non-temporal axis
-    just stringifies. Nulls become NO_DATE_LABEL (temporal) or blank."""
+    just stringifies. Nulls become NO_DATE_LABEL (temporal) or `null` (blank;
+    a dictionary's column passes `filters.NULL`, its Unknown)."""
     col = pl.col(column)
     if grain is None:
-        return col.cast(pl.String).fill_null("")
+        return col.cast(pl.String).fill_null(null)
     name, _, fmt, _ = grain
     if name == "quarter":
         label = (
@@ -623,6 +643,10 @@ class Bar:
         grain_options = _grain_options(chosen, grain, ctx.get("emitter"))
 
         calcs, key = self._resolve_calc()
+        # The dictionaries behind `x` and `y`, if any: their keys stay ids, and
+        # their null group (Unknown) is `NULL`, which a click selects.
+        dicts = getattr(self, "_dicts", None) or {}
+        dx, dy = dicts.get(self.x), dicts.get(self.y) if self.y else None
         # `"_"` is the synthetic key for an inline/standalone calc with no real
         # name — blank it so the tooltip shows the value, not "_".
         calc = calcs.get(key)
@@ -640,11 +664,11 @@ class Bar:
             .drop_nulls(calcs_mod.VALUE)
             .filter(pl.col(calcs_mod.VALUE) != 0)
             .with_columns(
-                _label_expr(self.x, chosen).alias(_X_LABEL),
+                _label_expr(self.x, chosen, filters_mod.NULL if dx else "").alias(_X_LABEL),
                 # One synthetic, unnamed series when there's no `y`, so the
                 # stacking machinery below runs unchanged with a single layer.
                 (
-                    pl.col(self.y).cast(pl.String).fill_null("")
+                    pl.col(self.y).cast(pl.String).fill_null(filters_mod.NULL if dy else "")
                     if self.y
                     else pl.lit("")
                 ).alias(_Y_LABEL),
@@ -667,8 +691,16 @@ class Bar:
             by_x = by_x.with_columns(
                 pl.col(_BUCKET).dt.offset_by(chosen[1]).alias(_BUCKET_END)
             )
+        # Ties are broken by what the bar says: a dictionary's name, not its id,
+        # with Unknown after the names.
+        ties = _X_LABEL
+        if dx is not None:
+            by_x = by_x.with_columns(dictionaries.is_unknown_expr(_X_LABEL, dx).alias(_X_UNKNOWN),
+                                     dictionaries.names_expr(_X_LABEL, dx).alias(_X_NAME))
+            ties = [_X_UNKNOWN, _X_NAME, _X_LABEL]
+        tie_list = ties if isinstance(ties, list) else [ties]
         if self.top > 0 and by_x.height > self.top:
-            by_x = by_x.sort([_TOTAL, _X_LABEL], descending=[True, False]).head(self.top)
+            by_x = by_x.sort([_TOTAL, *tie_list], descending=[True] + [False] * len(tie_list)).head(self.top)
             # Narrow the rows too, so legend totals and the y-scale describe the
             # bars that are actually drawn.
             counts = counts.filter(
@@ -677,7 +709,7 @@ class Bar:
         by_x = (
             by_x.sort(_BUCKET, nulls_last=True)
             if chosen
-            else by_x.sort([_TOTAL, _X_LABEL], descending=[True, False])
+            else by_x.sort([_TOTAL, *tie_list], descending=[True] + [False] * len(tie_list))
         )
         all_x = by_x[_X_LABEL].to_list()
 
@@ -719,7 +751,7 @@ class Bar:
 
         max_total = max(by_x[_TOTAL].to_list(), default=1) or 1
 
-        active = set(ctx.get("active") or ())
+        active = dictionaries.active_keys(ctx.get("active"), dicts, self.y)
         # Whole tokens, not values: a segment's token names both its dimensions,
         # so matching on the y value alone would light that series in *every*
         # bucket rather than the one cell that was clicked.
@@ -790,6 +822,7 @@ class Bar:
         # More series than fit a row are reached with a pager rather than a
         # scrollbar; every series is still drawn in the bars, so paging only
         # hides legend rows.
+        _relabel(bars, legend, dx, dy)
         legend_nav = _legend_nav(len(legend), legend_page, emitter, refresh)
         if legend_nav:
             start = legend_nav["page"] * LEGEND_PAGE_SIZE

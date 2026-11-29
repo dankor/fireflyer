@@ -111,6 +111,50 @@ a file. Keep it small (tens of rows is plenty to show a chart working) and give
 the columns realistic names and values. An inline name shadows a managed one, so
 avoid reusing an existing dataset's name unless the user means to override it.
 
+Column names are letters, digits and `_`, starting with a letter or `_` — no
+spaces, no dots. This holds for an inline CSV header and a column calc's key.
+
+## Dictionaries
+
+A **dictionary** is a dataset that gives each item an `id`, a `name` and other
+columns — its **levels** (for example `region`, `country`). Every column is
+text. It is listed with `(dictionary)` after its name. A column of another
+dataset can hold a dictionary's ids: it is listed as `dict(<dictionary>)`.
+
+- A chart on such a column (a pie's `column`, a bar's `x`/`y`, a table's
+  `columns`) shows the dictionary's **names**, not the ids, sorted by name. An
+  id the dictionary doesn't have shows as one item, **Unknown**.
+- A filter on it keeps **ids**: `{column: city, op: in, values: ['1', '7']}`.
+  The value `null` selects Unknown. A filter can also choose a **level**:
+  `{column: city.region, op: in, values: [West]}` keeps the rows whose city is
+  in that region. Only filters take a level — a chart's `x`, `y` or `column`
+  takes the column itself (`city`), never `city.region`.
+- In a calc's formula the column gives the id (`{agg: dcount, formula: city}`
+  counts distinct cities).
+
+To make a column of a dictionary's ids yourself — inline data, or a managed
+dataset whose column already holds the ids — write a column calc whose whole
+formula is `lookup(<dictionary>, <column of ids>)`. Quote it when the calc is
+written inline as `{...}`, because of its comma:
+
+```
+calcs:
+  orders:
+    city: {formula: 'lookup(cities, city_id)'}
+datasets:
+  cities: |
+    id,name,region
+    1,Kyiv,East
+    2,Lviv,West
+  orders: |
+    city_id,amount
+    1,10
+    2,20
+```
+
+An inline dataset that a `lookup()` names is a dictionary: it must have an `id`
+column (each value once) and a `name` column.
+
 ## Chart types and their keys
 
 Charts no longer carry an aggregation — they reference a named **calc** (see Calcs below). A chart with no `calc` defaults to a row count.
@@ -280,7 +324,8 @@ def _datasets_block(datasets) -> str:
     lines = ["Available datasets (each column shown as name:type; no data):"]
     for d in datasets:
         cols = ", ".join(f"{c['name']}:{c['dtype']}" for c in d.get("columns", []))
-        lines.append(f"- {d['name']}: {cols or '(no columns)'}")
+        kind = " (dictionary)" if d.get("kind") == "dictionary" else ""
+        lines.append(f"- {d['name']}{kind}: {cols or '(no columns)'}")
     return "\n".join(lines)
 
 

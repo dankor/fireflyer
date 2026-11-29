@@ -1,0 +1,16 @@
+# The demo's orders, uploaded: each column typed as the dashboard reads it.
+# `channel` holds the ids of the `channels` dictionary; the dictionary scenes
+# switch it between `channel` and `lookup(channels, channel)`.
+columns:
+  id: id
+  day: str2dt(day, YYYY-MM-DD)
+  status: status
+  channel: channel
+  segment: segment
+  qty: to_number(qty)
+  unit_price: to_number(unit_price)
+  amount: to_number(amount)
+  lat: to_number(lat)
+  lng: to_number(lng)
+  gift: to_bool(gift)
+  tags: to_list(tags, ;)

@@ -36,7 +36,7 @@ from fireflyer import pg
 from fireflyer import groups
 from fireflyer.dashboard import Dashboard, DashboardError
 from fireflyer.datasets import Dataset, Version
-from fireflyer.params import COLUMN_TYPES, column_type, type_icon_svg
+from fireflyer.params import COLUMN_TYPES, DICT_KIND, column_type, type_icon_svg
 from fireflyer.web import assets
 from fireflyer.web import auth
 
@@ -1588,7 +1588,7 @@ def _upload_dialog(action: str, heading: str, ok_label: str, dialog_id: str, nam
     # brings a file (its description is edited from the dataset's title).
     name_rows = (
         '<label>Name</label><input name="name" autocomplete="off" required>'
-        '<label>Description</label><textarea name="description"></textarea>'
+        '<label>Description</label><textarea name="description"></textarea>' + _type_switch()
         if name_field else ""
     )
     return f"""
@@ -1613,6 +1613,24 @@ def _upload_dialog(action: str, heading: str, ok_label: str, dialog_id: str, nam
 </dialog>"""
 
 
+def _type_switch() -> str:
+    """A new dataset's type: regular, or a dictionary — checked as one before
+    it's kept (an `id` and a `name` column, each id there and unique)."""
+    buttons = "".join(
+        f'<button type="button" data-type="{t}" title="{title}" aria-label="{title}"'
+        f'{" class=active" if t == column_map.REGULAR else ""}>{icon}</button>'
+        for t, icon, title in (
+            (column_map.REGULAR, _icon("full"), "Regular dataset"),
+            (column_map.DICTIONARY, type_icon_svg(DICT_KIND), "Dictionary — an id and a name column, all text"),
+        )
+    )
+    return (
+        '<label>Type</label>'
+        f'<input type="hidden" name="type" value="{column_map.REGULAR}">'
+        f'<div class="ds-modes ds-type-switch ds-new-type" role="group" aria-label="Type">{buttons}</div>'
+    )
+
+
 def _new_dataset_dialog(base: str, sources: list[str] | None) -> str:
     """A new dataset: a name and a description, then a CSV file — or, for one
     who may connect (`sources`, the connections), a query on a database: the
@@ -1633,6 +1651,7 @@ def _new_dataset_dialog(base: str, sources: list[str] | None) -> str:
       <div class="ds-modes ds-kinds" role="group" aria-label="From">{kinds}</div></div>
     <label>Name</label><input name="name" autocomplete="off" required>
     <label>Description</label><textarea name="description"></textarea>
+    {_type_switch()}
     <div class="ds-kind" data-kind="csv">
       <label>CSV file</label>
       <input type="file" name="file" accept=".csv,text/csv" required>
@@ -1679,7 +1698,7 @@ def _dataset_row(ds: Dataset, authors: bool = True,
     row = ' class="is-inactive" title="Not shared with you"' if inactive else ""
     return (
         f"<tr{row}>"
-        f'<td>{name_cell(href, ds.name, ds.description)}</td>'
+        f'<td><div class="ds-named">{_type_mark(ds)}<div>{name_cell(href, ds.name, ds.description)}</div></div></td>'
         f'<td class="muted">{escape(group)}</td>'
         f'<td class="muted mono">{_version_cell(ds)}</td>'
         f'<td class="muted">{len(ds.columns) + len(ds.service)}</td>'
@@ -1743,18 +1762,22 @@ def render_datasets(
 # role has all of it: Full, which the fields' column picker offers first.
 
 
-def access_filter_row(f: dict, types: dict[str, str]) -> str:
-    """One of a role's filters, as a chart's filter panel lists it. Its parts
-    ride along as hidden inputs, which the save reads (`parse_filters`)."""
+def access_filter_row(f: dict, types: dict[str, str], dicts: dict | None = None) -> str:
+    """One of a role's filters, as a chart's filter panel lists it — names
+    for the ids of a dictionary's column (`dicts`: column -> `Dictionary`).
+    Its parts ride along as hidden inputs, which the save reads
+    (`parse_filters`): the ids, as the mapping keeps them."""
+    from fireflyer.dictionaries import values_text
     from fireflyer.params import FILTER_OPS, OP_WORDS, type_glyph
 
     filt = filters_mod.normalize([f])[0]
     column = escape(filt.column, quote=True)
-    vals = escape(filt.values_text, quote=True)
+    vals = escape(values_text(filt, dicts or {}), quote=True)
     hidden = (
         f'<input type="hidden" name="filter_column" value="{column}">'
         f'<input type="hidden" name="filter_op" value="{filt.op}">'
-        + "".join(f'<input type="hidden" name="filter_value" value="{escape(str(v), quote=True)}">'
+        + "".join(f'<input type="hidden" name="filter_value"'
+                  f' value="{escape(filters_mod.NULL if v is None else str(v), quote=True)}">'
                   for v in filt.values)
     )
     return (
@@ -2282,9 +2305,12 @@ def render_dataset_detail(
     ref: str = "",
     refresh: bool = False,
     sources: list[str] | None = None,
+    facts: list[tuple[str, str]] | None = None,
 ) -> str:
     """Group `group`'s dataset `ds`. `used_by`: (href, label) of the dashboards
     in its own group that read it — while there are any it can't be removed;
+    `facts`: those of the datasets whose `lookup()` names it, a dictionary —
+    which hold it the same way;
     `elsewhere`: those of other groups, which a removal turns into locks.
     `readonly`: someone else's — its columns and examples only, nothing to
     change, no service column, version history or permissions. `sources`:
@@ -2298,10 +2324,10 @@ def render_dataset_detail(
     # badge and opens the list of dashboards (open in a new tab) instead of
     # deleting; when nothing there uses it, it deletes — after saying which
     # other groups' dashboards lose it.
-    used_by = used_by or []
+    used_by = (used_by or []) + (facts or [])
     if used_by:
         trash = (
-            f'<button class="act act-danger" type="button" title="Used by {len(used_by)} dashboard(s)"'
+            f'<button class="act act-danger" type="button" title="Used by {len(used_by)} dashboard(s) or dataset(s)"'
             ' onclick="document.getElementById(\'usage-dialog\').showModal()">'
             f'{_icon("trash")}<span class="badge">{len(used_by)}</span></button>'
         )
@@ -2312,7 +2338,7 @@ def render_dataset_detail(
         usage_dialog = f"""
 <dialog id="usage-dialog">
   <form method="dialog" style="padding:22px">
-    <h3>Used by {len(used_by)} dashboard(s)</h3>
+    <h3>Used by {len(used_by)}</h3>
     <ul class="link-list">{links}</ul>
     <div class="dialog-actions"><button class="ok">Close</button></div>
   </form>
@@ -2361,7 +2387,7 @@ def render_dataset_detail(
         '<div class="topbar-lead">'
         + back_button(f"/datasets/{groups.url_name(group)}", "Back to datasets")
         + _column_modes()
-        + f'<div class="topbar-title" id="ds-title">{tname}{tabout}</div>'
+        + f'<div class="topbar-title" id="ds-title">{_type_mark(ds, button=True)}{tname}{tabout}</div>'
         + _history_menu(ds, versions, authors, group)
         + "</div>"
     )
@@ -2384,7 +2410,7 @@ def render_dataset_detail(
               if unreadable else _build_status(ds))
     body = f"""
   {status}
-  <section class="ds-columns" id="ds-columns" data-mode="view">{_columns_view(ds, mapping, versions, examples or {}, used_in or {})}</section>
+  <section class="ds-columns" id="ds-columns" data-mode="view">{_columns_view(ds, mapping, versions, examples or {}, used_in or {}, group=group)}</section>
   <div class="ds-toast" id="ds-toast" role="status" hidden></div>
   <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources)}</script>"""
     replace = _upload_dialog(f"{url}/replace", "Upload a new version", "Upload", "replace-dialog", False)
@@ -2421,7 +2447,7 @@ def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str
     )
     seen = Dataset(**{**ds.__dict__, "service": []})
     body = (f'<section class="ds-columns" id="ds-columns" data-mode="view">'
-            f"{_columns_view(seen, mapping, versions, examples, used_in, service=False)}</section>")
+            f"{_columns_view(seen, mapping, versions, examples, used_in, service=False, group=group)}</section>")
     return _shell(title, user_menu, "datasets", body, topbar_left=topbar_left, picker=group_label, detail=True)
 
 
@@ -2474,22 +2500,47 @@ def _service_mark() -> str:
             f'{_icon("service")}</span>')
 
 
-def _kinds(ds: Dataset) -> dict[str, tuple[str, str]]:
+def _kinds(ds: Dataset, group: str = groups.LOCAL_GROUP) -> dict[str, tuple[str, str]]:
     """Column name -> (icon, kind) from the built data: a column's type is what
     its formula gave (text, a number from to_number(), a date from str2dt(),
-    yes / no from to_bool(), a list from to_list())."""
+    yes / no from to_bool(), a list from to_list()). A column of a
+    dictionary's ids (`lookup()`) is a dictionary's: its icon links to it."""
     out = {}
     for c in ds.columns + ds.service:
         kind = column_type(c.dtype)
         out[c.name] = (_type_icon(c.dtype), COLUMN_TYPES[kind][1] if kind in COLUMN_TYPES else c.dtype)
+    for column, ref in ds.lookups.items():
+        where, name = groups.split(ref, group)
+        href = groups.dataset_url(where, name)
+        out[column] = (
+            f'<a class="type-icon" href="{escape(href, quote=True)}" title="Dictionary: {escape(ref)}">'
+            f'{type_icon_svg(DICT_KIND)}</a>',
+            COLUMN_TYPES[DICT_KIND][1],
+        )
     return out
 
 
+def _type_mark(ds: Dataset, button: bool = False) -> str:
+    """Before a dataset's name: its type's icon — a table for a regular one,
+    the book for a dictionary. On the dataset's page it's a `button`, as big
+    as a mode button beside it: in edit mode a click switches the type
+    (dataset-columns.js `paintType`); it's disabled in the other modes."""
+    dictionary = ds.kind == column_map.DICTIONARY
+    icon = type_icon_svg(DICT_KIND) if dictionary else _icon("full")
+    title = "Dictionary" if dictionary else "Regular dataset"
+    kind = " ds-dictionary" if dictionary else ""
+    if button:
+        return (f'<button type="button" class="ds-type-mark{kind}" id="ds-type-mark" disabled'
+                f' title="{title}" aria-label="{title}">{icon}</button>')
+    return f'<span class="ds-type-mark{kind}" title="{title}">{icon}</span>'
+
+
 def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: dict[str, list[str]],
-                  used_in: dict[str, list[tuple[str, str]]], service: bool = True) -> str:
+                  used_in: dict[str, list[tuple[str, str]]], service: bool = True,
+                  group: str = groups.LOCAL_GROUP) -> str:
     """`used_in`: column -> (href, label) of the dashboards reading it.
     `service`: whether service columns are shown (to its group, not others)."""
-    kinds = _kinds(ds)
+    kinds = _kinds(ds, group)
     rows = "".join(
         "<tr>"
         f"<td>{kinds.get(r.name, ('', ''))[0]}<span class=\"col-name\">{escape(r.name)}</span>"
@@ -2597,6 +2648,12 @@ def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dic
         "serviceIcon": _icon("service"),
         "databaseIcon": _icon("database"),
         "historyIcon": _icon("history"),
+        "regularIcon": _icon("full"),
+        "dictionaryIcon": type_icon_svg(DICT_KIND),
+        # `type: dictionary`: its row limit (None: a regular dataset), and the
+        # one a mapping that writes none has.
+        "dictionary": column_map.dictionary(mapping),
+        "defaultRowLimit": column_map.DEFAULT_ROW_LIMIT,
         # A query dataset's `source:` — edit mode shows its SQL; `connections`
         # (None: read-only) are what it may switch to.
         "source": column_map.source(mapping),
@@ -2606,7 +2663,7 @@ def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dic
         "usedIn": used_in,
         # Column name -> [icon, kind] from the built data (a column not built
         # yet — an unsaved edit — has none).
-        "kinds": _kinds(ds),
+        "kinds": _kinds(ds, group),
         "version": ds.version,
         "building": ds.building,
         "versions": [

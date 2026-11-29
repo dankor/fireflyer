@@ -56,6 +56,13 @@ def scan_chart(chart) -> pl.LazyFrame:
     from fireflyer.params import columns_read
 
     lf = scan(chart.dataset, chart._resolve, chart._calcs)
+    # A column of a dictionary's ids (set by the dashboard): the ids with no
+    # item become null, so they make one Unknown group (`dictionaries.py`).
+    dicts = getattr(chart, "_dicts", None)
+    if dicts:
+        from fireflyer.dictionaries import unknown_to_null
+
+        lf = unknown_to_null(lf, dicts)
     values = {p.name: getattr(chart, p.name, None) for p in chart.PARAMS}
     used = columns_read(chart.PARAMS, values, chart._calcs)
     if used is None:

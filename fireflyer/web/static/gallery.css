@@ -160,6 +160,18 @@ dialog textarea { resize:vertical; min-height:52px; }
 .ds-modes button svg { width:15px; height:15px; }
 .ds-modes button:hover { color:var(--text); }
 .ds-modes button.active { background:var(--accent); color:#fff; }
+/* Before the name: the dataset's type, a box the size of a mode button. On
+   the dataset's page it's a button: in edit mode a click switches the type. */
+.ds-type-mark { display:inline-flex; align-items:center; justify-content:center; flex:none;
+  width:27px; height:27px; margin:0 6px 0 0; padding:0; border:1px solid var(--border); border-radius:6px;
+  background:var(--panel); color:var(--muted); box-sizing:border-box; font:inherit; }
+.ds-type-mark svg { width:15px; height:15px; }
+button.ds-type-mark:disabled { cursor:default; opacity:1; }
+button.ds-type-mark:not(:disabled) { cursor:pointer; color:var(--text); }
+button.ds-type-mark:not(:disabled):hover { border-color:var(--accent); color:var(--accent); }
+/* A list row's name: the type's icon, then the name and its description. */
+.ds-named { display:flex; align-items:center; gap:4px; }
+.ds-named > div { flex:1; min-width:0; }
 /* The version chip, opening every version grouped by upload. */
 .ds-history { position:relative; }
 .ds-history summary { list-style:none; cursor:pointer; font:12px ui-monospace, Menlo, monospace;
@@ -335,6 +347,25 @@ a.ref:hover { border-color:var(--accent); color:var(--accent); }
   border-radius:4px; background:none; color:var(--muted); cursor:pointer; vertical-align:middle; }
 .col-service-toggle:hover { color:var(--text); border-color:var(--muted); }
 .col-service-toggle.active { color:var(--accent); border-color:var(--accent); }
+/* Edit mode: a dictionary's row limit, over the columns; the dialog's regular | dictionary switch. */
+.ds-type { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+.ds-type-switch button svg { display:block; }
+.ds-row-limit-wrap { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; }
+/* Its own ×10 / ÷10 arrows in place of the browser's ±1 spinner. */
+.ds-row-limit-box { position:relative; display:inline-flex; }
+.ds-row-limit-wrap input.ds-row-limit::-webkit-inner-spin-button,
+.ds-row-limit-wrap input.ds-row-limit::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+.ds-row-limit-wrap input.ds-row-limit { -moz-appearance:textfield; appearance:textfield; }
+.ds-row-limit-steps { position:absolute; top:2px; bottom:2px; right:2px; display:flex; flex-direction:column; }
+.ds-row-limit-steps button { flex:1; display:flex; align-items:center; justify-content:center; width:18px;
+  padding:0; border:0; border-radius:3px; background:none; color:var(--muted); cursor:pointer;
+  font-size:11px; line-height:1; }
+.ds-row-limit-steps button:hover { color:var(--text); background:var(--border); }
+.ds-row-limit-wrap input.ds-row-limit { width:9em; box-sizing:border-box; margin:0; padding:4px 24px 4px 8px;
+  border:1px solid var(--border); border-radius:4px; background:var(--panel); color:var(--text);
+  font:13px ui-monospace, Menlo, monospace; outline:0; }
+.ds-row-limit-wrap input.ds-row-limit:focus { border-color:var(--accent); }
+.ds-row-limit-wrap input.ds-row-limit.is-invalid { border-color:var(--danger); }
 /* A filter list's first row: uncheck it all — only while something's checked. */
 .ds-check-reset { display:flex; align-items:center; gap:8px; width:100%; padding:5px 8px; margin-bottom:2px;
   border:0; border-bottom:1px solid var(--border); border-radius:4px 4px 0 0; background:none;
@@ -447,6 +478,7 @@ dialog textarea.ff-sql { font:12.5px/1.5 ui-monospace, Menlo, monospace; white-s
 /* A new dataset: CSV | SQL, the fields of one. */
 .ds-kinds button { width:auto; padding:0 10px; font-size:12px; font-weight:600; }
 .ds-kind[hidden] { display:none; }
+.ds-new-type { display:inline-flex; width:auto; margin-bottom:12px; }
 /* A query dataset's SQL, a box under its columns in edit mode: the connection,
    then the query — fields as the dialogs have them. */
 .ds-sql { padding:12px; }

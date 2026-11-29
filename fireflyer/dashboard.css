@@ -1342,3 +1342,32 @@ body.fireflyer-resizing-col * {
   vertical-align: -2px;
 }
 .fireflyer-filter-panel .ff-type-glyph svg { width: 13px; height: 13px; }
+
+/* A dictionary column's levels (`city.region`), folded under it behind a +/−
+   at the end of the column's row (its height: the item's, 4px + 13px + 4px). */
+.fireflyer-filter-add .ff-colpick-group { position: relative; display: flex; flex-direction: column; }
+.fireflyer-filter-add .ff-colpick-group > .ff-colpick-item { padding-right: 30px; }
+.fireflyer-filter-add .ff-colpick-levels { display: flex; flex-direction: column; }
+.fireflyer-filter-add .ff-colpick-levels > summary {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 21px;
+  border-radius: 3px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+}
+.fireflyer-filter-add .ff-colpick-levels > summary:hover { background: rgba(255, 255, 255, 0.1); }
+.fireflyer-filter-add .ff-colpick-levels > summary::-webkit-details-marker { display: none; }
+.fireflyer-filter-add .ff-colpick-levels > summary::before { content: "+"; }
+.fireflyer-filter-add .ff-colpick-levels[open] > summary::before { content: "\2212"; }
+.fireflyer-filter-add .ff-colpick-level { padding-left: 22px; }
+/* Unknown in a value list: set apart from the names, as the charts show it. */
+.fireflyer-filter-add .ff-filter-choice .is-unknown { font-style: italic; }

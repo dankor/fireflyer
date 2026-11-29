@@ -1,0 +1,397 @@
+"""Dictionaries: a dataset with `type: dictionary` (an `id`, a `name`, its
+levels), and the columns of other datasets that hold its ids (`lookup()`).
+Charts show names for the ids, an id with no item is one Unknown item, and a
+filter keeps ids — or chooses a level (`city.region`)."""
+
+import re
+
+import polars as pl
+import pytest
+from starlette.datastructures import FormData
+from starlette.testclient import TestClient
+
+from fireflyer import calcs, column_map, config_edit, dictionaries
+from fireflyer import filters as filters_mod
+from fireflyer.dashboard import Dashboard, rename_column_refs, rename_dataset_ref
+from fireflyer.datasets import DatasetError, DatasetStore
+from fireflyer.inline_data import InlineDataError, parse_block
+from fireflyer.params import parse_filters
+from fireflyer.storage import LocalObjectStore
+from fireflyer.web import app as app_mod
+
+NULL = filters_mod.NULL
+
+INLINE = """name: D
+datasets:
+  cities: |
+    id,name,region
+    1,Kyiv,East
+    2,Lviv,West
+    3,Springfield,West
+    4,Springfield,East
+  orders: |
+    city_id,amount
+    1,10
+    2,20
+    3,5
+    4,7
+    9,1
+    ,2
+calcs:
+  orders:
+    city: {formula: 'lookup(cities, city_id)'}
+    total: {agg: sum, formula: amount}
+charts:
+  p: {type: pie, dataset: orders, title: P, column: city, calc: total}
+  b: {type: bar, dataset: orders, title: B, x: city, calc: total}
+  t: {type: table, dataset: orders, title: T, columns: [city], measures: [total], sort: [city]}
+layout:
+  - ["@40", p, b, t]
+"""
+
+
+def _rows(html: str) -> list[list[str]]:
+    """The table's body rows, as their cells' text."""
+    html = html[html.index('class="fireflyer-table'):]
+    body = html[html.index("<tbody"):html.index("</tbody>")]
+    return [re.findall(r"<td[^>]*>([^<]*)", tr) for tr in body.split("<tr")[1:]]
+
+
+def _tokens(html: str) -> list[str]:
+    return re.findall(r'"toggle": "([^"]*)"', html)
+
+
+# --- lookup() and the column-name rule ------------------------------------------------
+
+
+def test_lookup_is_a_whole_formula_that_keeps_the_ids_as_text():
+    assert calcs.lookup_of("lookup(common:cities, city_id)") == ("common:cities", "city_id")
+    assert calcs.formula_names("lookup(cities, city_id)") == {"city_id"}
+    expr, _ = calcs.compile_formula("lookup(cities, city_id)", pl.col)
+    assert pl.DataFrame({"city_id": [1, 2]}).select(expr).to_series().to_list() == ["1", "2"]
+    with pytest.raises(calcs.CalcError, match="whole formula"):
+        calcs.formula_names("lookup(cities, city_id) + 1")
+    # Cut at its comma by an inline `{...}`: say to quote it.
+    with pytest.raises(calcs.CalcError, match="quote the formula"):
+        calcs.formula_names("lookup(cities")
+
+
+def test_a_column_calc_that_looks_up_is_a_column():
+    cs = calcs.CalcSet.from_defs({"city": {"formula": "lookup(cities, city_id)"}, "n": {"agg": "count"}})
+    assert cs.get("city").is_column and cs.lookups() == {"city": "cities"}
+
+
+@pytest.mark.parametrize("name", ["city.region", "unit price", "1st"])
+def test_a_column_name_has_no_dot_or_space(name):
+    assert calcs.column_name_error(name)
+    with pytest.raises(calcs.CalcError, match="can't be a column name"):
+        calcs.CalcSet.from_defs({name: {"formula": "amount"}})
+    with pytest.raises(InlineDataError, match="can't be a column name"):
+        parse_block({"t": f"{name},b\n1,2\n"})
+
+
+def test_a_column_name_may_be_in_any_script():
+    assert not calcs.column_name_error("Підрозділ") and not calcs.column_name_error("_id2")
+
+
+# --- the dictionary type in the mapping ----------------------------------------------
+
+
+def test_a_dictionary_mapping_round_trips_with_its_row_limit():
+    rules = [column_map.Rule("id", "city_id"), column_map.Rule("name", "city")]
+    text = column_map.dump(rules, dictionary=500)
+    assert text.startswith("type: dictionary\nrow_limit: 500\ncolumns:\n")
+    assert column_map.dictionary(text) == 500
+    assert column_map.dump(rules, dictionary=column_map.DEFAULT_ROW_LIMIT).startswith("type: dictionary\ncolumns:")
+    assert column_map.dictionary(column_map.dump(rules)) is None          # regular: left out
+    assert column_map.dictionary(column_map.with_permissions(text, {"viewer": []})) == 500
+
+
+@pytest.mark.parametrize("text, message", [
+    ("type: lookup\ncolumns:\n  id: city_id\n", "`type:` is regular or dictionary"),
+    ("row_limit: 5\ncolumns:\n  id: city_id\n", "`row_limit:` is for a dictionary"),
+    ("type: dictionary\nrow_limit: 0\ncolumns:\n  id: city_id\n  name: city\n", "a whole number, 1 or more"),
+    ("type: dictionary\ncolumns:\n  name: city\n", "needs an `id` column"),
+    ("type: dictionary\ncolumns:\n  id: city_id\n", "needs an `name` column"),
+    ("type: dictionary\ncolumns:\n  id: city_id\n  name: city\n  up: lookup(other, city)\n", "can't use lookup()"),
+    ("type: dictionary\ncolumns:\n  id: city_id\n  name: city\npermissions:\n"
+     "  viewer:\n    - {column: name, op: in, values: [Kyiv]}\n", "`full` or nothing"),
+])
+def test_a_dictionary_mapping_is_checked(text, message):
+    with pytest.raises(column_map.MappingError, match=re.escape(message)):
+        column_map.parse(text, ["city_id", "city"])
+
+
+def test_lookups_lists_the_columns_that_hold_ids():
+    text = "columns:\n  city:\n    formula: lookup(sales:cities, city_id)\n  amount: to_number(amount)\n"
+    assert column_map.lookups(text) == {"city": "sales:cities"}
+
+
+# --- a managed dictionary and fact ------------------------------------------------------
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = DatasetStore(LocalObjectStore(str(tmp_path / "objects")))
+    s.create("cities", b"city_id,city,region\n1,Kyiv,East\n2,Lviv,West\n")
+    s.remap("cities", "type: dictionary\ncolumns:\n  id: city_id\n  name: city\n  region: region\n")
+    s.create("orders", b"city_id,amount\n1,10\n2,20\n7,1\n")
+    s.remap("orders", "columns:\n  city: lookup(cities, city_id)\n  amount: to_number(amount)\n")
+    return s
+
+
+def test_a_dataset_says_it_is_a_dictionary_and_which_columns_look_one_up(store):
+    assert store.get("cities").kind == "dictionary" and store.get("cities").error == ""
+    assert store.get("orders").lookups == {"city": "cities"}
+    assert [c.dtype for c in store.get("orders").columns] == ["String", "Int64"]   # the ids, as text
+
+
+@pytest.mark.parametrize("mapping, message", [
+    ("type: dictionary\ncolumns:\n  id: city_id\n  name: city\n  n: to_number(city_id)\n", "every column of a dictionary is text"),
+    ("type: dictionary\nrow_limit: 1\ncolumns:\n  id: city_id\n  name: city\n", "may have 1 rows; this one has 2"),
+    ("type: dictionary\ncolumns:\n  id: kind\n  name: city\n", "the id 'x' is in the dictionary more than once"),
+])
+def test_a_dictionary_that_breaks_a_rule_fails_its_build(tmp_path, mapping, message):
+    s = DatasetStore(LocalObjectStore(str(tmp_path / "objects")))
+    s.create("cities", b"city_id,city,kind\n1,Kyiv,x\n2,Lviv,x\n")
+    with pytest.raises(DatasetError, match=re.escape(message)):
+        s.remap("cities", mapping)
+    assert s.get("cities").kind == "regular"                  # the previous version stays
+
+
+def test_a_new_upload_keeps_the_dictionary_type(store):
+    store.replace("cities", b"city_id,city,region\n1,Kyiv,East\n3,Odesa,South\n")
+    assert store.get("cities").kind == "dictionary"
+    assert column_map.dictionary(store.mapping("cities")) == column_map.DEFAULT_ROW_LIMIT
+
+
+def test_a_new_dataset_can_be_a_dictionary(store):
+    ds = store.create("towns", b"id,name,region\n1,Kyiv,East\n", dictionary=column_map.DEFAULT_ROW_LIMIT)
+    assert ds.kind == "dictionary" and ds.error == ""
+    # From a query too: its columns stay text, as a dictionary's must.
+    frame = pl.DataFrame({"id": [1, 2], "name": ["a", "b"]})
+    ds = store.create_query("codes", frame, {"connection": "db", "query": "select 1"}, dictionary=5)
+    assert ds.kind == "dictionary" and [c.dtype for c in ds.columns] == ["String", "String"]
+    assert column_map.dictionary(store.mapping("codes")) == 5
+
+
+@pytest.mark.parametrize("csv, message", [
+    (b"city_id,city\n1,Kyiv\n", "needs an `id` column"),
+    (b"id,name\n1,Kyiv\n1,Lviv\n", "the id '1' is in the dictionary more than once"),
+    (b"id,name\n1,Kyiv\n2,Lviv\n", "may have 1 rows; this one has 2"),
+])
+def test_a_new_dictionary_is_checked_before_it_is_kept(store, csv, message):
+    with pytest.raises(DatasetError, match=re.escape(message)):
+        store.create("towns", csv, dictionary=1 if b"2,Lviv" in csv else column_map.DEFAULT_ROW_LIMIT)
+    assert store.get("towns") is None
+
+
+def test_an_upload_with_a_name_a_column_cant_take_is_refused(store):
+    with pytest.raises(DatasetError, match="'unit price' can't be a column name"):
+        store.create("bad", b"unit price,x\n1,2\n")
+
+
+def test_charts_on_a_managed_fact_show_its_dictionarys_names(store):
+    yaml_text = ("name: D\ncalcs:\n  orders:\n    total: {agg: sum, formula: amount}\n"
+                 "charts:\n  p: {type: pie, dataset: orders, title: P, column: city, calc: total}\n"
+                 "layout:\n  - ['@40', p]\n")
+    html = Dashboard.from_yaml(yaml_text, datasets=store).render_cell("p")
+    assert "Kyiv" in html and "Lviv" in html and "Unknown" in html
+    assert {"p|city=1", "p|city=2", f"p|city={NULL}"} <= set(_tokens(html))
+    # A lookup of a dataset that isn't a dictionary is the chart's error.
+    store.create("plain", b"a\n1\n")
+    store.remap("orders", "columns:\n  city: lookup(plain, city_id)\n  amount: to_number(amount)\n")
+    html = Dashboard.from_yaml(yaml_text, datasets=store).render_cell("p")
+    assert "is not a dictionary" in html and "plain" in html
+
+
+# --- charts ----------------------------------------------------------------------------
+
+
+def test_every_chart_shows_names_with_one_unknown_item():
+    dash = Dashboard.from_yaml(INLINE)
+    rows = _rows(dash.render_cell("t"))
+    # Sorted by name; two items with one name stay two; ids 9 and none are one Unknown.
+    assert rows == [["Kyiv", "10"], ["Lviv", "20"], ["Springfield", "5"], ["Springfield", "7"], ["Unknown", "3"]]
+    for cid in "pbt":
+        html = dash.render_cell(cid)
+        assert "Kyiv" in html and "is-unknown" in html
+        assert f"{cid}|city={NULL}" in _tokens(html) and f"{cid}|city=1" in _tokens(html)
+
+
+@pytest.mark.parametrize("sort", ["city", "-city"])
+def test_unknown_sorts_last_in_either_direction(sort):
+    """A name after "Unknown" (here in Cyrillic) still comes before it."""
+    text = INLINE.replace("4,Springfield,East", "4,Житомир,East").replace("sort: [city]", f"sort: ['{sort}']")
+    names = [r[0] for r in _rows(Dashboard.from_yaml(text).render_cell("t"))]
+    assert names[-1] == "Unknown"
+    assert names[:-1] == sorted(names[:-1], reverse=sort.startswith("-"))
+
+
+def test_a_bar_puts_unknown_after_the_names_of_the_same_value():
+    text = INLINE.replace("9,1\n", "9,7\n").replace(",2\n", ",0\n").replace("4,7\n", "4,7\n")
+    html = Dashboard.from_yaml(text.replace("4,Springfield,East", "4,Житомир,East")).render_cell("b")
+    labels = [t.split("=", 1)[1] for t in _tokens(html)]
+    assert labels.index("4") < labels.index(NULL)        # Житомир 7, Unknown 7
+
+
+def test_a_click_on_unknown_filters_the_others_on_it():
+    dash = Dashboard.from_yaml(INLINE)
+    assert _rows(dash.render_cell("t", cf_tokens=[f"p|city={NULL}"])) == [["Unknown", "3"]]
+    html = dash.render_cell("t", cf_tokens=[f"p|city={NULL}", "p|city=3"])
+    assert _rows(html) == [["Springfield", "5"], ["Unknown", "3"]]
+    assert "Unknown, Springfield" in html                    # the panel says names
+
+
+def test_a_filter_on_a_level_keeps_the_items_in_it():
+    dash = Dashboard.from_yaml(INLINE.replace(
+        "sort: [city]}", "sort: [city], filters: [{column: city.region, op: in, values: [West]}]}"))
+    assert _rows(dash.render_cell("t")) == [["Lviv", "20"], ["Springfield", "5"]]
+
+
+def test_a_saved_null_filters_on_unknown():
+    dash = Dashboard.from_yaml(INLINE.replace(
+        "sort: [city]}", "sort: [city], filters: [{column: city, op: ni, values: [null]}]}"))
+    assert [r[0] for r in _rows(dash.render_cell("t"))] == ["Kyiv", "Lviv", "Springfield", "Springfield"]
+
+
+def test_a_lookup_of_no_dataset_is_the_charts_error():
+    html = Dashboard.from_yaml(INLINE.replace("lookup(cities", "lookup(towns")).render_cell("p")
+    assert "fireflyer-chart-error" in html and "towns" in html and "Kyiv" not in html
+
+
+def test_a_role_without_the_dictionary_sees_a_lock(store):
+    yaml_text = ("name: D\ncalcs:\n  orders:\n    total: {agg: sum, formula: amount}\n"
+                 "charts:\n  p: {type: pie, dataset: orders, title: P, column: city, calc: total}\n"
+                 "layout:\n  - ['@40', p]\n")
+    seen = Dashboard.from_yaml(yaml_text, datasets=store).as_role("viewer", {"orders": [], "cities": []})
+    assert "Kyiv" in seen.render_cell("p")
+    locked = Dashboard.from_yaml(yaml_text, datasets=store).as_role("viewer", {"orders": []}).render_cell("p")
+    assert "fireflyer-no-access" in locked and "Kyiv" not in locked
+
+
+# --- filters ---------------------------------------------------------------------------
+
+
+def test_null_in_a_filter_matches_a_row_with_no_value():
+    df = pl.DataFrame({"c": ["a", "b", None]})
+    keep = lambda op, values: filters_mod.apply(df, filters_mod.normalize(
+        [{"column": "c", "op": op, "values": values}]))["c"].to_list()
+    assert keep("in", ["a", None]) == ["a", None]
+    assert keep("ni", [None]) == ["a", "b"]
+    assert keep("in", [NULL]) == [None]                       # as a form or a token carries it
+    assert filters_mod.decode_tokens([f"x|c={NULL}"])[0].values == (None,)
+    assert filters_mod.value_part("c", None) == f"c={NULL}"
+
+
+def test_a_ticked_unknown_is_saved_as_null():
+    form = FormData([("filter_column", "city"), ("filter_op", "in"),
+                     ("filter_value", NULL), ("filter_value", "3")])
+    assert parse_filters(form) == [{"column": "city", "op": "in", "values": [None, "3"]}]
+
+
+def test_the_filter_form_shows_names_and_offers_unknown_and_levels():
+    fields = config_edit.filter_fields_for(INLINE, "orders", column="city")
+    picked = re.findall(r'value="([^"]*)"[^>]*><span[^>]*>([^<]*)', fields)
+    assert picked == [("1", "Kyiv"), ("2", "Lviv"), ("3", "Springfield"), ("4", "Springfield"), (NULL, "Unknown")]
+    assert 'data-column="city.region"' in fields and "ff-colpick-levels" in fields
+    level = config_edit.filter_fields_for(INLINE, "orders", column="city.region")
+    assert re.findall(r'value="([^"]*)"[^>]*><span', level) == ["East", "West"]
+    ticked = config_edit.filter_fields_for(INLINE, "orders", column="city", values=[None, "3"])
+    assert re.findall(r'value="([^"]*)" checked', ticked) == [NULL, "3"]
+    assert config_edit.filter_values_for(INLINE, "orders", "city", query="spr").count("Springfield") == 2
+
+
+def test_a_role_filter_names_ids_only(store):
+    # No dashboard behind it: no levels, no Unknown.
+    fields = config_edit.filter_fields_for("", "orders", column="city", resolve=store.source)
+    assert re.findall(r'value="([^"]*)"[^>]*><span[^>]*>([^<]*)', fields) == [("1", "Kyiv"), ("2", "Lviv")]
+    assert "city.region" not in fields
+
+
+def test_the_panel_lists_a_level_under_its_column():
+    html = Dashboard.from_yaml(INLINE).render_cell("t", open_filter=True)
+    assert "ff-colpick-levels" in html and 'data-column="city.region"' in html
+
+
+# --- renames ---------------------------------------------------------------------------
+
+
+def test_a_renamed_dictionary_reaches_lookups_in_calcs_and_mappings():
+    assert "lookup(towns, city_id)" in rename_dataset_ref(INLINE, "cities", "towns")
+    mapping = "columns:\n  city:\n    formula: lookup(cities, city_id)\n"
+    assert "lookup(common:towns, city_id)" in column_map.rename_lookups(mapping, "cities", "common:towns")
+
+
+def test_a_level_filter_follows_its_column_when_renamed():
+    text = INLINE.replace("sort: [city]}", "sort: [city], filters: [{column: city.region, op: in, values: [W]}]}")
+    # A managed `orders` (no inline block of that name) is the one renamed.
+    managed = text.split("datasets:")[0] + "layout: []\n" if False else text.replace("  orders: |", "  orders_x: |")
+    assert "column: town.region" in rename_column_refs(managed, "orders", {"city": "town"})
+
+
+# --- routes: the guards ----------------------------------------------------------------
+
+
+@pytest.fixture
+def client(monkeypatch, store):
+    monkeypatch.setattr(app_mod, "_datasets_in", lambda group: store)
+    return TestClient(app_mod.app)
+
+
+def test_a_dictionary_in_use_cant_be_removed_or_made_regular(client, store):
+    gone = client.post("/datasets/local/cities/delete")
+    assert gone.status_code == 409 and "dictionary of 1 dataset(s): orders" in gone.text
+    regular = client.post("/datasets/local/cities/mapping",
+                          data={"mapping": "columns:\n  id: city_id\n  name: city\n  region: region\n"})
+    assert regular.status_code == 400 and "stays `type: dictionary`" in regular.json()["error"]
+
+
+def test_a_renamed_dictionary_is_renamed_in_the_datasets_that_look_it_up(client, store):
+    client.post("/datasets/local/cities/rename", data={"name": "towns", "description": ""})
+    assert store.get("orders").lookups == {"city": "towns"}
+
+
+def test_a_fact_page_links_its_dictionary(client):
+    page = client.get("/datasets/local/orders").text
+    assert 'title="Dictionary: cities"' in page
+    # The type's icon before the name: a button, which edit mode turns on.
+    assert 'class="ds-type-mark ds-dictionary" id="ds-type-mark" disabled' in client.get("/datasets/local/cities").text
+    assert 'class="ds-type-mark" id="ds-type-mark" disabled title="Regular dataset"' in page
+    # The list shows it too.
+    listed = client.get("/datasets/local").text
+    assert '<span class="ds-type-mark ds-dictionary" title="Dictionary">' in listed
+    assert '<span class="ds-type-mark" title="Regular dataset">' in listed
+
+
+def test_the_edit_form_knows_whether_a_dataset_is_a_dictionary(client):
+    """The page's data and the code editor's read-back carry the type, so edit
+    mode's switch shows it and writes it back."""
+    def page_data(name):
+        page = client.get(f"/datasets/local/{name}").text
+        return re.search(r'"dictionary": (null|\d+), "defaultRowLimit": (\d+)', page).groups()
+
+    assert page_data("cities") == ("100000", "100000")
+    assert page_data("orders") == ("null", "100000")
+    checked = client.post("/datasets/local/orders/mapping/check", data={
+        "mapping": "type: dictionary\nrow_limit: 50\ncolumns:\n  id: city_id\n  name: amount\n"})
+    assert checked.json()["dictionary"] == 50
+
+
+def test_the_new_dataset_dialog_makes_a_dictionary(client, store):
+    page = client.get("/datasets/local").text
+    assert 'name="type" value="regular"' in page and 'data-type="dictionary"' in page
+    made = client.post("/datasets/local/new", data={"name": "towns", "type": "dictionary"},
+                       files={"file": ("t.csv", b"id,name\n1,Kyiv\n")}, follow_redirects=False)
+    assert made.status_code == 303 and store.get("towns").kind == "dictionary"
+    refused = client.post("/datasets/local/new", data={"name": "bad", "type": "dictionary"},
+                          files={"file": ("t.csv", b"city_id,city\n1,Kyiv\n")})
+    assert refused.status_code == 400 and "needs an `id` column" in refused.text
+
+
+def test_a_dashboard_holds_the_dictionary_its_calcs_look_up():
+    text = ("name: D\ncalcs:\n  orders:\n    city: {formula: 'lookup(common:cities, city_id)'}\n"
+            "charts:\n  p: {type: pie, dataset: orders, title: P, column: city}\nlayout:\n  - ['@40', p]\n")
+    assert Dashboard.dataset_names(text, "sales") == {"orders", "common:cities"}
+    # An inline dictionary is the dashboard's own: it holds nothing.
+    assert "cities" not in Dashboard.dataset_names(INLINE)

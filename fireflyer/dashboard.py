@@ -10,9 +10,10 @@ import yaml
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
+from fireflyer import dictionaries
 from fireflyer import groups
 from fireflyer import inline_data
-from fireflyer.params import FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
+from fireflyer.params import DICT_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
 from fireflyer.scan import NoAccess, scan
 from fireflyer.chart.bar.chart import Bar
 from fireflyer.chart.map.chart import Map
@@ -250,6 +251,10 @@ class Dashboard:
     # None renders unrestricted.
     _access = None
     _role_name = ""
+    # The dashboard's group, and how it names a dataset reference — so a
+    # `lookup()` in a dataset's mapping or a calc finds its dictionary.
+    _home = ""
+    _normalize = None
 
     @classmethod
     def from_yaml(cls, text: str, datasets=None) -> "Dashboard":
@@ -304,6 +309,8 @@ class Dashboard:
             dash = cls(chart_configs=chart_configs, calc_sets=calc_sets,
                        items=items, yaml_source=text, name=name, description=description)
         dash._resolve = resolve
+        dash._home = getattr(datasets, "home", "") or ""
+        dash._normalize = getattr(datasets, "normalize", None)
         dash._inline_names = frozenset(inline)
         dash._inline_descriptions = inline_data.descriptions(config.get("datasets"))
         if datasets is not None and hasattr(datasets, "get"):
@@ -328,11 +335,17 @@ class Dashboard:
         except (DashboardError, inline_data.InlineDataError, AttributeError,
                 yaml.YAMLError):
             return set()
-        return {
+        names = {
             cfg.kwargs.get("dataset")
             for cfg in dash.chart_configs.values()
             if cfg.kwargs.get("dataset") and cfg.kwargs["dataset"] not in inline
         }
+        # A dictionary its calcs `lookup()` is read too, so it's held as well.
+        for calc_set in dash.calc_sets.values():
+            for ref in calc_set.lookups().values():
+                if ref not in inline:
+                    names.add(groups.normal(ref, group) if group else ref)
+        return names
 
     @staticmethod
     def uses(text: str, group: str = "") -> list[tuple[str, str]]:
@@ -610,7 +623,7 @@ class Dashboard:
             "col_count": len(item.columns_css.split()),
         }
 
-    def _filter_rows(self, cid, cf_tokens, declared, types, labels, role=()):
+    def _filter_rows(self, cid, cf_tokens, declared, types, labels, role=(), dicts=None):
         """One row per filter in play for this chart: **who set it**, then what
         it says. A viewer looking at a narrowed chart needs to know which chart
         to go and click to undo it, which the old two-section list never said.
@@ -633,8 +646,9 @@ class Dashboard:
                 "op": dict(FILTER_OPS)[f.op],          # =, ≠, ↔
                 "op_word": OP_WORDS[f.op],
                 # Not "values": Jinja looks up attributes before items, so
-                # `r.values` would find `dict.values`, the method.
-                "vals": f.values_text,
+                # `r.values` would find `dict.values`, the method. Names, not
+                # ids, on a dictionary's column.
+                "vals": dictionaries.values_text(f, dicts or {}),
             }
 
         rows = []
@@ -719,6 +733,15 @@ class Dashboard:
                 updated = updated_iso = description = ""
         return {"name": name, "updated": updated, "updated_iso": updated_iso, "inline": False, "description": description}
 
+    def _dictionaries(self, dataset: str, calcs) -> dict:
+        """Column -> its `Dictionary`, for each column of `dataset` that holds a
+        dictionary's ids. `NoAccess` when the reader can't read one of them (a
+        role with no grant on it): the chart then shows a lock."""
+        lookups = dictionaries.lookups_of(dataset, calcs, self._dataset_meta, self._home,
+                                          self._normalize, self._inline_names)
+        return dictionaries.load_all(lookups, self._resolve, self._dataset_meta, self._inline_names,
+                                     may_read=lambda ref: self._role_filters(ref) is not None)
+
     def _render_chart(
         self,
         cid: str,
@@ -744,14 +767,28 @@ class Dashboard:
         # crossfilter is — which here would show everything. Refuse instead.
         if role is None or (types is not None and any(f.column not in types for f in role)):
             return {"html": _no_access_html(cid, self._role_name), "panel": ""}
+        try:
+            dicts = self._dictionaries(kwargs["dataset"], calcs)
+        except NoAccess:
+            return {"html": _no_access_html(cid, self._role_name), "panel": ""}
+        except dictionaries.DictionaryError as exc:
+            return {"html": _chart_error_html(cid, exc), "panel": ""}
+        types = dictionaries.with_types(types, dicts, DICT_KIND)
         declared = filters_mod.normalize(kwargs.pop("filters", None))
         cross = filters_mod.decode_tokens(cf_tokens, exclude_emitter=cid)
         merged = role + declared + cross
-        kwargs["filters"] = [f.as_dict() for f in merged]
+        try:
+            # A filter on a level (`city.region`) as the ids it stands for.
+            applied_filters = dictionaries.rewrite(merged, dicts)
+        except dictionaries.DictionaryError as exc:
+            return {"html": _chart_error_html(cid, exc), "panel": ""}
+        kwargs["filters"] = [f.as_dict() for f in applied_filters]
         chart = cfg.cls(**kwargs)
         chart._resolve = self._resolve  # name -> Parquet source at read time
         # Calcs for this chart's dataset, so a `calc:` key resolves.
         chart._calcs = calcs
+        # The dictionaries behind its columns, for names in place of ids.
+        chart._dicts = dicts
 
         refresh = {
             "endpoint": CELL_ENDPOINT,
@@ -844,7 +881,7 @@ class Dashboard:
         if chart._calcs is not None:
             for f in [*applied, *emitted]:
                 labels[f.column] = chart._calcs.column_label(f.column)
-        rows = self._filter_rows(cid, cf_tokens, declared, types, labels, role)
+        rows = self._filter_rows(cid, cf_tokens, declared, types, labels, role, dicts)
         dataset = self._dataset_info(kwargs["dataset"])
         return {
             "html": chart_html,
@@ -1118,14 +1155,23 @@ def qualify_refs(text: str, group: str, inline: set[str] = frozenset()) -> str:
 _DATASET_VALUE = re.compile(r"(\bdataset:[ \t]*)(['\"]?)([^\n,}'\"#]*?[^\s,}'\"#])\2(?=[ \t]*(?:[,}#]|$))", re.M)
 
 
+# The dictionary a `lookup()` in a calc's formula names.
+_LOOKUP_REF = re.compile(r"(\blookup\s*\(\s*)([A-Za-z0-9_.:-]+)(?=\s*,)")
+
+
 def _rewrite_refs(text: str, change) -> str:
     """Each dataset reference in `text` — a chart's `dataset:`, a key of the
-    `calcs:` block — put through `change(ref)`: the new reference, or None to
-    leave it."""
+    `calcs:` block, the dictionary of a `lookup()` — put through
+    `change(ref)`: the new reference, or None to leave it."""
     def value(m: re.Match) -> str:
         new = change(m.group(3))
         return m.group(0) if new is None else f"{m.group(1)}{m.group(2)}{new}{m.group(2)}"
 
+    def lookup(m: re.Match) -> str:
+        new = change(m.group(2))
+        return m.group(0) if new is None else f"{m.group(1)}{new}"
+
+    text = _LOOKUP_REF.sub(lookup, text)
     lines = _DATASET_VALUE.sub(value, text).split("\n")
     start = next((i for i, l in enumerate(lines) if re.match(r"calcs[ \t]*:[ \t]*(#.*)?$", l)), None)
     if start is None:
@@ -1168,7 +1214,9 @@ def rename_column_refs(text: str, dataset: str, renames: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-_COLUMN_VALUE = r"(\b(?:x|y|column|lat|lng)[ \t]*:[ \t]*)(['\"]?){old}\2(?=[ \t]*(?:[,}}\]#]|$))"
+# A column's name where a chart or filter names it — and a level of it
+# (`city.region`), which follows its column when that is renamed.
+_COLUMN_VALUE = r"(\b(?:x|y|column|lat|lng)[ \t]*:[ \t]*)(['\"]?){old}((?:\.\w+)?)\2(?=[ \t]*(?:[,}}\]#]|$))"
 _FLOW_LIST = re.compile(r"(\b(?:columns|sort)[ \t]*:[ \t]*\[)([^\]]*)(\])")
 _FORMULA = re.compile(r"(\bformula[ \t]*:[ \t]*)('[^']*'|\"[^\"]*\"|[^,}\n#]+)")
 _LIST_KEY = re.compile(r"^([ \t]*)(?:columns|sort)[ \t]*:[ \t]*(?:#.*)?$")
@@ -1223,7 +1271,7 @@ def _rename_columns_in(block: list[str], renames: dict[str, str]) -> list[str]:
             if key:
                 list_indent = len(key.group(1))
             for old, new in renames.items():
-                line = re.sub(_COLUMN_VALUE.format(old=re.escape(old)), rf"\g<1>\g<2>{new}\g<2>", line)
+                line = re.sub(_COLUMN_VALUE.format(old=re.escape(old)), rf"\g<1>\g<2>{new}\g<3>\g<2>", line)
             line = _FLOW_LIST.sub(lambda m: m.group(1) + ",".join(one_item(i) for i in m.group(2).split(",")) + m.group(3), line)
             line = _FORMULA.sub(formula, line)
         out.append(line)

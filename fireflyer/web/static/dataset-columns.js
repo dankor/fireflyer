@@ -61,6 +61,8 @@ const look = [yaml(), syntaxHighlighting(yamlStyle), scalarColours, editorTheme]
 let rules = data.rules.map(r => ({...r}));
 let source = data.source && {...data.source};   // a query dataset's {connection, query}
 let keep = data.history || 0;      // `history:` — uploads kept before the one in use
+let isDict = data.dictionary != null;                    // `type: dictionary`
+let rowLimit = data.dictionary ?? data.defaultRowLimit;  // its `row_limit:`, kept while switched off
 let text = data.mapping;           // the YAML being edited
 let codeStale = false;             // edited as YAML since the form last read it
 let mode = 'view';
@@ -81,6 +83,7 @@ async function setMode(next, opts = {}) {
   mode = next;
   for (const b of modes.querySelectorAll('button')) b.classList.toggle('active', b.dataset.mode === mode);
   panel.dataset.mode = mode;
+  paintType();
   ({view: showView, edit: showEdit, code: showCode, compare: showCompare, access: showAccess})[mode](opts);
 }
 
@@ -321,14 +324,15 @@ function showEdit() {
       type: 'button', class: 'col-drop', title: 'Drop this column', 'aria-label': `Drop ${r.name}`,
       onclick: () => { rules.splice(i, 1); changed(); showEdit(); },
     }, '✕');
-    // A service column stays in the dataset but never reaches dashboards.
-    const service = el('button', {
+    // A service column stays in the dataset but never reaches dashboards. A
+    // dictionary has none: every column is for the filters.
+    const service = isDict && !r.service ? null : el('button', {
       type: 'button', class: 'col-service-toggle' + (r.service ? ' active' : ''),
       title: r.service ? 'Service column — click to allow it in dashboards' : 'Make it a service column (not for dashboards)',
       'aria-pressed': r.service ? 'true' : 'false', 'aria-label': `Service column ${r.name}`,
       onclick: () => { r.service = !r.service; changed(); showEdit(); },
     });
-    service.innerHTML = data.serviceIcon;
+    if (service) service.innerHTML = data.serviceIcon;
     // The icon's slot is kept even before a column has a type (new, renamed).
     return el('tr', {}, el('td', {}, el('span', {class: 'col-icon'}, icon(r.name)), name),
       el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop));
@@ -345,8 +349,71 @@ function showEdit() {
   // The ＋ heads the actions column, as on the list pages, after the clock;
   // the SQL is a box of its own under the columns.
   const actions = el('span', {class: 'col-head-actions'}, keepButton(), add);
-  panel.replaceChildren(el('div', {class: 'ds-box'}, table(['Name', 'Formula', actions], rows)),
+  panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Name', 'Formula', actions], rows)),
     source ? sqlEditor() : '');
+}
+
+// The mapping's `type:` — a regular dataset or a dictionary (an `id`, a `name`
+// and its levels, all text) — is the icon before the name: it shows the type
+// being edited, and in edit mode a click switches it. A dictionary's
+// `row_limit:` is a field over the columns. Save checks the columns; a
+// dictionary that a dataset uses stays one.
+const typeMark = document.getElementById('ds-type-mark');
+
+function paintType() {
+  if (!typeMark) return;
+  const editing = mode === 'edit';
+  const title = isDict
+    ? 'Dictionary' + (editing ? ' — click to make it a regular dataset' : '')
+    : 'Regular dataset' + (editing ? ' — click to make it a dictionary (an id and a name column, all text)' : '');
+  typeMark.innerHTML = isDict ? data.dictionaryIcon : data.regularIcon;
+  typeMark.classList.toggle('ds-dictionary', isDict);
+  typeMark.disabled = !editing;
+  typeMark.title = title;
+  typeMark.setAttribute('aria-label', title);
+}
+
+typeMark?.addEventListener('click', () => {
+  if (mode !== 'edit') return;
+  isDict = !isDict;
+  changed();
+  paintType();
+  showEdit();
+});
+
+// A whole number, 1 or more; empty is the default. Typing writes the YAML at
+// once, as the column fields do; a value that isn't one is marked and not kept.
+// The arrows (buttons and ↑ ↓ keys) go by tens: ×10 up, ÷10 down — a limit is
+// an order of size, not an exact count.
+function rowLimitField() {
+  const title = 'Row limit — the most rows the dictionary may have';
+  const field = el('input', {
+    type: 'number', min: '1', step: '1', class: 'ds-row-limit', value: String(rowLimit),
+    placeholder: String(data.defaultRowLimit), title, 'aria-label': title,
+    oninput: () => take(field.value),
+    onkeydown: e => {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); scale(e.key === 'ArrowUp'); }
+    },
+  });
+  function take(text) {
+    const raw = text.trim();
+    const n = raw === '' ? data.defaultRowLimit : Number(raw);
+    const ok = Number.isInteger(n) && n >= 1;
+    field.classList.toggle('is-invalid', !ok);
+    if (ok && n !== rowLimit) { rowLimit = n; changed(); }
+  }
+  function scale(up) {
+    const n = up ? rowLimit * 10 : Math.max(1, Math.round(rowLimit / 10));
+    field.value = String(n);
+    take(field.value);
+  }
+  const step = (up, label) => el('button', {
+    type: 'button', tabindex: '-1', title: label, 'aria-label': label,
+    onclick: () => { scale(up); field.focus(); },
+  }, up ? '▴' : '▾');
+  const arrows = el('span', {class: 'ds-row-limit-steps'}, step(true, '×10'), step(false, '÷10'));
+  return el('label', {class: 'ds-row-limit-wrap', title}, el('span', {}, 'limit'),
+    el('span', {class: 'ds-row-limit-box'}, field, arrows));
 }
 
 // The mapping's `history:` — how many uploads before the one in use to keep
@@ -413,12 +480,19 @@ function changed() {
   updateSave();
 }
 
-// The YAML the server writes (column_map.dump): each column's formula on a
-// line of its own. A column still without a name is left out until it has one.
+// The YAML the server writes (column_map.dump): a dictionary's `type:` and
+// `row_limit:` first; each column's formula on a line of its own. A column
+// still without a name is left out until it has one.
 function dump(list) {
   const lines = list.filter(r => r.name)
     .map(r => `  ${scalar(r.name)}:\n    formula: ${scalar(r.formula || r.name)}` + (r.service ? '\n    service: true' : ''));
-  return sourceBlock() + (keep ? `history: ${keep}\n` : '') + 'columns:\n' + lines.join('\n') + '\n' + topBlock(text, 'permissions');
+  return typeBlock() + sourceBlock() + (keep ? `history: ${keep}\n` : '')
+    + 'columns:\n' + lines.join('\n') + '\n' + topBlock(text, 'permissions');
+}
+
+function typeBlock() {
+  if (!isDict) return '';
+  return 'type: dictionary\n' + (rowLimit !== data.defaultRowLimit ? `row_limit: ${rowLimit}\n` : '');
 }
 
 // `source:` as the server writes it (column_map.dump): the query as a block.
@@ -477,6 +551,9 @@ async function reread() {
   rules = res.rules;
   source = res.source;
   keep = res.history || 0;
+  isDict = res.dictionary != null;
+  rowLimit = res.dictionary ?? data.defaultRowLimit;
+  paintType();
   codeStale = false;
   return true;
 }
@@ -878,6 +955,9 @@ discardBtn.addEventListener('click', () => {
   rules = data.rules.map(r => ({...r}));
   source = data.source && {...data.source};
   keep = data.history || 0;
+  isDict = data.dictionary != null;
+  rowLimit = data.dictionary ?? data.defaultRowLimit;
+  paintType();
   codeStale = false;
   accessForm = null;                         // re-read from the server
   updateSave();

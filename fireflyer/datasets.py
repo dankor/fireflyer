@@ -58,6 +58,7 @@ import polars as pl
 import yaml
 
 from fireflyer import column_map
+from fireflyer import dictionaries
 from fireflyer import filters as filters_mod
 from fireflyer import pg
 from fireflyer import groups
@@ -93,6 +94,10 @@ class Dataset:
     size: int = 0            # bytes kept: every upload's original and the built Parquet
     data_size: int = 0       # bytes of the built Parquet — the version in use's
     history: int = 0         # how many uploads before the one in use it keeps (the mapping's)
+    kind: str = column_map.REGULAR   # `type:` — regular, or a dictionary (`dictionaries.py`)
+    # Column -> the dictionary its `lookup()` names, as written in the mapping
+    # (a bare name is in this dataset's group).
+    lookups: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -341,6 +346,7 @@ class DatasetStore:
             return None
         current = _find(doc, doc.get("current"))
         building = next((v for v in doc["versions"] if v["status"] == "building"), None)
+        mapping = (current or {}).get("mapping", "")
         return Dataset(
             name=doc["name"],
             description=doc.get("description", ""),
@@ -356,6 +362,8 @@ class DatasetStore:
             size=_stored(doc),
             data_size=doc.get("data_size", 0),
             history=column_map.history((current or {}).get("mapping", "")),
+            kind=column_map.REGULAR if column_map.dictionary(mapping) is None else column_map.DICTIONARY,
+            lookups=column_map.lookups(mapping),
         )
 
     def versions(self, name: str) -> list[Version]:
@@ -379,9 +387,9 @@ class DatasetStore:
             raise DatasetError(f"{name!r} has no version {label}")
         latest = _latest(doc)
         rules = column_map.parse(old["mapping"], old["sources"])
-        return column_map.dump(column_map.default(latest["sources"], rules, old["sources"]),
+        return column_map.dump(_default(latest["sources"], rules, old["sources"]),
                                column_map.permissions(old["mapping"]), column_map.source(old["mapping"]),
-                               column_map.history(old["mapping"]))
+                               column_map.history(old["mapping"]), column_map.dictionary(old["mapping"]))
 
     # --- permissions -----------------------------------------------------------
 
@@ -466,7 +474,10 @@ class DatasetStore:
         out = column_map.examples(pl.scan_parquet(uri, storage_options=opts).head(1000).collect(), n)
         # Service columns aren't in that file: worked out from the upload here.
         current = _find(doc, doc.get("current")) or latest
-        service = [r for r in column_map.parse(current["mapping"], current["sources"]) if r.service]
+        try:
+            service = [r for r in column_map.parse(current["mapping"], current["sources"]) if r.service]
+        except column_map.MappingError:
+            service = []                # a mapping from before a rule: the page says why
         if service:
             try:
                 out.update(column_map.examples(column_map.apply(column_map.as_text(raw), service), n))
@@ -504,13 +515,20 @@ class DatasetStore:
         delimiter: str = ",",
         author: str = "",
         build: bool = True,
+        dictionary: int | None = None,
     ) -> Dataset:
         """A new dataset, version 1.0, every column as text. `build=False`
-        leaves the build to the caller (the web app runs it in the background)."""
+        leaves the build to the caller (the web app runs it in the background).
+        `dictionary`: its row limit, for a dictionary — checked now, so a file
+        that can't be one is refused before anything is kept."""
         name = _check_name(name)
         if self._load(name) is not None:
             raise DatasetError(f"a dataset named {name!r} already exists")
-        sources = _read(csv_bytes, delimiter, "csv").columns
+        raw = _read(csv_bytes, delimiter, "csv")
+        sources = raw.columns
+        rules = _default(sources)
+        if dictionary is not None:
+            _check_dictionary(raw, rules, dictionary)
         now = _now()
         doc = {
             "name": name, "description": description, "delimiter": delimiter,
@@ -518,8 +536,8 @@ class DatasetStore:
             "current": None, "error": "", "versions": [],
         }
         self._store.put(_raw_key(name, 1, "csv"), csv_bytes)
-        doc["versions"].append(_new_version(1, 0, sources, column_map.default(sources), author, "csv",
-                                            size=len(csv_bytes)))
+        doc["versions"].append(_new_version(1, 0, sources, rules, author, "csv",
+                                            size=len(csv_bytes), dictionary=dictionary))
         self._save(doc)
         return self._finish(name, build)
 
@@ -538,16 +556,20 @@ class DatasetStore:
         doc = self._require(name)
         sources = _read(csv_bytes, delimiter, "csv").columns
         latest = _latest(doc)
-        previous = column_map.parse(latest["mapping"], latest["sources"])
-        rules = column_map.default(sources, previous, latest["sources"])
+        try:
+            previous = column_map.parse(latest["mapping"], latest["sources"])
+        except column_map.MappingError as exc:
+            raise DatasetError(str(exc)) from exc
+        rules = _default(sources, previous, latest["sources"])
         perms = column_map.permissions(latest["mapping"])       # who may read it carries over too
         keep = column_map.history(latest["mapping"])             # and how many uploads to keep
+        kind = column_map.dictionary(latest["mapping"])          # and whether it's a dictionary
         major = max(v["major"] for v in doc["versions"]) + 1
         self._store.put(_raw_key(name, major, "csv"), csv_bytes)
         _drop_building(doc)
-        minor = _next_minor(doc, column_map.dump(rules, perms, history=keep))
+        minor = _next_minor(doc, column_map.dump(rules, perms, history=keep, dictionary=kind))
         doc["versions"].append(_new_version(major, minor, sources, rules, author, "csv", perms,
-                                            size=len(csv_bytes), history=keep))
+                                            size=len(csv_bytes), history=keep, dictionary=kind))
         doc["delimiter"] = delimiter
         doc["error"] = ""                        # a new try: the last failure is history
         if description is not None:
@@ -556,13 +578,17 @@ class DatasetStore:
         return self._finish(name, build)
 
     def create_query(self, name: str, frame: pl.DataFrame, source: dict, *, description: str = "",
-                     author: str = "", build: bool = True) -> Dataset:
+                     author: str = "", build: bool = True, dictionary: int | None = None) -> Dataset:
         """A new dataset from a query's result (`frame`), version 1.0: each
         column read back as its type, `source` — `{connection, query}` — kept
-        in the mapping for the next refresh."""
+        in the mapping for the next refresh. `dictionary`: as `create`'s —
+        a dictionary's columns stay text."""
         name = _check_name(name)
         if self._load(name) is not None:
             raise DatasetError(f"a dataset named {name!r} already exists")
+        rules = _default(frame.columns, dtypes=None if dictionary is not None else _dtypes(frame))
+        if dictionary is not None:
+            _check_dictionary(frame, rules, dictionary)
         data = _parquet(frame)
         now = _now()
         doc = {
@@ -571,9 +597,8 @@ class DatasetStore:
             "current": None, "error": "", "versions": [],
         }
         self._store.put(_raw_key(name, 1, "parquet"), data)
-        rules = column_map.default(frame.columns, dtypes=_dtypes(frame))
         doc["versions"].append(_new_version(1, 0, frame.columns, rules, author, "parquet",
-                                            size=len(data), source=source))
+                                            size=len(data), source=source, dictionary=dictionary))
         self._save(doc)
         return self._finish(name, build)
 
@@ -592,18 +617,19 @@ class DatasetStore:
             perms = column_map.permissions(text)
             source = column_map.source(text)
             keep = column_map.history(text)
+            kind = column_map.dictionary(text)
         except column_map.MappingError as exc:
             raise DatasetError(str(exc)) from exc
-        rules = column_map.default(frame.columns, previous, latest["sources"], _dtypes(frame))
+        rules = _default(frame.columns, previous, latest["sources"], None if kind is not None else _dtypes(frame))
         if not rules:
             raise DatasetError("none of the mapping's columns are in the query's result")
         data = _parquet(frame)
         major = max(v["major"] for v in doc["versions"]) + 1
         self._store.put(_raw_key(name, major, "parquet"), data)
         _drop_building(doc)
-        minor = _next_minor(doc, column_map.dump(rules, perms, source, keep))
+        minor = _next_minor(doc, column_map.dump(rules, perms, source, keep, kind))
         doc["versions"].append(_new_version(major, minor, frame.columns, rules, author, "parquet", perms,
-                                            len(data), source, keep))
+                                            len(data), source, keep, kind))
         doc["error"] = ""
         self._save(doc)
         return self._finish(name, build)
@@ -633,9 +659,10 @@ class DatasetStore:
             perms = column_map.permissions(mapping)
             source = column_map.source(mapping)
             keep = column_map.history(mapping)       # `parse` refused a bad one
+            kind = column_map.dictionary(mapping)
         except column_map.MappingError as exc:
             raise DatasetError(str(exc)) from exc
-        text = column_map.dump(rules, perms, source, keep)
+        text = column_map.dump(rules, perms, source, keep, kind)
         if text == latest["mapping"]:
             raise DatasetError("the mapping hasn't changed")
         if latest["status"] == "building":
@@ -650,12 +677,12 @@ class DatasetStore:
             minor = _next_minor(doc, text) if doc["versions"] else latest["minor"]
             doc["versions"].append(_new_version(latest["major"], minor, latest["sources"],
                                                 rules, author, latest["raw"], perms, latest.get("size", 0),
-                                                source, keep))
+                                                source, keep, kind))
         else:
             minor = max(v["minor"] for v in doc["versions"]) + 1
             doc["versions"].append(
                 _new_version(latest["major"], minor, latest["sources"], rules, author, latest["raw"], perms,
-                             latest.get("size", 0), source, keep)
+                             latest.get("size", 0), source, keep, kind)
             )
         doc["error"] = ""
         self._save(doc)
@@ -677,7 +704,10 @@ class DatasetStore:
                         doc.get("delimiter", ","), pending["raw"])
             rules = column_map.parse(pending["mapping"], pending["sources"])
             out = column_map.apply(column_map.as_text(raw), rules)
-        except (DatasetError, column_map.MappingError) as exc:
+            row_limit = column_map.dictionary(pending["mapping"])
+            if row_limit is not None:
+                dictionaries.check(out, row_limit)
+        except (DatasetError, column_map.MappingError, dictionaries.DictionaryError) as exc:
             return self._fail(name, pending, str(exc))
         # Service columns are built (a formula can fail on them too) and kept in
         # the schema, but left out of the file charts read.
@@ -858,15 +888,32 @@ class DatasetStore:
 
 def _new_version(major: int, minor: int, sources: list[str], rules, author: str, raw: str,
                  permissions: dict | None = None, size: int = 0, source: dict | None = None,
-                 history: int = 0) -> dict:
+                 history: int = 0, dictionary: int | None = None) -> dict:
     """`size`: the upload's bytes — every version of a major is built from
     the same file, so each carries it."""
     return {
         "major": major, "minor": minor, "status": "building",
         "created_at": _now(), "author": author, "rows": 0,
         "raw": raw, "size": size, "sources": list(sources), "columns": [],
-        "mapping": column_map.dump(rules, permissions, source, history),
+        "mapping": column_map.dump(rules, permissions, source, history, dictionary),
     }
+
+
+def _check_dictionary(raw: pl.DataFrame, rules, row_limit: int) -> None:
+    """Refuse a new dictionary its data can't make, as its build would."""
+    try:
+        dictionaries.check(column_map.apply(column_map.as_text(raw), rules), row_limit)
+    except (column_map.MappingError, dictionaries.DictionaryError) as exc:
+        raise DatasetError(str(exc)) from exc
+
+
+def _default(*args, **kwargs) -> list:
+    """`column_map.default`, its refusal (a header name a column can't take) as
+    the dataset's error."""
+    try:
+        return column_map.default(*args, **kwargs)
+    except column_map.MappingError as exc:
+        raise DatasetError(str(exc)) from exc
 
 
 def _label(v: dict) -> str:

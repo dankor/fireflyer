@@ -1342,6 +1342,35 @@ body.fireflyer-resizing-col * {
   vertical-align: -2px;
 }
 .fireflyer-filter-panel .ff-type-glyph svg { width: 13px; height: 13px; }
+
+/* A dictionary column's levels (`city.region`), folded under it behind a +/−
+   at the end of the column's row (its height: the item's, 4px + 13px + 4px). */
+.fireflyer-filter-add .ff-colpick-group { position: relative; display: flex; flex-direction: column; }
+.fireflyer-filter-add .ff-colpick-group > .ff-colpick-item { padding-right: 30px; }
+.fireflyer-filter-add .ff-colpick-levels { display: flex; flex-direction: column; }
+.fireflyer-filter-add .ff-colpick-levels > summary {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 21px;
+  border-radius: 3px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+}
+.fireflyer-filter-add .ff-colpick-levels > summary:hover { background: rgba(255, 255, 255, 0.1); }
+.fireflyer-filter-add .ff-colpick-levels > summary::-webkit-details-marker { display: none; }
+.fireflyer-filter-add .ff-colpick-levels > summary::before { content: "+"; }
+.fireflyer-filter-add .ff-colpick-levels[open] > summary::before { content: "\2212"; }
+.fireflyer-filter-add .ff-colpick-level { padding-left: 22px; }
+/* Unknown in a value list: set apart from the names, as the charts show it. */
+.fireflyer-filter-add .ff-filter-choice .is-unknown { font-style: italic; }
 </style><div id="fireflyer-dashboard" class="fireflyer-dashboard" hx-history="false">
   <input type="hidden" name="yaml_text" value="name: Test dashboard
 charts:
@@ -1711,6 +1740,10 @@ layout:
     position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block;
   }
 }
+
+/* Unknown: an id the dictionary doesn't have (or none) — one item, set apart
+   from the real names so it doesn't read as one. */
+.fireflyer-table .is-unknown { font-style: italic; color: var(--ff-muted); }
 </style>
 <div id="fireflyer-table-<ID>" class="fireflyer-chart-root">
   <article class="fireflyer-chart fireflyer-table">
@@ -2223,6 +2256,10 @@ layout:
   flex-shrink: 0;
 }
 .fireflyer-pie .fireflyer-legend .label { color: var(--ff-ink); }
+
+/* Unknown: an id the dictionary doesn't have (or none) — one item, set apart
+   from the real names so it doesn't read as one. */
+.fireflyer-pie .is-unknown { font-style: italic; color: var(--ff-muted); }
 </style>
 <style>
 .fireflyer-pie-canvas:has(svg [data-i="0"]:hover) .fireflyer-pie-tooltip[data-i="0"],

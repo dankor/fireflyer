@@ -22,12 +22,12 @@ def test_the_long_and_short_forms_both_read():
 
 
 def test_dump_reads_back_one_formula_per_line():
-    rules = [cm.Rule("id", "to_number(id)"), cm.Rule("unit price", "price"),
+    rules = [cm.Rule("id", "to_number(id)"), cm.Rule("unit_price", "price"),
              cm.Rule("total", "to_number(price) * to_number(qty)")]
     text = cm.dump(rules)
     assert text == (
         "columns:\n  id:\n    formula: to_number(id)\n"
-        "  unit price:\n    formula: price\n"
+        "  unit_price:\n    formula: price\n"
         "  total:\n    formula: to_number(price) * to_number(qty)\n"
     )
     assert cm.parse(text, SOURCES) == rules
@@ -38,6 +38,10 @@ def test_dump_reads_back_one_formula_per_line():
     ("columns:\n  id: {type: numeric}\n", "type comes from its formula now"),
     ("columns:\n  x:\n    formula: price +\n", "column 'x':"),
     ("columns:\n  x:\n    formula: lower(price)\n", "unknown function 'lower'"),
+    # A column's name: letters, digits and _ — no dot, no space.
+    ("columns:\n  unit price:\n    formula: price\n", "'unit price' can't be a column name"),
+    ("columns:\n  city.region:\n    formula: price\n", "'city.region' can't be a column name"),
+    ("columns:\n  1st:\n    formula: price\n", "'1st' can't be a column name"),
     ("id: numeric\n", "needs a `columns:` block"),
 ])
 def test_a_mapping_that_does_not_fit_says_why(text, message):

@@ -73,6 +73,14 @@ Display category distribution as a donut.
   circle in the hole is the hover target). Otherwise a plain native `Total:`
   title is used.
 
+## Dictionary columns
+
+If `column` holds the ids of a dictionary (`lookup()`, see `architecture.md` →
+Dictionaries), each slice shows the dictionary's **name** for its id. Two items
+with one name are two slices. The ids that the dictionary doesn't have, and an
+empty id, make one slice, **Unknown**, shown in italic and muted. A click keeps
+the id in its token, and `∅` (null) for Unknown.
+
 ## Theming
 - Card, text, legend, and tooltip colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
 - Slice **fills** are the fixed categorical palette — theme-independent, so a value keeps its color in either mode. Slice separators and the donut hole take the card color (`--ff-panel`) so slices stay distinct on any background.

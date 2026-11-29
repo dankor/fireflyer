@@ -24,7 +24,8 @@ sorted into derived vs column by **what it references** — sibling calcs make i
 derived, dataset columns make it a column (see `_classify`). All three share the
 same tiny expression grammar (`+ - * /`, parens, numeric literals, and the
 `str2dt()`, `to_number()`, `to_bool()` and `to_list()` functions); the only difference is
-what a bare name resolves to.
+what a bare name resolves to. A column calc can also be a whole `lookup()`
+formula: the ids of a dictionary (`dictionaries.py`).
 """
 
 from __future__ import annotations
@@ -179,9 +180,17 @@ class _Parser:
             return to_number_expr(inner) if name == "to_number" else to_bool_expr(inner)
         if name == "to_list":
             return self._to_list()
+        if name == "lookup":
+            # Cut short at its comma, it's the inline-YAML mistake str2dt() has.
+            hint = "" if ")" in self.text else _FLOW_MAPPING_HINT.replace(
+                "str2dt(day, YYYYMMDD)", "lookup(cities, city_id)")
+            raise CalcError(
+                f"lookup() is a whole formula on its own, e.g. lookup(cities, city_id).{hint}"
+            )
         if name != "str2dt":
             raise CalcError(
-                f"unknown function {name!r} in formula — there are str2dt(), to_number(), to_bool() and to_list()"
+                f"unknown function {name!r} in formula — there are str2dt(), to_number(), "
+                "to_bool(), to_list() and lookup()"
             )
         self._eat()  # '('
         column = self._peek()
@@ -237,8 +246,41 @@ class _Parser:
 def compile_formula(text: str, resolve) -> tuple[pl.Expr, set[str]]:
     """Compile a formula to `(expr, referenced_names)`. `resolve(name)` maps a
     bare identifier to a polars expression."""
+    found = lookup_of(text)
+    if found is not None:
+        _, column = found
+        return resolve(column).cast(pl.String), {column}
     parser = _Parser(text, _tokenize(text), resolve)
     return parser.parse(), parser.names
+
+
+# `lookup(<dictionary>, <column>)` marks a column as the ids of a dictionary
+# (`dictionaries.py`): its values stay the ids, as text, and charts show the
+# dictionary's names for them. Only a whole formula: an id in arithmetic means
+# nothing. The dictionary is a dataset reference, `cities` or `common:cities`.
+_LOOKUP_RE = re.compile(
+    r"\s*lookup\s*\(\s*([A-Za-z0-9_.:-]+)\s*,\s*([A-Za-z_]\w*)\s*\)\s*"
+)
+
+
+# A column's name: letters (any script), digits and `_`, not starting with a
+# digit — the names a database takes unquoted. No dot, so `city.region` can
+# only mean the `region` of the dictionary behind `city`; no spaces or signs.
+_COLUMN_NAME_RE = re.compile(r"[^\W\d]\w*")
+
+
+def column_name_error(name: str) -> str:
+    """Why `name` can't be a column's name, or "" when it can."""
+    if _COLUMN_NAME_RE.fullmatch(name):
+        return ""
+    return (f"{name!r} can't be a column name: use letters, digits and _, and "
+            "start with a letter or _ (rename it)")
+
+
+def lookup_of(text: str) -> tuple[str, str] | None:
+    """`(dictionary, column)` when `text` is a `lookup()` formula, else None."""
+    m = _LOOKUP_RE.fullmatch(text or "")
+    return (m.group(1), m.group(2)) if m else None
 
 
 # `str2dt(<column>, <pattern>)` turns a string (or integer) column into a real
@@ -462,6 +504,10 @@ class CalcSet:
     def __init__(self, calcs: dict[str, Calc]):
         self.calcs = _classify(calcs)
         self._validate_refs()
+        for key, calc in self.calcs.items():
+            problem = column_name_error(key) if calc.is_column else ""
+            if problem:
+                raise CalcError(f"calc {problem}")
 
     @classmethod
     def from_defs(cls, defs: dict) -> "CalcSet":
@@ -529,6 +575,15 @@ class CalcSet:
                 out |= self.dataset_columns(refs - {name})
             else:
                 out.add(name)
+        return out
+
+    def lookups(self) -> dict[str, str]:
+        """Column-calc key -> the dictionary its `lookup()` names, as written."""
+        out = {}
+        for key, calc in self.calcs.items():
+            found = lookup_of(calc.formula) if calc.is_column else None
+            if found:
+                out[key] = found[0]
         return out
 
     def column_keys(self) -> list[str]:

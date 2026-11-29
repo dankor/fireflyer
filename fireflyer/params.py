@@ -466,6 +466,8 @@ PICKABLE_OPS = ("in", "ni")
 # sense on. `between` exists for time buckets; on text it compares
 # alphabetically, which nobody means.
 DATE_KIND = "date"
+# A column of a dictionary's ids (`lookup()`): shown and filtered by name.
+DICT_KIND = "dict"
 NUMBER_KIND = "number"
 # A list of text (`to_list()`): filtered on what it contains, shown as its
 # items — never one chart's axis or slice, which is one value per row.
@@ -482,6 +484,9 @@ COLUMN_TYPES = {
     # A calendar page.
     DATE_KIND: ('<rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/>'
                 '<path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>', "date / time"),
+    # An open book: a dictionary's ids, shown by name.
+    DICT_KIND: ('<path d="M8 4.5C6.5 3.4 4.4 3 2 3.2v9c2.4-.2 4.5.2 6 1.3 1.5-1.1 3.6-1.5 6-1.3v-9'
+                'c-2.4-.2-4.5.2-6 1.3z"/><path d="M8 4.5v9"/>', "dictionary"),
     # Bullets beside lines: a list.
     LIST_KIND: ('<path d="M6 4.5h7.5M6 8h7.5M6 11.5h7.5"/>'
                 '<path d="M2.6 4.5h.1M2.6 8h.1M2.6 11.5h.1" stroke-width="2"/>', "list"),
@@ -552,9 +557,28 @@ def _is_number(text: str) -> bool:
 
 class ValueChoices(NamedTuple):
     """A column's distinct values for a value picker: sorted, as text, at most
-    a page of them (`more` says the column has others — the search narrows)."""
+    a page of them (`more` says the column has others — the search narrows).
+    `labels`: what a value shows when that isn't the value — a dictionary's
+    name for an id, Unknown for `filters.NULL`."""
     values: list[str]
     more: bool = False
+    labels: dict = {}
+
+
+def with_levels(columns, types) -> list[str]:
+    """`columns` with each dictionary column's levels (`city.region`, from
+    `types`) right after it — what a dashboard's filter can name. A chart's
+    own column pickers don't take them: a chart groups by the column."""
+    out = []
+    for c in columns:
+        out.append(c)
+        out += [k for k in (types or {}) if k.startswith(c + ".") and k not in columns]
+    return out
+
+
+def _text(v) -> str:
+    """A filter value as a form carries it: null as `filters.NULL`."""
+    return filters_mod.NULL if v is None else str(v)
 
 
 def filter_ops(kind, column="", op="") -> tuple:
@@ -675,12 +699,33 @@ def _column_picker(columns, current, types, need="", pick=None) -> str:
         shown = f'{type_glyph(types.get(current))}<span class="ff-colpick-name">{escape(current)}</span>'
     else:
         shown = '<span class="ff-placeholder">Column</span>'
-    items = "".join(
-        f'<button type="button" class="ff-colpick-item{" is-selected" if c == current else ""}"'
-        f' data-column="{escape(c, quote=True)}"{pick(c) if pick else ""}>'
-        f'{type_glyph(types.get(c))}<span>{escape(c)}</span></button>'
-        for c in columns
-    )
+    def item(c, extra=""):
+        return (
+            f'<button type="button" class="ff-colpick-item{extra}{" is-selected" if c == current else ""}"'
+            f' data-column="{escape(c, quote=True)}"{pick(c) if pick else ""}>'
+            f'{type_glyph(types.get(c))}<span>{escape(c)}</span></button>'
+        )
+
+    # A dictionary column's levels (`city.region`) fold under it, behind a +
+    # at the end of its row: the column and its levels are one group.
+    levels = {c: [k for k in columns if k.startswith(c + ".")] for c in columns}
+    nested = {k for ks in levels.values() for k in ks}
+    parts = []
+    for c in columns:
+        if c in nested:
+            continue
+        if not levels[c]:
+            parts.append(item(c))
+            continue
+        opened = " open" if current in levels[c] else ""
+        parts.append(
+            '<div class="ff-colpick-group">' + item(c)
+            + f'<details class="ff-colpick-levels"{opened}>'
+            '<summary class="ff-colpick-more" title="Levels" aria-label="Levels"></summary>'
+            + "".join(item(k, " ff-colpick-level") for k in levels[c])
+            + '</details></div>'
+        )
+    items = "".join(parts)
     chevron = (
         '<svg class="ff-colpick-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">'
         '<path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"'
@@ -701,7 +746,7 @@ def _values_control(
     """`attrs` (` required`, ` disabled`) go on the text and date inputs. Not on
     the checkboxes: `required` there would demand every box ticked — "at least
     one" is the panel's CSS's job."""
-    values = [str(v) for v in values]
+    values = [_text(v) for v in values]
     if op == "between" and kind == DATE_KIND:
         picker = _day_range(values, "required" in attrs, anchor)
         if picker:
@@ -745,12 +790,14 @@ def value_list(selected, choices: ValueChoices, query="") -> str:
     first, matching or not: searching narrows what you can add, never what you
     already picked. That also keeps a value the data no longer has visible, so
     opening an old filter shows what it says instead of quietly losing it."""
-    selected = [str(v) for v in selected]
+    selected = [_text(v) for v in selected]
     listed = selected + [v for v in choices.values if v not in selected]
+    labels = choices.labels or {}
     boxes = "".join(
         '<label class="ff-filter-choice">'
         f'<input type="checkbox" name="filter_value" value="{escape(v, quote=True)}"'
-        f'{" checked" if v in selected else ""}><span>{escape(v)}</span></label>'
+        f'{" checked" if v in selected else ""}>'
+        f'<span{" class=\"is-unknown\"" if v == filters_mod.NULL else ""}>{escape(labels.get(v, v))}</span></label>'
         for v in listed
     )
     if choices.more:
@@ -809,6 +856,8 @@ def parse_filters(form) -> list[dict]:
         low, high = row.pop("filter_low", ""), row.pop("filter_high", "")
         if low and high and _is_number(low) and _is_number(high):
             row["values"] = [low, high]
+        # Unknown (a dictionary's) was ticked as text: saved as null.
+        row["values"] = [None if v == filters_mod.NULL else v for v in row["values"]]
     return [r for r in rows if r["column"] and r["values"]]
 
 
@@ -830,6 +879,7 @@ class FilterListParam(Param):
 
     def render(self, value, ctx: ParamContext) -> str:
         rows = []
+        columns = with_levels(ctx.columns, ctx.column_types)
         for f in (value or []):
             column = f.get("column", "")
             choices = ctx.column_values(column) if ctx.column_values and column else None
@@ -840,9 +890,9 @@ class FilterListParam(Param):
                 else None
             )
             rows.append(self._row(
-                ctx.columns, column, op, f.get("values", []), choices, ctx.column_types, extent,
+                columns, column, op, f.get("values", []), choices, ctx.column_types, extent,
             ))
-        template = self._row(ctx.columns, types=ctx.column_types)  # cloned by the add button
+        template = self._row(columns, types=ctx.column_types)  # cloned by the add button
         return self._wrap(
             f'<div class="ff-filters">'
             f'<div class="ff-filter-rows">{"".join(rows)}</div>'
@@ -889,7 +939,8 @@ def columns_read(params: list, values: dict, calcs=None) -> set[str] | None:
                 has_calcs = True
                 names |= _calc_columns(calcs, key)
         elif p.reads == "filters":
-            names |= {f.column for f in filters_mod.normalize(value)}
+            # A level (`city.region`) is read through its column.
+            names |= {f.column.partition(".")[0] for f in filters_mod.normalize(value)}
         elif p.reads != "none":
             raise ValueError(f"param {p.name!r}: unknown reads {p.reads!r}")
     return None if every and not has_calcs else names

@@ -69,7 +69,7 @@
             {%- if cell.tip %}
             <td class="{{ 'num ' if cell.is_num }}has-tip" style="anchor-name: --ff-tbl-v{{ r }}x{{ loop.index0 }}">{{ cell.text }}<span class="fireflyer-table-tip" role="tooltip" style="position-anchor: --ff-tbl-v{{ r }}x{{ loop.index0 }}">{% if cell.tip.head %}<span class="fireflyer-table-tip-head">{{ cell.tip.head }}</span>{% endif %}<span class="fireflyer-table-tip-row"><span class="fireflyer-table-tip-name">{{ cell.tip.name }}</span><span class="fireflyer-table-tip-val">{{ cell.tip.exact }}</span></span>{% if cell.tip.desc %}<span class="fireflyer-table-tip-desc">{{ cell.tip.desc }}</span>{% endif %}</span></td>
             {%- else %}
-            <td class="{{ 'num' if cell.is_num else '' }}">{{ cell.text }}</td>
+            <td class="{{ 'num' if cell.is_num else ('is-unknown' if cell.is_unknown else '') }}">{{ cell.text }}</td>
             {%- endif %}
             {%- endfor %}
           </tr>

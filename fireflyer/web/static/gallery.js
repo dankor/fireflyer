@@ -132,6 +132,7 @@ document.addEventListener('change', function (e) {
 function openUpload(){
   var d = document.getElementById('upload-dialog'), f = d.querySelector('form');
   if (f.dataset.sql) dsKind(f, 'csv');
+  if (f.elements.type) dsType(f, 'regular');
   d.showModal(); f.elements.name.focus();
 }
 // A new dataset from a CSV file or a SQL query: the switch shows one kind's
@@ -146,9 +147,16 @@ function dsKind(f, kind){
   });
   f.querySelectorAll('.ds-kinds button').forEach(function(b){ b.classList.toggle('active', b.dataset.kind === kind); });
 }
+// Its type: regular or a dictionary, posted as `type`.
+function dsType(f, type){
+  f.elements.type.value = type;
+  f.querySelectorAll('.ds-new-type button').forEach(function(b){ b.classList.toggle('active', b.dataset.type === type); });
+}
 document.addEventListener('click', function(e){
   var b = e.target.closest('.ds-kinds button');
   if (b) dsKind(b.closest('form'), b.dataset.kind);
+  var t = e.target.closest('.ds-new-type button');
+  if (t) dsType(t.closest('form'), t.dataset.type);
 });
 
 // A connection's dialog: new (no button) or edit (the row's pencil, its

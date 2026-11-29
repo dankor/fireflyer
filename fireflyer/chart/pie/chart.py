@@ -6,6 +6,7 @@ import jinja2
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
+from fireflyer import dictionaries
 from fireflyer.params import (
     BoolParam,
     ColumnParam,
@@ -145,6 +146,7 @@ def _build_segments(
     active: set[str],
     emitter: str | None,
     fmt,
+    shown: list[tuple[str, bool]] | None = None,
 ) -> list[dict]:
     """One segment per category, used for both the SVG and the legend.
 
@@ -153,6 +155,10 @@ def _build_segments(
     in SVG. `click_token` is the `<emitter>|<column>=<value>` string sent on
     slice click when the chart renders inside a dashboard; the emitter prefix
     lets the dashboard exempt the source chart from its own crossfilter.
+
+    `labels` are the categories' keys — what a click filters on. `shown` is
+    what each says, when that differs: a dictionary's name for an id, with
+    whether it's Unknown.
     """
     n = len(values)
     # Start at 12 o'clock. SVG y grows downward, so angles increase clockwise.
@@ -188,10 +194,12 @@ def _build_segments(
         pct_y = CY + R_LABEL * math.sin(mid)
         text_w = len(percent + "%") * PCT_CHAR_W
         pct_w = text_w + 12
+        text, unknown = shown[i] if shown else (label, False)
         segments.append({
             "color": COLORS[i % len(COLORS)],
             "path": path,
-            "label": label,
+            "label": text,
+            "is_unknown": unknown,
             "display": fmt(value),
             # The unrounded, thousands-separated figure for the tooltip. Every
             # chart's tooltip shows this rather than the formatted value: a
@@ -311,7 +319,10 @@ class Pie:
             .drop_nulls(calcs_mod.VALUE)
             .sort(calcs_mod.VALUE, descending=True)
         )
-        labels = [str(v) if v is not None else "" for v in grouped[self.column].to_list()]
+        # A dictionary's column: the keys stay its ids, the slices say its names.
+        d = (getattr(self, "_dicts", None) or {}).get(self.column)
+        labels = [dictionaries.key_of(v, d) for v in grouped[self.column].to_list()]
+        shown = [dictionaries.shown(k, d) for k in labels] if d is not None else None
         values = [float(v) for v in grouped[calcs_mod.VALUE].to_list()]
         # Proportions are of the shown slices; the centre total is the calc
         # re-aggregated over the whole dataset (additive-independent — a dcount
@@ -320,11 +331,11 @@ class Pie:
         grand_total = calcs.scalar(lf, key)
 
         ctx = crossfilter or {}
-        active = set(ctx.get("active") or ())
+        active = dictionaries.active_keys(ctx.get("active"), getattr(self, "_dicts", None) or {}, self.column)
         emitter = ctx.get("emitter")
         segments = _build_segments(
             labels, values, shown_total, self.column, active, emitter,
-            lambda v: calcs.fmt(key, v),
+            lambda v: calcs.fmt(key, v), shown,
         )
 
         # `"_"` is the synthetic key for an inline/standalone calc with no real
