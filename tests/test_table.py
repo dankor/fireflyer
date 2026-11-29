@@ -618,12 +618,12 @@ def test_null_grouping_key_is_one_group(nulls_parquet):
         nulls_parquet, "    columns: [name]\n    measures: [total, items, n]\n"
     )
     _, rows = _grid(dash.to_html())
-    assert len(rows) == 2, rows                    # "a" and the null group
+    assert len(rows) == 2, rows                    # "a" and the null group, Unknown
 
     by_name = {r[0]: r[1:] for r in rows}
     assert by_name["a"] == ["12", "9", "2"]        # 5+7, 4+5, 2 rows
     # One row carrying *all three* measures, not three rows carrying one each.
-    assert by_name[""] == ["60", "6", "3"]         # 10+20+30, 1+2+3, 3 rows
+    assert by_name["Unknown"] == ["60", "6", "3"]  # 10+20+30, 1+2+3, 3 rows
 
 
 def test_every_key_null_still_gives_one_row(nulls_parquet):
@@ -634,14 +634,13 @@ def test_every_key_null_still_gives_one_row(nulls_parquet):
         "    filters:\n      - {column: team, op: in, values: [x]}\n",
     )
     _, rows = _grid(dash.to_html())
-    assert rows == [["", "60"]]
+    assert rows == [["Unknown", "60"]]
 
 
-def test_a_row_with_a_null_dimension_is_not_clickable(nulls_parquet):
-    """Dropping the null part would emit a token selecting a *superset* of the
-    row — `(name=null, team=x)` would filter on `team=x` alone and pull in every
-    named row on that team. The filter model has no "is null" op, so the honest
-    answer is no click."""
+def test_a_row_with_a_null_dimension_selects_null(nulls_parquet):
+    """A null is the Unknown value, and a click selects it: `(name=null,
+    team=x)` filters on both — not on `team=x` alone, which would pull in
+    every named row on that team."""
     dash = _nulls_dashboard(
         nulls_parquet, "    columns: [name, team]\n    measures: [total]\n"
     )
@@ -655,10 +654,12 @@ def test_a_row_with_a_null_dimension_is_not_clickable(nulls_parquet):
             continue
         (clickable if "hx-post" in tr else inert).append(cells)
 
-    assert clickable == [["a", "y", "12"]]
-    assert inert == [["", "x", "60"]]
-    # And no half-built token leaked into the markup.
-    assert "t|team=x" not in body
+    assert inert == []
+    assert sorted(clickable) == [["Unknown", "x", "60"], ["a", "y", "12"]]
+    assert f"t|name={filters_mod.NULL}|team=x" in body and "t|team=x" not in body
+    # The same click, from another chart, narrows to that row.
+    _, rows = _grid(dash.render_cell("t", cf_tokens=[f"other|name={filters_mod.NULL}|team=x"]))
+    assert rows == [["Unknown", "x", "60"]]
 
 
 # --- relabelled columns -------------------------------------------------------

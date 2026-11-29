@@ -742,6 +742,21 @@ class Dashboard:
         return dictionaries.load_all(lookups, self._resolve, self._dataset_meta, self._inline_names,
                                      may_read=lambda ref: self._role_filters(ref) is not None)
 
+    def kept_token(self, token: str) -> str:
+        """A token a chart emitted, as the dashboard keeps it: a dictionary's
+        name as its id. A chart reads names (`scan_chart`), so its clicks
+        carry them; a filter keeps ids, so a name renamed later still selects
+        its item. One that can't be translated is kept as it came."""
+        cfg = self.chart_configs.get(token.partition("|")[0])
+        if cfg is None:
+            return token
+        dataset = cfg.kwargs["dataset"]
+        try:
+            dicts = self._dictionaries(dataset, self.calc_sets.get(dataset))
+        except (NoAccess, dictionaries.DictionaryError):
+            return token
+        return dictionaries.token_ids(token, dicts)
+
     def _render_chart(
         self,
         cid: str,
@@ -778,17 +793,21 @@ class Dashboard:
         cross = filters_mod.decode_tokens(cf_tokens, exclude_emitter=cid)
         merged = role + declared + cross
         try:
-            # A filter on a level (`city.region`) as the ids it stands for.
-            applied_filters = dictionaries.rewrite(merged, dicts)
+            # The chart reads a dictionary's names, not its ids: the filters,
+            # which keep ids, as names — a level's (`city.region`) too.
+            applied_filters = dictionaries.to_names(merged, dicts)
+            chart_calcs = dictionaries.calcs_with_names(calcs, dicts)
         except dictionaries.DictionaryError as exc:
             return {"html": _chart_error_html(cid, exc), "panel": ""}
         kwargs["filters"] = [f.as_dict() for f in applied_filters]
         chart = cfg.cls(**kwargs)
         chart._resolve = self._resolve  # name -> Parquet source at read time
         # Calcs for this chart's dataset, so a `calc:` key resolves.
-        chart._calcs = calcs
-        # The dictionaries behind its columns, for names in place of ids.
+        chart._calcs = chart_calcs
+        # The dictionaries behind its columns: `scan_chart` reads their names.
         chart._dicts = dicts
+        # What this chart emitted, as it writes it: names for ids.
+        own = [dictionaries.token_names(t, dicts) for t in filters_mod.tokens_for(cf_tokens, cid)]
 
         refresh = {
             "endpoint": CELL_ENDPOINT,
@@ -800,7 +819,7 @@ class Dashboard:
         }
         try:
             if isinstance(chart, Pie):
-                active = filters_mod.active_values_for(cf_tokens, cid, chart.column)
+                active = filters_mod.active_values_for(own, cid, chart.column)
                 chart_html = chart.to_html(
                     crossfilter={
                         "endpoint": CROSSFILTER_ENDPOINT,
@@ -813,10 +832,10 @@ class Dashboard:
                     refresh=refresh,
                 )
             elif isinstance(chart, Bar):
-                active = filters_mod.active_values_for(cf_tokens, cid, chart.y)
+                active = filters_mod.active_values_for(own, cid, chart.y)
                 grain, offset = view_for(grain_tokens, cid)
                 # Whole tokens, so a segment lights only for its own (x, y) cell.
-                selected = filters_mod.tokens_for(cf_tokens, cid)
+                selected = set(own)
                 chart_html = chart.to_html(
                     crossfilter={
                         "endpoint": CROSSFILTER_ENDPOINT,
@@ -846,7 +865,7 @@ class Dashboard:
                         "target": CROSSFILTER_TARGET,
                         "include": CROSSFILTER_INCLUDE,
                         "emitter": cid,
-                        "selected": filters_mod.tokens_for(cf_tokens, cid),
+                        "selected": set(own),
                     },
                 )
             else:

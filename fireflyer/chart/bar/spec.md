@@ -42,7 +42,7 @@ Display a calc distribution as **stacked** vertical bars, broken down by a secon
 - Labels follow the grain: `2026-06-01` (day, and the Monday for a week),
   `2026-06` (month), `2026 Q2` (quarter), `2026` (year). Rows whose value is
   null — usually a `str2dt()` pattern that doesn't match every row — collect
-  into one `(no date)` bar sorted last, rather than a blank one.
+  into one **Unknown** bar sorted last, rather than a blank one.
 - **Grain picker.** Inside a dashboard a segmented control sits **directly
   beneath the plot**, on the axis it governs — `A` (auto) then `Y Q M W D`,
   coarsest to finest — and re-renders the chart at the chosen grain. `A`'s
@@ -155,14 +155,16 @@ Display a calc distribution as **stacked** vertical bars, broken down by a secon
 - A stack total sums the segment values, so an **additive** calc (count/sum)
   is what makes a stacked bar meaningful.
 
-## Dictionary columns
+## Unknown
 
-If `x` or `y` holds the ids of a dictionary (`lookup()`, see `architecture.md`
-→ Dictionaries), the axis labels, the legend and the tooltips show the
-dictionary's **names**. The ids that the dictionary doesn't have, and an empty
-id, make one item, **Unknown**, shown in italic and muted. A tie of two bar
-totals is broken by name, and Unknown comes after the names. A click keeps the id in its token, and `∅` (null)
-for Unknown.
+The rows with no value in `x` (a date that didn't parse too), or in `y`, make
+one item, **Unknown**, shown in italic and muted. A tie of two bar totals is
+broken by label, and Unknown comes after the others. A click on it selects
+those rows: its token holds `∅` (null), also on a bucketed axis.
+
+A column of a dictionary's ids (`lookup()`, see `architecture.md` →
+Dictionaries) needs no code here: the chart reads the names, and an id the
+dictionary doesn't have is null, so it is in Unknown.
 
 ## Theming
 - Card, text, legend, and tooltip colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.

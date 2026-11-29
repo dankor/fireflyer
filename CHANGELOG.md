@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
+### Changed
+
+- **Charts have no code for dictionaries.** A chart reads a column of a
+  dictionary's ids as the names, and an id that the dictionary doesn't have as
+  no value. The dashboard keeps ids: it changes filters into names before a
+  chart reads, and a clicked name into its id. A new chart type shows names
+  with no more work.
+- **Every chart shows the rows with no value as one item, Unknown**, in italic
+  and muted, on any column. A click on it selects those rows. Before, it was a
+  blank item that a click did not select, or `(no date)` on a time axis.
+  A table row with an empty value is now clickable too, and an empty cell of
+  a column reads Unknown.
+- **Each name in a dictionary is there and unique**, as each `id` is. A chart
+  shows an item by its name, so two items with one name were two items that
+  look the same. A build, a new dataset and an inline dictionary refuse a
+  repeated name or an item with no name.
+  A chart reads a dictionary through the same check: if a dictionary that
+  you have has a repeated name, its charts show the error. Change the names
+  to show them again.
+
 ## [0.33.0] - 2026-11-29
 
 ### Added
@@ -1681,7 +1703,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/dankor/fireflyer/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/dankor/fireflyer/compare/v0.32.2...v0.33.0
 [0.32.2]: https://github.com/dankor/fireflyer/compare/v0.32.1...v0.32.2
 [0.32.1]: https://github.com/dankor/fireflyer/compare/v0.32.0...v0.32.1

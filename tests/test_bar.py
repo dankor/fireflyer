@@ -201,7 +201,7 @@ layout:
   - ["@40", "b"]
 """
     html = ff.Dashboard.from_yaml(yaml).to_html()
-    return re.findall(r'class="fireflyer-bar-label"[^>]*>([^<]+)<', html)
+    return re.findall(r'class="fireflyer-bar-label[^"]*"[^>]*>([^<]+)<', html)
 
 
 def test_grain_stays_on_days_when_they_fit(csv_to_parquet):
@@ -380,9 +380,9 @@ def test_grain_tokens_round_trip_as_hidden_inputs(csv_to_parquet):
 
 def test_unparsed_dates_get_a_named_bucket(csv_to_parquet):
     """A row whose timestamp doesn't match the str2dt pattern becomes null, and
-    nulls collect into one clearly-labelled bar at the end of the axis — a blank
-    bar there reads as a rendering glitch rather than a data problem."""
-    from fireflyer.chart.bar.chart import NO_DATE_LABEL
+    nulls collect into one Unknown bar at the end of the axis — a blank bar
+    there reads as a rendering glitch rather than a data problem."""
+    from fireflyer.filters import UNKNOWN
 
     csv = (
         "day,status,amount\n"
@@ -392,7 +392,7 @@ def test_unparsed_dates_get_a_named_bucket(csv_to_parquet):
         "also broken,paid,1\n"
     )
     labels = _labels(csv_to_parquet(csv, "unparsed"))
-    assert labels[-1] == NO_DATE_LABEL          # nulls sort last, after real dates
+    assert labels[-1] == UNKNOWN                # nulls sort last, after real dates
     assert labels[:2] == ["2026-01-01", "2026-02-01"]
 
 

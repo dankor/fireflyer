@@ -223,15 +223,23 @@ many values). A list is never a chart's axis or slice: the single-column fields
 
 **A value `null`** matches a row that has no value: `in [a, null]` keeps the
 rows that are `a` or empty, and `ni [null]` keeps the rows that have a value.
-On a column of a dictionary's ids, `null` is **Unknown** (see Dictionaries). A
-form and a click token carry only text, so there `null` travels as
+A form and a click token carry only text, so there `null` travels as
 `filters.NULL` (`∅`); `normalize`, the token reader and `parse_filters` change
 it back to `None`, and the YAML keeps `null`.
 
+**Unknown.** Every chart shows the rows with no value in a column it groups by
+as one item, **Unknown**, in italic and muted (`filters.label_of`; `.is-unknown`
+in each chart's CSS). Its key, and its part of a click token, is
+`filters.NULL` (`filters.key_of`), so a click on it selects those rows. A bar
+puts it after the other bars of the same total, and after the dates on a time
+axis — a date that didn't parse is in it too; a table sorts it last in both
+directions. On a column of a dictionary's ids, an id the dictionary doesn't
+have is in Unknown too (see Dictionaries).
+
 **A level of a dictionary** — `city.region` — is a filter's column when `city`
 holds a dictionary's ids. The dashboard changes the filter into one on `city`,
-on the ids whose `region` is in the values (`dictionaries.rewrite`), before the
-chart reads the data.
+on the names of the items whose `region` is in the values
+(`dictionaries.to_names`), before the chart reads the data.
 
 **`between` is half-open on dates** — `low <= v < high` — so adjacent ranges tile without double-counting. It's an **owner-approved addition** to the original in/not-in-only model, added because a bucketed axis is a *range*: a bar labelled `2026-06` covers every date in June, which no list of exact values can express. Half-open is what lets `2026-06` and `2026-07` sit next to each other cleanly. **On numbers it is inclusive** — `low <= v <= high` — an owner-approved refinement: nothing tiles numbers (the bar's buckets are always dates), and a number range is picked by a person — a price from 10 to 20 — who means 20 too. So `values: [10, 20]` on a number column includes 20. Bounds are compared as numbers when both parse as numbers, as text otherwise — text is correct for the case it exists for, since ISO-8601 dates sort chronologically as strings, but `"10" < "9"` lexicographically, so numeric bounds have to opt out of the stringify-both-sides rule the other ops use.
 
@@ -657,11 +665,12 @@ dictionary is refused at once (`datasets._check_dictionary`). The build checks i
 * an `id` column and a `name` column;
 * every column is text (no `to_number()` or other typed formula);
 * each `id` is there and unique;
+* each `name` is there and unique — a chart shows an item by its name;
 * at most `row_limit:` rows — 100 000 when the mapping leaves it out;
 * no `lookup()` and no service columns (`column_map.parse`);
 * permissions are `full` or nothing: no role sees only some items.
 
-Repeated names are allowed: two items, shown as two. An upload or a refresh
+An upload or a refresh
 keeps the type, as it keeps `permissions:`. The type's icon is in a box the
 size of a mode button (`portal._type_mark`).
 
@@ -687,16 +696,19 @@ book icon). On the dataset page the icon links to the dictionary.
 then the calcs') and reads each dictionary through the dashboard's resolver
 (`dictionaries.load_all`), so the reader's access applies. Then:
 
-* `scan_chart` makes each id the dictionary doesn't have null
-  (`unknown_to_null`), so all of them make **one Unknown group**;
-* a level filter becomes a filter on the ids (`rewrite`);
-* the chart gets `chart._dicts` (column → `Dictionary`). The pie, the bar and
-  the table keep the ids as their keys — so a click token holds the id, and
-  `filters.NULL` for Unknown — and show the names (`dictionaries.shown`). The
-  table sorts and searches by name (the ids ride beside each column, `__id__`,
-  and break a tie between two equal names); the bar breaks a tie of totals by
-  name. Unknown sorts after the names in both directions
-  (`dictionaries.is_unknown_expr`: "Unknown" is not a name). Unknown is shown apart (`.is-unknown`: italic, muted);
+* the chart gets `chart._dicts` (column → `Dictionary`), and `scan_chart`
+  reads each such column as the **names** (`dictionaries.with_names`). An id
+  the dictionary doesn't have, or none, is null: the chart's **Unknown** (see
+  Filters → Unknown). So a chart has **no code for dictionaries**: it groups,
+  sorts, searches and shows names as on any text column. Each name is unique
+  in its dictionary, so a name stands for one id;
+* what the dashboard keeps holds **ids**, and it translates at the edge of the
+  chart. Into the chart: its filters and the `filters` of its calcs, with each
+  id as its name and a level as the names of its items (`to_names`,
+  `calcs_with_names`), and the chart's own tokens, to light what was clicked
+  (`token_names`). Out of the chart: a click carries a name, and the
+  `/dashboard` route keeps its id (`Dashboard.kept_token` → `token_ids`).
+  A role's filters are applied first, on the ids (`scan.narrow`);
 * the filter panel shows names for ids (`dictionaries.values_text`).
 
 A dictionary the reader can't read locks the chart (`NoAccess`). A missing
@@ -710,8 +722,8 @@ a **level** — every column of the dictionary but `id` — written
 +/− (`params.with_levels`, `_column_picker`). A chart's own column fields
 (`x`, `column`) don't take a level. A role's filters (a dataset's
 permissions) name ids only: no levels, no Unknown — a filter row with no
-dashboard behind it offers neither. In a calc's formula the column gives the
-id.
+dashboard behind it offers neither. In a column calc's formula the column
+gives the id (it is made before the names); in an aggregate calc's, the name.
 
 **Guards and cascades** (`app._facts_using`: every dataset, of any group that
 can read the dictionary's, whose `lookup()` names it):
@@ -730,8 +742,8 @@ also when you compare or restore an older version of the fact.
 **The assistant** sees a dictionary as `name (dictionary)` and a fact's column
 as `dict(<dictionary>)`, and its prompt has a Dictionaries section.
 
-For later: grouping a chart by a level (it needs a join of the fact and the
-dictionary when a chart reads), a dictionary as a chart's dataset (a tree or a
+For later: grouping a chart by a level (`city.region` as a bar's `x`: the
+same swap as the names, `with_names`, with the level's values), a dictionary as a chart's dataset (a tree or a
 table can show its levels), `city.name` in a formula, and a history of builds
 with their errors.
 

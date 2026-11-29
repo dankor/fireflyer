@@ -83,11 +83,9 @@ Display the contents of a CSV as a tabular HTML view.
   toggling as a unit (click again to clear the whole combination), the same shape
   the bar uses for its two-dimension segments. Grouped, the dimensions are the
   `columns:` the table groups by; raw, they're every column shown, so a click
-  drills to that one record. Measures are values, never filter terms. A row with **any**
-  null dimension isn't clickable: the filter model has no "is null" op, and
-  dropping just the null part would emit a token selecting a *superset* of the
-  row — clicking `(name=null, team=x)` would filter on `team=x` alone and quietly
-  pull in every named row on that team. Token
+  drills to that one record. Measures are values, never filter terms. A null
+  dimension is Unknown, and its part of the token is `∅` (null): clicking
+  `(name=null, team=x)` filters on both, not on `team=x` alone. Token
   values come from Polars' string cast — the same cast `filters.predicates`
   compares against, which matters for a temporal column, where Python's `str()`
   would produce text that matches nothing.
@@ -96,17 +94,13 @@ Display the contents of a CSV as a tabular HTML view.
   same treatment the pie and bar give a selection. Standalone there's no
   dashboard to emit into, so rows aren't clickable.
 - Alternating row backgrounds; hover highlights the row under the cursor.
-- Empty cells render blank, not as the string `None`.
+- An empty dimension cell reads **Unknown**, in italic and muted. `sort` puts
+  Unknown last, in both directions, and the search box finds it by that word.
+  An empty measure cell stays blank.
 
-## Dictionary columns
-
-A column in `columns` that holds the ids of a dictionary (`lookup()`, see
-`architecture.md` → Dictionaries) shows the dictionary's **names**. `sort` and
-the search box use the names; two items with one name keep the order of their
-ids. Unknown is last, in both directions. The ids that the dictionary doesn't have, and an empty id, make one row
-value, **Unknown**, shown in italic and muted. A row's click keeps the id in
-its token, and `∅` (null) for Unknown — unlike an empty value of another
-column, which makes the row not clickable.
+A column of a dictionary's ids (`lookup()`, see `architecture.md` →
+Dictionaries) needs no code here: the table reads the names, so it sorts and
+searches by name, and an id the dictionary doesn't have is Unknown.
 
 ## Theming
 Card, header, row stripes, hover highlight, borders, search input, and pagination colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart's `.fireflyer-chart-root`, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
