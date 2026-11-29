@@ -28,7 +28,7 @@ datasets:
     1,Kyiv,East
     2,Lviv,West
     3,Springfield,West
-    4,Springfield,East
+    4,Odesa,East
   orders: |
     city_id,amount
     1,10
@@ -178,6 +178,8 @@ def test_a_new_dataset_can_be_a_dictionary(store):
 @pytest.mark.parametrize("csv, message", [
     (b"city_id,city\n1,Kyiv\n", "needs an `id` column"),
     (b"id,name\n1,Kyiv\n1,Lviv\n", "the id '1' is in the dictionary more than once"),
+    (b"id,name\n1,Kyiv\n2,Kyiv\n", "the name 'Kyiv' is in the dictionary more than once"),
+    (b"id,name\n1,Kyiv\n2,\n", "every item of a dictionary needs a `name`"),
     (b"id,name\n1,Kyiv\n2,Lviv\n", "may have 1 rows; this one has 2"),
 ])
 def test_a_new_dictionary_is_checked_before_it_is_kept(store, csv, message):
@@ -197,7 +199,7 @@ def test_charts_on_a_managed_fact_show_its_dictionarys_names(store):
                  "layout:\n  - ['@40', p]\n")
     html = Dashboard.from_yaml(yaml_text, datasets=store).render_cell("p")
     assert "Kyiv" in html and "Lviv" in html and "Unknown" in html
-    assert {"p|city=1", "p|city=2", f"p|city={NULL}"} <= set(_tokens(html))
+    assert {"p|city=Kyiv", "p|city=Lviv", f"p|city={NULL}"} <= set(_tokens(html))
     # A lookup of a dataset that isn't a dictionary is the chart's error.
     store.create("plain", b"a\n1\n")
     store.remap("orders", "columns:\n  city: lookup(plain, city_id)\n  amount: to_number(amount)\n")
@@ -211,18 +213,44 @@ def test_charts_on_a_managed_fact_show_its_dictionarys_names(store):
 def test_every_chart_shows_names_with_one_unknown_item():
     dash = Dashboard.from_yaml(INLINE)
     rows = _rows(dash.render_cell("t"))
-    # Sorted by name; two items with one name stay two; ids 9 and none are one Unknown.
-    assert rows == [["Kyiv", "10"], ["Lviv", "20"], ["Springfield", "5"], ["Springfield", "7"], ["Unknown", "3"]]
+    # Sorted by name; ids 9 and none are one Unknown.
+    assert rows == [["Kyiv", "10"], ["Lviv", "20"], ["Odesa", "7"], ["Springfield", "5"], ["Unknown", "3"]]
     for cid in "pbt":
         html = dash.render_cell(cid)
         assert "Kyiv" in html and "is-unknown" in html
-        assert f"{cid}|city={NULL}" in _tokens(html) and f"{cid}|city=1" in _tokens(html)
+        # The chart reads names, so its clicks carry them; the dashboard keeps ids.
+        assert f"{cid}|city={NULL}" in _tokens(html) and f"{cid}|city=Kyiv" in _tokens(html)
+
+
+def test_a_click_keeps_the_id_and_lights_its_item():
+    dash = Dashboard.from_yaml(INLINE)
+    assert dash.kept_token("p|city=Springfield") == "p|city=3"
+    assert dash.kept_token(f"p|city={NULL}") == f"p|city={NULL}"
+    assert dash.kept_token("p|city=Kyiv|other=Kyiv") == "p|city=1|other=Kyiv"
+    assert dash.kept_token("nope|city=Kyiv") == "nope|city=Kyiv"      # no such chart
+    # The kept id lights its item again, in the chart that was clicked.
+    html = dash.render_cell("p", cf_tokens=["p|city=3"])
+    assert re.search(r'data-active="1"[^>]*"toggle": "p\|city=Springfield"', html)
+    rows = re.findall(r'<tr class="[^"]*active[^"]*"[^>]*>.*?<td[^>]*>([^<]*)',
+                      dash.render_cell("t", cf_tokens=["t|city=3"]), re.S)
+    assert rows == ["Springfield"]
+
+
+def test_the_dashboard_route_keeps_the_id_of_a_click(monkeypatch):
+    monkeypatch.delenv("FIREFLYER_PORTAL", raising=False)
+    client = TestClient(app_mod.app)
+    page = client.post("/dashboard", data={"yaml_text": INLINE, "toggle": "p|city=Springfield"}).text
+    kept = re.findall(r'name="cf" value="([^"]*)"', page)
+    assert kept == ["p|city=3"]
+    # A second click on it removes it.
+    page = client.post("/dashboard", data={"yaml_text": INLINE, "cf": kept, "toggle": "p|city=Springfield"}).text
+    assert re.findall(r'name="cf" value="([^"]*)"', page) == []
 
 
 @pytest.mark.parametrize("sort", ["city", "-city"])
 def test_unknown_sorts_last_in_either_direction(sort):
     """A name after "Unknown" (here in Cyrillic) still comes before it."""
-    text = INLINE.replace("4,Springfield,East", "4,Житомир,East").replace("sort: [city]", f"sort: ['{sort}']")
+    text = INLINE.replace("4,Odesa,East", "4,Житомир,East").replace("sort: [city]", f"sort: ['{sort}']")
     names = [r[0] for r in _rows(Dashboard.from_yaml(text).render_cell("t"))]
     assert names[-1] == "Unknown"
     assert names[:-1] == sorted(names[:-1], reverse=sort.startswith("-"))
@@ -230,9 +258,9 @@ def test_unknown_sorts_last_in_either_direction(sort):
 
 def test_a_bar_puts_unknown_after_the_names_of_the_same_value():
     text = INLINE.replace("9,1\n", "9,7\n").replace(",2\n", ",0\n").replace("4,7\n", "4,7\n")
-    html = Dashboard.from_yaml(text.replace("4,Springfield,East", "4,Житомир,East")).render_cell("b")
+    html = Dashboard.from_yaml(text.replace("4,Odesa,East", "4,Житомир,East")).render_cell("b")
     labels = [t.split("=", 1)[1] for t in _tokens(html)]
-    assert labels.index("4") < labels.index(NULL)        # Житомир 7, Unknown 7
+    assert labels.index("Житомир") < labels.index(NULL)  # Житомир 7, Unknown 7
 
 
 def test_a_click_on_unknown_filters_the_others_on_it():
@@ -252,7 +280,12 @@ def test_a_filter_on_a_level_keeps_the_items_in_it():
 def test_a_saved_null_filters_on_unknown():
     dash = Dashboard.from_yaml(INLINE.replace(
         "sort: [city]}", "sort: [city], filters: [{column: city, op: ni, values: [null]}]}"))
-    assert [r[0] for r in _rows(dash.render_cell("t"))] == ["Kyiv", "Lviv", "Springfield", "Springfield"]
+    assert [r[0] for r in _rows(dash.render_cell("t"))] == ["Kyiv", "Lviv", "Odesa", "Springfield"]
+
+
+def test_an_inline_dictionary_with_a_repeated_name_is_the_charts_error():
+    html = Dashboard.from_yaml(INLINE.replace("4,Odesa,East", "4,Kyiv,East")).render_cell("p")
+    assert "fireflyer-chart-error" in html and "the name &#x27;Kyiv&#x27; is in the dictionary more than once" in html
 
 
 def test_a_lookup_of_no_dataset_is_the_charts_error():
@@ -293,13 +326,14 @@ def test_a_ticked_unknown_is_saved_as_null():
 def test_the_filter_form_shows_names_and_offers_unknown_and_levels():
     fields = config_edit.filter_fields_for(INLINE, "orders", column="city")
     picked = re.findall(r'value="([^"]*)"[^>]*><span[^>]*>([^<]*)', fields)
-    assert picked == [("1", "Kyiv"), ("2", "Lviv"), ("3", "Springfield"), ("4", "Springfield"), (NULL, "Unknown")]
+    assert picked == [("1", "Kyiv"), ("2", "Lviv"), ("4", "Odesa"), ("3", "Springfield"), (NULL, "Unknown")]
     assert 'data-column="city.region"' in fields and "ff-colpick-levels" in fields
     level = config_edit.filter_fields_for(INLINE, "orders", column="city.region")
     assert re.findall(r'value="([^"]*)"[^>]*><span', level) == ["East", "West"]
     ticked = config_edit.filter_fields_for(INLINE, "orders", column="city", values=[None, "3"])
     assert re.findall(r'value="([^"]*)" checked', ticked) == [NULL, "3"]
-    assert config_edit.filter_values_for(INLINE, "orders", "city", query="spr").count("Springfield") == 2
+    found = config_edit.filter_values_for(INLINE, "orders", "city", query="spr")
+    assert "Springfield" in found and "Kyiv" not in found
 
 
 def test_a_role_filter_names_ids_only(store):

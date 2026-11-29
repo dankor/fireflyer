@@ -14,9 +14,11 @@ numbers here: a number range is picked by a person (a price from 10 to 20), who
 means 20 too.
 
 A value `null` (None) matches a row with no value: `in [a, null]` keeps the
-rows that are `a` or empty, `ni [null]` the rows that have one. On a column of
-a dictionary's ids that is **Unknown** (see `dictionaries.py`). In a form or a
-click token, where everything is text, null travels as `NULL`.
+rows that are `a` or empty, `ni [null]` the rows that have one. A chart shows
+the group of rows with no value as one item, **Unknown** (`label_of`) — on a
+column of a dictionary's ids, an id the dictionary doesn't have is one of them
+(see `dictionaries.py`). In a form or a click token, where everything is text,
+null travels as `NULL` (`key_of`).
 
 On a **list** column (text read by `to_list()`) `in` means the list **contains**
 one of the values, `ni` that it contains none of them — an empty list contains
@@ -38,8 +40,21 @@ OPS = ("in", "ni", "between")
 # How a null value travels where everything is text: a form's checkbox, a click
 # token. `normalize` and the token reader turn it back into None.
 NULL = "\u2205"
+# What a chart shows for the group of rows with no value.
+UNKNOWN = "Unknown"
 # `between` is a range, so it needs exactly a low and a high bound.
 _BETWEEN_ARITY = 2
+
+
+def key_of(value) -> str:
+    """A chart's group, as its click token and its key carry it: null as
+    `NULL`, so a click on the Unknown group selects the rows with no value."""
+    return NULL if value is None else str(value)
+
+
+def label_of(key: str) -> tuple[str, bool]:
+    """`(text, is_unknown)` a chart shows for the group `key`."""
+    return (UNKNOWN, True) if key == NULL else (key, False)
 
 
 class FilterError(ValueError):
@@ -434,6 +449,22 @@ def range_part(column: str, low, high) -> str:
 def value_part(column: str, value) -> str:
     """An `in` token part. A null value travels as `NULL`."""
     return f"{column}{_IN_SEP}{NULL if value is None else value}"
+
+
+def map_values(token: str, change) -> str:
+    """`token` with the value of each of its `in` parts as `change(column,
+    value)` gives it (null as None) — how a dictionary's name in a click
+    becomes its id. A global token and a range part stay as they are."""
+    emitter, sep, rest = token.partition("|")
+    if not sep or emitter == GLOBAL:
+        return token
+    parts = []
+    for part in rest.split("|"):
+        column, is_in, value = part.partition(_IN_SEP)
+        if is_in and column:
+            part = value_part(column, change(column, None if value == NULL else value))
+        parts.append(part)
+    return f"{emitter}|{'|'.join(parts)}"
 
 
 # --- URL state -------------------------------------------------------------------

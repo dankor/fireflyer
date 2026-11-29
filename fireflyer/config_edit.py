@@ -241,8 +241,8 @@ def _dictionary_choices(d, level, query="", unknown=True) -> ValueChoices:
     values = [v for v, _ in rows]
     labels = {v: label for v, label in rows}
     if level is None and unknown:
-        labels.update({filters_mod.NULL: dictionaries.UNKNOWN})
-        if not query or query.lower() in dictionaries.UNKNOWN.lower():
+        labels.update({filters_mod.NULL: filters_mod.UNKNOWN})
+        if not query or query.lower() in filters_mod.UNKNOWN.lower():
             values.append(filters_mod.NULL)
     return ValueChoices(values, more=more, labels=labels)
 

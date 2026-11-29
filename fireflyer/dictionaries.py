@@ -7,15 +7,22 @@ the **levels** a filter can choose (`region`, `country`). Every column is text.
 A column of another dataset (a **fact**) holds the ids of a dictionary. Its
 formula says which: `lookup(cities, city_id)` — in the fact's mapping, or in a
 column calc of a dashboard for inline data. Nothing is joined when the fact is
-built: it keeps the ids, and a chart looks the names up each time it reads.
+built: it keeps the ids.
 
-    filter "city in [<id>]"          ─▶ scan the fact where city in ids
-    filter "city.region in [Europe]" ─▶ the dictionary's ids in Europe ─▶ the same
-    a chart groups by city (ids)     ─▶ the dictionary: id → name, for the labels
+**Ids where they're kept, names where a chart reads.** When a chart reads a
+fact, its column holds the names (`with_names`), so a chart has no code for
+dictionaries: it groups, sorts, searches and shows names, as on any text
+column. Each name is unique, so a name stands for one id. What a dashboard
+keeps — a filter, a click — holds ids, and the dashboard translates at the
+edge of the chart:
 
-An id that the dictionary doesn't have is **Unknown**: one item, shown apart
-from the names. When a chart reads a fact, such ids become null (`unknown_to_null`),
-so all of them fall in one group, and a filter value `null` selects them.
+    filter "city in [<id>]"          ─▶ the chart's filter: city in [<name>]  (`to_names`)
+    filter "city.region in [Europe]" ─▶ city in [the names of the items in Europe]
+    a click on a slice "Kyiv"        ─▶ the token keeps its id                (`token_ids`)
+
+An id that the dictionary doesn't have is **Unknown**: in the chart it is null,
+so it joins the rows with no id in the one group a chart shows for null
+(`filters.label_of`), and a filter value `null` selects them.
 
 An inline dataset is a dictionary when a `lookup()` names it: it is checked as
 one when it's read.
@@ -23,15 +30,14 @@ one when it's read.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import copy
+from dataclasses import dataclass, field, replace
 
 import polars as pl
 
+from fireflyer import filters as filters_mod
 from fireflyer import groups
 from fireflyer.column_map import DEFAULT_ROW_LIMIT, REQUIRED
-
-# What a chart and a filter show for an id with no item, or no id.
-UNKNOWN = "Unknown"
 # `city.region`: the level `region` of the dictionary behind `city`.
 LEVEL_SEPARATOR = "."
 
@@ -42,8 +48,9 @@ class DictionaryError(ValueError):
 
 def check(frame: pl.DataFrame, row_limit: int | None = DEFAULT_ROW_LIMIT) -> None:
     """Refuse a built dictionary that breaks a rule: an `id` and a `name`
-    column, every column text, each id there and unique, at most `row_limit`
-    rows (None: no limit to check). The message names the first problem."""
+    column, every column text, each id and each name there and unique, at
+    most `row_limit` rows (None: no limit to check). The message names the
+    first problem."""
     missing = [c for c in REQUIRED if c not in frame.columns]
     if missing:
         raise DictionaryError(f"a dictionary needs an `{missing[0]}` column")
@@ -56,12 +63,15 @@ def check(frame: pl.DataFrame, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Non
         raise DictionaryError(
             f"a dictionary may have {row_limit:,} rows; this one has {frame.height:,} (set `row_limit:` to allow more)"
         )
-    ids = frame.get_column("id")
-    if ids.null_count() or (ids.str.strip_chars() == "").any():
-        raise DictionaryError("every item of a dictionary needs an `id`")
-    repeated = ids.filter(ids.is_duplicated())
-    if repeated.len():
-        raise DictionaryError(f"the id {repeated[0]!r} is in the dictionary more than once")
+    # A chart shows an item by its name, so two items may not share one.
+    for column in REQUIRED:
+        values = frame.get_column(column)
+        if values.null_count() or (values.str.strip_chars() == "").any():
+            article = "an" if column == "id" else "a"
+            raise DictionaryError(f"every item of a dictionary needs {article} `{column}`")
+        repeated = values.filter(values.is_duplicated())
+        if repeated.len():
+            raise DictionaryError(f"the {column} {repeated[0]!r} is in the dictionary more than once")
 
 
 @dataclass
@@ -71,13 +81,21 @@ class Dictionary:
     ref: str
     frame: pl.DataFrame
     _names: dict = field(default=None, repr=False)
+    _ids: dict = field(default=None, repr=False)
 
     @property
     def names(self) -> dict[str, str]:
         """id -> name."""
         if self._names is None:
-            self._names = dict(zip(self.frame["id"].to_list(), self.frame["name"].fill_null("").to_list()))
+            self._names = dict(zip(self.frame["id"].to_list(), self.frame["name"].to_list()))
         return self._names
+
+    @property
+    def ids_by_name(self) -> dict[str, str]:
+        """name -> id: one each, as `check` makes sure."""
+        if self._ids is None:
+            self._ids = {name: id_ for id_, name in self.names.items()}
+        return self._ids
 
     @property
     def ids(self) -> list[str]:
@@ -91,12 +109,9 @@ class Dictionary:
 
     def label(self, value) -> str:
         """The name of id `value`; Unknown for no id, or one with no item."""
-        if value is None or value == "":
-            return UNKNOWN
-        return self.names.get(str(value), UNKNOWN)
-
-    def is_known(self, value) -> bool:
-        return value is not None and str(value) in self.names
+        if value is None:
+            return filters_mod.UNKNOWN
+        return self.names.get(str(value), filters_mod.UNKNOWN)
 
     def ids_where(self, level: str, values) -> list[str]:
         """The ids whose `level` is one of `values` — what a filter on
@@ -219,77 +234,71 @@ def split_level(column: str) -> tuple[str, str | None]:
     return (base, level) if sep else (column, None)
 
 
-def unknown_to_null(lf: pl.LazyFrame, dicts: dict[str, Dictionary]) -> pl.LazyFrame:
-    """Each column of `lf` that holds a dictionary's ids, with the ids the
-    dictionary doesn't have made null — so every Unknown falls in one group."""
+def with_names(lf: pl.LazyFrame, dicts: dict[str, Dictionary]) -> pl.LazyFrame:
+    """Each column of `lf` that holds a dictionary's ids, as their names — an
+    id with no item, or none, is null: the Unknown group."""
     schema = lf.collect_schema()
     changes = [
-        pl.when(pl.col(c).is_in(d.ids)).then(pl.col(c)).otherwise(None).alias(c)
+        pl.col(c).cast(pl.String).replace_strict(d.ids, [d.names[i] for i in d.ids], default=None,
+                                                 return_dtype=pl.String).alias(c)
         for c, d in dicts.items() if c in schema
     ]
     return lf.with_columns(changes) if changes else lf
 
 
-def key_of(value, d: Dictionary | None) -> str:
-    """A group's key in a chart, as text: on a dictionary's column the null
-    group (Unknown) is `filters.NULL`, so a click on it selects null; on any
-    other column a null is "", as it always was."""
-    from fireflyer.filters import NULL
-
-    if value is None:
-        return NULL if d is not None else ""
-    return str(value)
-
-
-def shown(key: str, d: Dictionary | None) -> tuple[str, bool]:
-    """`(text, is_unknown)` a chart shows for group `key`: the name on a
-    dictionary's column, Unknown for an id with no item; the key elsewhere."""
-    from fireflyer.filters import NULL
-
-    if d is None:
-        return key, False
-    text = d.label(None if key == NULL else key)
-    return text, not d.is_known(None if key == NULL else key)
-
-
-def active_keys(active, dicts: dict, column: str) -> set[str]:
-    """Clicked values (from tokens, null as None) as the keys `key_of` gives."""
-    d = dicts.get(column)
-    return {key_of(v, d) if d is not None else v for v in (active or ())}
-
-
-def names_expr(column: str, d: Dictionary) -> pl.Expr:
-    """`column` (ids) as the names a person reads — Unknown for the rest."""
-    return (pl.col(column).replace_strict(d.ids, [d.names[i] for i in d.ids], default=None,
-                                          return_dtype=pl.String).fill_null(UNKNOWN))
-
-
-def is_unknown_expr(column: str, d: Dictionary) -> pl.Expr:
-    """True where `column` (ids) has no item in `d` — no id too. A sort puts
-    these last, whatever the order of the names: "Unknown" is not a name."""
-    return pl.col(column).cast(pl.String).is_in(d.ids).not_().fill_null(True)
-
-
-def rewrite(filters: list, dicts: dict[str, Dictionary]) -> list:
-    """`filters` as the fact can apply them: one on a level (`city.region`)
-    becomes one on the column, on the ids of the items in those values. A
-    filter on a column with no dictionary is kept as it is."""
+def to_names(filters: list, dicts: dict[str, Dictionary]) -> list:
+    """`filters`, which keep ids, as a chart that reads names applies them:
+    each id as its name, and one on a level (`city.region`) as the names of
+    the items in those values. A filter on a column with no dictionary is
+    kept as it is."""
     from fireflyer.filters import Filter
 
     out = []
     for f in filters:
         base, level = split_level(f.column)
         d = dicts.get(base)
-        if d is None or level is None:
+        if d is None:
             out.append(f)
             continue
         if f.op == "between":
-            raise DictionaryError(f"filter on {f.column!r}: a dictionary level takes = or ≠, not a range")
-        ids = d.ids_where(level, f.values)
-        # No item in those values: `in` keeps nothing, `ni` keeps everything —
-        # an id no dictionary has stands for "none".
-        out.append(Filter(base, f.op, tuple(ids) or ("",)))
+            raise DictionaryError(f"filter on {f.column!r}: a dictionary's column takes = or ≠, not a range")
+        if level is None:
+            # An id with no item is null in the chart, so it matches nothing:
+            # "" is no name (`check`).
+            names = [None if v is None else d.names.get(str(v), "") for v in f.values]
+        else:
+            names = [d.names[i] for i in d.ids_where(level, f.values)] or [""]
+        out.append(Filter(base, f.op, tuple(names)))
     return out
+
+
+def calcs_with_names(calcs, dicts: dict[str, Dictionary]):
+    """`calcs` with each calc's own `filters` as `to_names` gives them."""
+    if calcs is None or not dicts or not any(c.filters for c in calcs.calcs.values()):
+        return calcs
+    out = copy.copy(calcs)
+    out.calcs = {k: replace(c, filters=tuple(to_names(list(c.filters), dicts))) if c.filters else c
+                 for k, c in calcs.calcs.items()}
+    return out
+
+
+def names_of(values, d: Dictionary | None) -> set:
+    """Values from tokens (ids, null as None) as the chart's values: names."""
+    if d is None:
+        return set(values or ())
+    return {None if v is None else d.names.get(str(v), "") for v in values or ()}
+
+
+def token_names(token: str, dicts: dict[str, Dictionary]) -> str:
+    """A kept token (ids) as the chart that emitted it writes it (names)."""
+    return filters_mod.map_values(
+        token, lambda c, v: v if v is None or c not in dicts else dicts[c].names.get(v, ""))
+
+
+def token_ids(token: str, dicts: dict[str, Dictionary]) -> str:
+    """A clicked token (names) as the dashboard keeps it (ids)."""
+    return filters_mod.map_values(
+        token, lambda c, v: v if v is None or c not in dicts else dicts[c].ids_by_name.get(v, v))
 
 
 def values_text(f, dicts: dict[str, Dictionary]) -> str:

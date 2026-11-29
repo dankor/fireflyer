@@ -2713,7 +2713,9 @@ async def dashboard_render(
         return f'<pre class="error">{escape(str(exc))}</pre>'
     if yaml_text is not posted:
         dashboard.yaml_source = ""
-    new_tokens = filters_mod.toggle_token(list(cf), toggle) if toggle else list(cf)
+    # A click carries what the chart shows — a dictionary's name; the
+    # dashboard keeps its id.
+    new_tokens = filters_mod.toggle_token(list(cf), dashboard.kept_token(toggle)) if toggle else list(cf)
     # A filter panel row's ✕: every token behind that row.
     new_tokens = [t for t in new_tokens if t not in remove]
     # A filter panel's + form: the chart builder's own fields, parsed by its own

@@ -73,13 +73,14 @@ Display category distribution as a donut.
   circle in the hole is the hover target). Otherwise a plain native `Total:`
   title is used.
 
-## Dictionary columns
+## Unknown
 
-If `column` holds the ids of a dictionary (`lookup()`, see `architecture.md` →
-Dictionaries), each slice shows the dictionary's **name** for its id. Two items
-with one name are two slices. The ids that the dictionary doesn't have, and an
-empty id, make one slice, **Unknown**, shown in italic and muted. A click keeps
-the id in its token, and `∅` (null) for Unknown.
+The rows with no value in `column` make one slice, **Unknown**, shown in italic
+and muted. A click on it selects them: its token holds `∅` (null).
+
+A column of a dictionary's ids (`lookup()`, see `architecture.md` →
+Dictionaries) needs no code here: the chart reads the names, and an id the
+dictionary doesn't have is null, so it is in Unknown.
 
 ## Theming
 - Card, text, legend, and tooltip colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
