@@ -49,6 +49,22 @@ a changed query is versioned, compared and restored like the rest.
       query: |-
         select actor, action from activity
 
+`type: dictionary` makes the dataset a **dictionary** (`dictionaries.py`): an
+`id` (unique) and a `name` for each item, and other columns — the levels a
+filter can choose — all text. Its permissions are `full` or nothing: no role
+sees only some of its items. `row_limit:` is how many rows it may have (100 000
+when left out); more fail the build. `type: regular`, the default, is left out.
+
+    type: dictionary
+    row_limit: 10000
+
+A column of another dataset names a dictionary with `lookup()`: its values are
+that dictionary's ids, and charts show its names.
+
+    columns:
+      city:
+        formula: lookup(cities, city_id)
+
 `history:` is how many uploads before the one in use the dataset keeps — 0
 (the default, left out) keeps only the one in use. When a version on a new
 upload is built, the older uploads past that count are deleted, with their
@@ -69,7 +85,7 @@ import polars as pl
 import yaml
 
 from fireflyer import filters as filters_mod
-from fireflyer.calcs import CalcError, compile_formula, formula_names
+from fireflyer.calcs import CalcError, column_name_error, compile_formula, formula_names, lookup_of
 
 # Polars dtypes of an older, type-guessed dataset that were numbers.
 _NUMERIC_DTYPES = ("Int", "UInt", "Float", "Decimal")
@@ -78,6 +94,11 @@ _OLD_TYPES = ("string", "numeric", "integer", "float", "boolean", "date", "datet
 _OLD_NUMERIC = ("numeric", "integer", "float")
 # A role's permission that narrows nothing.
 FULL = "full"
+# `type:` — a dataset is regular (the default, left out) or a dictionary.
+REGULAR, DICTIONARY = "regular", "dictionary"
+DEFAULT_ROW_LIMIT = 100_000
+# The columns every dictionary has.
+REQUIRED = ("id", "name")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TO_NUMBER_ARG = re.compile(r"\bto_number\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)")
 
@@ -108,12 +129,22 @@ def default(sources: list[str], previous: list[Rule] | None = None,
         return Rule(s, typed_formula(s, dtypes[s]) if dtypes and s in dtypes else s)
 
     if previous is None:
-        return [fresh(s) for s in sources]
+        return _named([fresh(s) for s in sources])
     have = set(sources)
     kept = [r for r in previous if formula_names(r.formula) <= have]
     seen = set(previous_sources or [])
     taken = {r.name for r in kept}
-    return kept + [fresh(s) for s in sources if s not in seen and s not in taken]
+    return _named(kept + [fresh(s) for s in sources if s not in seen and s not in taken])
+
+
+def _named(rules: list[Rule]) -> list[Rule]:
+    """`rules`, each name checked: an upload whose header has a name a column
+    can't take stops here, and says to rename it."""
+    for r in rules:
+        problem = column_name_error(r.name)
+        if problem:
+            raise MappingError(f"column {problem}")
+    return rules
 
 
 def from_dtypes(columns: list[tuple[str, str]]) -> list[Rule]:
@@ -152,10 +183,11 @@ def parse(text: str, sources: list[str]) -> list[Rule]:
     columns = doc.get("columns") if isinstance(doc, dict) else None
     if not isinstance(columns, dict) or not columns:
         raise MappingError("the mapping needs a `columns:` block, one entry per column")
-    rules = [_rule(str(name), spec) for name, spec in columns.items()]
+    rules = _named([_rule(str(name), spec) for name, spec in columns.items()])
     _permissions(doc.get("permissions"))          # refuse a bad one here, where it's typed
     _source(doc.get("source"))
     _history(doc.get("history"))
+    _check_dictionary(doc, rules)
     have = set(sources)
     for r in rules:
         missing = sorted(formula_names(r.formula) - have)
@@ -167,12 +199,18 @@ def parse(text: str, sources: list[str]) -> list[Rule]:
 
 
 def dump(rules: list[Rule], permissions: dict[str, list[dict]] | None = None,
-         source: dict | None = None, history: int = 0) -> str:
-    """`rules` as the YAML `parse` reads: the `source` first, if there's one
-    (its query as a block, as written), then `history` unless it's 0, then each
+         source: dict | None = None, history: int = 0, dictionary: int | None = None) -> str:
+    """`rules` as the YAML `parse` reads: `type: dictionary` first for a
+    dictionary (`dictionary` is its row limit, written when it isn't the
+    default; None for a regular dataset), the `source`, if there's one (its
+    query as a block, as written), then `history` unless it's 0, then each
     column's formula on its own line — then `permissions` (role -> filters,
     `[]` for full), each filter on one."""
     lines = []
+    if dictionary is not None:
+        lines.append(f"type: {DICTIONARY}")
+        if dictionary != DEFAULT_ROW_LIMIT:
+            lines.append(f"row_limit: {dictionary}")
     if source:
         lines += ["source:", f"  connection: {_scalar(source['connection'])}", "  query: |-"]
         lines += [f"    {line}".rstrip() for line in source["query"].strip("\n").splitlines()]
@@ -210,7 +248,7 @@ def with_permissions(text: str, grants: dict[str, list[dict]]) -> str:
     doc = yaml.safe_load(text) or {}
     columns = doc.get("columns") if isinstance(doc, dict) else None
     rules = [_rule(str(n), spec) for n, spec in (columns or {}).items()]
-    return dump(rules, _permissions(grants), source(text), history(text))
+    return dump(rules, _permissions(grants), source(text), history(text), dictionary(text))
 
 
 def rules(text: str) -> list[Rule]:
@@ -224,7 +262,7 @@ def rules(text: str) -> list[Rule]:
     if not isinstance(columns, dict) or not columns:
         raise MappingError("the mapping needs a `columns:` block, one entry per column")
     _history(doc.get("history"))
-    return [_rule(str(name), spec) for name, spec in columns.items()]
+    return _named([_rule(str(name), spec) for name, spec in columns.items()])
 
 
 def source(text: str) -> dict | None:
@@ -245,6 +283,78 @@ def history(text: str) -> int:
         return _history(doc.get("history")) if isinstance(doc, dict) else 0
     except (yaml.YAMLError, MappingError):
         return 0
+
+
+def dictionary(text: str) -> int | None:
+    """The row limit of a dictionary's mapping — the default when it writes
+    none — or None for a regular dataset, or YAML that doesn't read."""
+    try:
+        doc = yaml.safe_load(text) or {}
+        return _dictionary(doc) if isinstance(doc, dict) else None
+    except (yaml.YAMLError, MappingError):
+        return None
+
+
+def lookups(text: str) -> dict[str, str]:
+    """Column -> the dictionary its `lookup()` names, as written: the columns
+    of a mapping that are ids of a dictionary. {} when the YAML doesn't read."""
+    try:
+        doc = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
+        return {}
+    columns = doc.get("columns") if isinstance(doc, dict) else None
+    out = {}
+    for name, spec in (columns if isinstance(columns, dict) else {}).items():
+        formula = spec.get("formula") if isinstance(spec, dict) else spec
+        found = lookup_of(str(formula or ""))
+        if found:
+            out[str(name)] = found[0]
+    return out
+
+
+_LOOKUP_REF = re.compile(r"(\blookup\s*\(\s*)([A-Za-z0-9_.:-]+)(?=\s*,)")
+
+
+def rename_lookups(text: str, old: str, new: str) -> str:
+    """`text` with each `lookup(<old>, …)` naming `<new>` instead — a renamed
+    dictionary, spelled as this mapping spells it."""
+    return _LOOKUP_REF.sub(lambda m: f"{m.group(1)}{new}" if m.group(2) == old else m.group(0), text)
+
+
+def _dictionary(doc: dict) -> int | None:
+    kind = doc.get("type", REGULAR)
+    if kind not in (REGULAR, DICTIONARY):
+        raise MappingError(f"`type:` is {REGULAR} or {DICTIONARY}, not {kind!r}")
+    limit = doc.get("row_limit")
+    if kind == REGULAR:
+        if limit is not None:
+            raise MappingError("`row_limit:` is for a dictionary (`type: dictionary`)")
+        return None
+    if limit is None:
+        return DEFAULT_ROW_LIMIT
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise MappingError("`row_limit:` is how many rows a dictionary may have: a whole number, 1 or more")
+    return limit
+
+
+def _check_dictionary(doc: dict, rules: list[Rule]) -> None:
+    """A dictionary's mapping: an `id` and a `name` column, no `lookup()` (a
+    dictionary doesn't use another), no service columns, and permissions that
+    are `full` — a role sees all of its items or none."""
+    if _dictionary(doc) is None:
+        return
+    names = {r.name for r in rules}
+    missing = [n for n in REQUIRED if n not in names]
+    if missing:
+        raise MappingError(f"a dictionary needs an `{missing[0]}` column")
+    for r in rules:
+        if lookup_of(r.formula):
+            raise MappingError(f"column {r.name!r}: a dictionary can't use lookup()")
+        if r.service:
+            raise MappingError(f"column {r.name!r}: a dictionary has no service columns")
+    for role, filters in _permissions(doc.get("permissions")).items():
+        if filters:
+            raise MappingError(f"permissions of {role!r}: a dictionary is `full` or nothing — no filters")
 
 
 def _history(raw) -> int:
@@ -329,7 +439,7 @@ def upgrade(text: str) -> str:
             return text
     try:
         return dump(rules, _permissions(doc.get("permissions")), _source(doc.get("source")),
-                    _history(doc.get("history")))
+                    _history(doc.get("history")), _dictionary(doc))
     except MappingError:
         return text
 

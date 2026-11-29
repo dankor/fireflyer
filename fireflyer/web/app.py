@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from fireflyer import config_edit
 from fireflyer import date_range
+from fireflyer import dictionaries
 from fireflyer import number_range
 from fireflyer import yaml_assist
 from fireflyer import filters as filters_mod
@@ -1194,6 +1195,21 @@ def _readers(group: str, name: str = "") -> list:
     return [u for u in store.readers() if not name or u.dataset == name]
 
 
+def _facts_using(group: str, name: str) -> list[tuple[str, str, str]]:
+    """`(group, dataset, column)` for each column — of a dataset in any group
+    that can read group `group`'s — whose `lookup()` names its dataset `name`:
+    what a dictionary is used by (`dictionaries.py`). Paths are isolated, so
+    there only the path's own datasets can."""
+    stores = _every_group_datasets() if _groups_on() else [(group, _datasets_in(group))]
+    out = []
+    for where, store in stores:
+        for ds in store.list():
+            for column, ref in ds.lookups.items():
+                if groups.split(ref, where) == (group, name):
+                    out.append((where, ds.name, column))
+    return out
+
+
 def _use_link(use, home: str) -> tuple[str, str]:
     """A dashboard reading a dataset of `home`: its address, and its name — with
     a `group:` prefix when it's another group's."""
@@ -1774,7 +1790,8 @@ def _rename_source(store: DatasetStore, name: str, old: str, new: str, author: s
     source = column_map.source(mapping)
     if source and source["connection"] == old:
         text = column_map.dump(column_map.rules(mapping), column_map.permissions(mapping),
-                               {**source, "connection": new}, column_map.history(mapping))
+                               {**source, "connection": new}, column_map.history(mapping),
+                               column_map.dictionary(mapping))
         store.remap(name, text, author=author)
 
 
@@ -1869,6 +1886,13 @@ def _build(group: str, datasets: DatasetStore, name: str, author: str) -> None:
     # as a dataset rename rewrites its name.
     if renames:
         _cascade(lambda home, text: _rename_columns(text, home, group, name, renames), author, group)
+        # A dictionary's level renamed: `city.<old>` -> `city.<new>` in the
+        # filters on each dataset that looks it up.
+        if built is not None and built.kind == column_map.DICTIONARY:
+            for where, fact, column in _facts_using(group, name):
+                levels = {f"{column}.{o}": f"{column}.{n}" for o, n in renames.items()}
+                _cascade(lambda home, text, w=where, f=fact, lv=levels: _rename_columns(text, home, w, f, lv),
+                         author, where)
 
 
 def _spellings(home: str, group: str, name: str) -> list[str]:
@@ -1913,6 +1937,12 @@ def _ds_url(request: Request, name: str) -> str:
     return groups.dataset_url(_request_group(request), name)
 
 
+def _new_row_limit(kind: str) -> int | None:
+    """The new dataset dialog's type: a dictionary's row limit (the default),
+    or None for a regular dataset."""
+    return column_map.DEFAULT_ROW_LIMIT if kind == column_map.DICTIONARY else None
+
+
 @app.post("/datasets/{group}/new")
 async def datasets_new(
     group: str,
@@ -1921,11 +1951,12 @@ async def datasets_new(
     name: str = Form(""),
     description: str = Form(""),
     delimiter: str = Form(","),
+    type: str = Form(column_map.REGULAR),
     file: UploadFile = File(...),
 ):
     content = await file.read()
     _log(request, "upload", "dataset", name.strip(), file=file.filename, bytes=len(content),
-         description=description, delimiter=delimiter)
+         description=description, delimiter=delimiter, type=type)
     if refused := _read_only(request):
         return refused
     try:
@@ -1936,6 +1967,7 @@ async def datasets_new(
             delimiter=delimiter or ",",
             author=_current_author(request),
             build=False,
+            dictionary=_new_row_limit(type),
         )
     except DatasetError as exc:
         return _error(exc)
@@ -1951,6 +1983,7 @@ async def datasets_new(
 def datasets_new_query(
     group: str, request: Request, background: BackgroundTasks, name: str = Form(""),
     description: str = Form(""), connection: str = Form(""), query: str = Form(""),
+    type: str = Form(column_map.REGULAR),
 ):
     """A new dataset from a query: run now — the database's error, if any, is
     the answer — and built in the background, as an upload is."""
@@ -1962,6 +1995,7 @@ def datasets_new_query(
         frame = _run_query(source)
         ds = _dataset_store(request).create_query(
             name, frame, source, description=description, author=_current_author(request), build=False,
+            dictionary=_new_row_limit(type),
         )
     except (connections_mod.ConnectionsError, DatasetError) as exc:
         _log(request, "create", "dataset", name.strip(), connection=connection, error=str(exc),
@@ -2025,6 +2059,8 @@ def dataset_detail(group: str, ds: str, request: Request):
             ref=groups.join(group, name, "") if _groups_on() else name,
             refresh=writer and _may_connect(request) and datasets.query_source(name) is not None,
             sources=_connections().names() if writer and _may_connect(request) else None,
+            facts=[(groups.dataset_url(g, d), groups.join(g, d, group))
+                   for g, d in dict.fromkeys((g, d) for g, d, _ in _facts_using(group, name))],
         )
     )
 
@@ -2069,6 +2105,7 @@ async def dataset_mapping(
     datasets = _dataset_store(request)
     try:
         _check_permissions(_request_group(request), name, mapping)
+        _check_still_dictionary(_request_group(request), datasets, name, mapping)
         new_source = column_map.source(mapping)
         if new_source != datasets.query_source(name):
             # A changed query: an admin's, and its result is the next version.
@@ -2085,6 +2122,17 @@ async def dataset_mapping(
         return JSONResponse({"error": str(exc)}, status_code=400)
     _build_later(background, request, name)
     return JSONResponse({"building": found.building})
+
+
+def _check_still_dictionary(group: str, datasets: DatasetStore, name: str, mapping: str) -> None:
+    """A dictionary that datasets use stays one: a mapping that makes it
+    regular is refused while a `lookup()` names it."""
+    found = datasets.get(name)
+    if found is None or found.kind != column_map.DICTIONARY or column_map.dictionary(mapping) is not None:
+        return
+    facts = list(dict.fromkeys(groups.join(g, d, group) for g, d, _ in _facts_using(group, name)))
+    if facts:
+        raise DatasetError(f"{name!r} is the dictionary of {', '.join(facts)}: it stays `type: dictionary`")
 
 
 @app.post("/datasets/{group}/{ds}/mapping/check")
@@ -2108,7 +2156,8 @@ async def dataset_mapping_check(group: str, ds: str, request: Request, mapping: 
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"rules": [
         {"name": r.name, "formula": r.formula, "service": r.service} for r in rules
-    ], "source": source, "history": column_map.history(mapping)})
+    ], "source": source, "history": column_map.history(mapping),
+        "dictionary": column_map.dictionary(mapping)})
 
 
 @app.get("/datasets/{group}/{ds}/status")
@@ -2185,8 +2234,8 @@ def dataset_delete_major(group: str, ds: str, major: int, request: Request):
 
 @app.post("/datasets/{group}/{ds}/rename")
 async def dataset_rename(
-    group: str, ds: str, request: Request, name: str = Form(""), description: str = Form(""),
-    next: str = Form(""),
+    group: str, ds: str, request: Request, background: BackgroundTasks, name: str = Form(""),
+    description: str = Form(""), next: str = Form(""),
 ):
     """Rename and/or re-describe a dataset. From the dataset's own page
     (`next=detail`, its title card) back to that page, at the new name;
@@ -2198,16 +2247,35 @@ async def dataset_rename(
          description=description)
     if refused := _read_only(request):
         return refused
+    home = _request_group(request)
+    facts = _facts_using(home, old_name) if new != old_name else []
     try:
         _dataset_store(request).rename(old_name, new, description=description)
     except DatasetError as exc:
         return HTMLResponse(f'<pre class="error">{escape(str(exc))}</pre>', status_code=400)
-    home = _request_group(request)
     if new != old_name:
         _cascade(lambda where, text: _rename_dataset(text, where, home, old_name, new),
                  _current_author(request), home)
+        _rename_dictionary_in(facts, home, old_name, new, background, _current_author(request))
     back = _ds_url(request, new) if next == "detail" else f"/datasets/{groups.url_name(home)}"
     return RedirectResponse(back, status_code=303)
+
+
+def _rename_dictionary_in(facts, group: str, old: str, new: str, background: BackgroundTasks,
+                          author: str) -> None:
+    """Dictionary `old` of `group` renamed `new`: each dataset whose `lookup()`
+    names it names the new one — a new version of its mapping, built later."""
+    for where in dict.fromkeys(g for g, _, _ in facts):
+        store = _datasets_in(where)
+        for fact in dict.fromkeys(d for g, d, _ in facts if g == where):
+            text = store.mapping(fact)
+            for before, after in zip(_spellings(where, group, old), _spellings(where, group, new)):
+                text = column_map.rename_lookups(text, before, after)
+            try:
+                store.remap(fact, text, author=author, build=False)
+            except DatasetError:
+                continue                     # unchanged: it named the dictionary another way
+            background.add_task(_build, where, store, fact, author)
 
 
 def _rename_dataset(text: str, where: str, group: str, old: str, new: str) -> str:
@@ -2236,6 +2304,7 @@ async def dataset_access(group: str, ds: str, request: Request, mapping: str = F
     except column_map.MappingError as exc:
         return _error(exc)
     context = _filter_context(request, name)
+    dicts = config_edit.dataset_dictionaries(name, _dataset_store(request).source)
     draft = portal_mod.access_draft(builder_fields(context.columns, types=context.column_types))
     counts = {}
     for role, filters in access.items():
@@ -2245,7 +2314,7 @@ async def dataset_access(group: str, ds: str, request: Request, mapping: str = F
             counts[role] = None
     return portal_mod.render_access_form(
         _assignable(_role_store().roles()), access,
-        lambda f: portal_mod.access_filter_row(f, context.column_types), draft, counts,
+        lambda f: portal_mod.access_filter_row(f, context.column_types, dicts), draft, counts,
     )
 
 
@@ -2297,8 +2366,10 @@ async def dataset_access_filter(group: str, ds: str, request: Request):
         return _error(exc)
     if not rows:
         return _error(ValueError("pick a column and its values"))
-    context = _filter_context(request, groups.from_url(ds))
-    return portal_mod.access_filter_row(rows[0], context.column_types)
+    name = groups.from_url(ds)
+    context = _filter_context(request, name)
+    dicts = config_edit.dataset_dictionaries(name, _dataset_store(request).source)
+    return portal_mod.access_filter_row(rows[0], context.column_types, dicts)
 
 
 @app.post("/datasets/{group}/{ds}/delete")
@@ -2314,6 +2385,10 @@ async def dataset_delete(group: str, ds: str, request: Request):
     if used:  # guard: don't orphan dashboards
         names = ", ".join(used)
         msg = f"Cannot remove {name!r}: still used by {len(used)} dashboard(s): {names}"
+        return HTMLResponse(f'<pre class="error">{escape(msg)}</pre>', status_code=409)
+    facts = list(dict.fromkeys(groups.join(g, d, home) for g, d, _ in _facts_using(home, name)))
+    if facts:  # a dictionary: don't leave datasets naming one that's gone
+        msg = f"Cannot remove {name!r}: it is the dictionary of {len(facts)} dataset(s): {', '.join(facts)}"
         return HTMLResponse(f'<pre class="error">{escape(msg)}</pre>', status_code=409)
     _dataset_store(request).delete(name)
     return RedirectResponse(f"/datasets/{groups.url_name(home)}", status_code=303)
@@ -2492,13 +2567,20 @@ def _dataset_schemas(request: Request) -> list[dict]:
     dataset's name + columns (name/type), never any row data. Best-effort — an
     unreadable store yields an empty list rather than failing the chat turn."""
     try:
-        return [
-            {
+        reader = _reader(request)
+        home = getattr(reader, "home", "")
+        out = []
+        for d in reader.list():
+            # A column of a dictionary's ids reads `dict(<dictionary>)`, named
+            # as the dashboard names it; the dictionary is listed with its levels.
+            lookups = {c: dictionaries.rebase(ref, d.name, home) for c, ref in d.lookups.items()}
+            out.append({
                 "name": d.name,
-                "columns": [{"name": c.name, "dtype": c.dtype} for c in d.columns],
-            }
-            for d in _reader(request).list()
-        ]
+                "kind": d.kind,
+                "columns": [{"name": c.name, "dtype": f"dict({lookups[c.name]})" if c.name in lookups else c.dtype}
+                            for c in d.columns],
+            })
+        return out
     except Exception:
         return []
 

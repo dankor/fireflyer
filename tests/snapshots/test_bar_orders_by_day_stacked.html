@@ -564,6 +564,11 @@
   flex-shrink: 0;
 }
 .fireflyer-bar .fireflyer-legend .label { color: var(--ff-ink); }
+
+/* Unknown: an id the dictionary doesn't have (or none) — one item, set apart
+   from the real names so it doesn't read as one. */
+.fireflyer-bar .is-unknown { font-style: italic; color: var(--ff-muted); }
+.fireflyer-bar text.is-unknown { fill: var(--ff-muted); }
 </style>
 <style>
 .fireflyer-bar-canvas:has(svg rect[data-i="0"]:hover) .fireflyer-bar-tooltip[data-i="0"] { opacity: 1; }

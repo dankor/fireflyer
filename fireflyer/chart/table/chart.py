@@ -9,6 +9,7 @@ import jinja2
 import polars as pl
 
 from fireflyer import calcs as calcs_mod
+from fireflyer import dictionaries
 from fireflyer import filters as filters_mod
 from fireflyer.params import (
     BoolParam,
@@ -80,11 +81,17 @@ def _format(value, is_num: bool) -> str:
     return str(value)
 
 
+# A dictionary's column shows names; its ids ride beside it under this prefix,
+# for the click tokens, and are never shown or searched.
+_ID = "__id__"
+
+
 def _search(df: pl.DataFrame, query: str) -> pl.DataFrame:
     """Case-insensitive substring match across all columns, stringified — a
     list column's items included."""
     needle = query.casefold()
-    columns = [filters_mod.as_text(c, df.schema[c]).fill_null("") for c in df.columns]
+    columns = [filters_mod.as_text(c, df.schema[c]).fill_null("") for c in df.columns
+               if not c.startswith(_ID)]
     haystack = pl.concat_str(columns, separator="\t").str.to_lowercase()
     return df.filter(haystack.str.contains(needle, literal=True))
 
@@ -170,7 +177,7 @@ class Table:
         self.measures = [str(m) for m in (self.measures or [])]
         self.sort = [str(s) for s in (self.sort or [])]
 
-    def _row_tokens(self, df: pl.DataFrame, dims: list[str], emitter: str) -> list[str]:
+    def _row_tokens(self, df: pl.DataFrame, dims: list[str], emitter: str, ids=frozenset()) -> list[str]:
         """One crossfilter token per row, naming **every dimension in that row**.
 
         A row is a combination of its dimension values, so the whole combination
@@ -182,15 +189,21 @@ class Table:
         token text, and the two disagree for temporal columns — a datetime casts
         to `2026-06-01 00:00:00.000000` where `str()` gives `2026-06-01 00:00:00`,
         which would match nothing at all.
+
+        `ids` are the dims that are a dictionary's column: their ids (beside
+        them, `_ID`) go in the token, and a null there is Unknown — a value a
+        click can select, unlike a null elsewhere.
         """
         # A list column can't be one value of a token: a click means "this
         # row's values", and a list is many. The row is named by the rest.
         dims = [d for d in dims if not isinstance(df.schema[d], pl.List)]
         if not emitter or not dims:
             return [""] * df.height
-        text = df.select([pl.col(d).cast(pl.String, strict=False) for d in dims])
+        text = df.select([pl.col(_ID + d if d in ids else d).cast(pl.String, strict=False).alias(d)
+                          for d in dims])
         tokens = []
         for values in text.iter_rows():
+            values = [filters_mod.NULL if v is None and d in ids else v for d, v in zip(dims, values)]
             # A row with a null dimension isn't clickable. The filter model has
             # no "is null" op, and dropping just the null part would emit a
             # token that selects a *superset* of the row — clicking
@@ -229,7 +242,8 @@ class Table:
         cells = []
         for name, col, value in zip(names, columns, row):
             if name not in measures:
-                cells.append({"text": _format(value, col["is_num"]), "is_num": col["is_num"]})
+                cells.append({"text": _format(value, col["is_num"]), "is_num": col["is_num"],
+                              "is_unknown": col.get("dict") and value == dictionaries.UNKNOWN})
                 continue
             cells.append({
                 "text": self._calcs.fmt(name, value),
@@ -272,12 +286,25 @@ class Table:
         """The table's rows — raw or grouped, then sorted."""
         lf = scan_chart(self)
         df = self._aggregate(lf) if self.measures else self._raw(lf)
+        # A dictionary's column: its names in its place — so it sorts and
+        # searches by name — and its ids kept beside it for the click tokens.
+        dicts = {c: d for c, d in (getattr(self, "_dicts", None) or {}).items() if c in df.columns}
+        if dicts:
+            df = df.with_columns(
+                [pl.col(c).alias(_ID + c) for c in dicts]
+                + [dictionaries.names_expr(c, d).alias(c) for c, d in dicts.items()]
+            )
         names, descending = _sort_order(self.sort)
         # Sort by the keys the frame actually has. An unknown name is skipped
         # rather than raised on, matching how filters treat an absent column.
         keep = [(n, d) for n, d in zip(names, descending) if n in df.columns]
+        # A dictionary's column: Unknown last in either direction, then the
+        # names; two items with one name keep their ids' order.
+        keep = [k for n, d in keep for k in (
+            [(dictionaries.is_unknown_expr(_ID + n, dicts[n]), False), (pl.col(n), d), (pl.col(_ID + n), d)]
+            if n in dicts else [(pl.col(n), d)])]
         if keep:
-            df = df.sort([n for n, _ in keep], descending=[d for _, d in keep])
+            df = df.sort([e for e, _ in keep], descending=[d for _, d in keep])
         return df
 
     def _raw(self, lf: pl.LazyFrame) -> pl.DataFrame:
@@ -363,8 +390,11 @@ class Table:
         # what it stands for (same role the description plays on the other
         # charts' tooltips).
         measures = [m for m in self.measures if m in df.columns]
+        hidden = [c for c in df.columns if c.startswith(_ID)]
+        ids = {c.removeprefix(_ID) for c in hidden}
+        shown = df.drop(hidden)
         columns = []
-        for name in df.columns:
+        for name in shown.columns:
             header = self._header(name, measures)
             desc = self._describe(name)
             columns.append({
@@ -375,18 +405,19 @@ class Table:
                 # two-line clamp cut off. `desc` alone drives the underline —
                 # an ellipsis already announces itself.
                 "tip": bool(desc) or len(header) > HEADER_CLAMP_CHARS,
+                "dict": name in ids,
             })
-        dims = [c for c in df.columns if c not in measures]
+        dims = [c for c in shown.columns if c not in measures]
         emitter = (crossfilter or {}).get("emitter", "")
         selected = (crossfilter or {}).get("selected", set())
-        tokens = self._row_tokens(df, dims, emitter)
+        tokens = self._row_tokens(df, dims, emitter, ids)
         rows = [
             {
-                "cells": self._cells(df.columns, columns, measures, dims, values),
+                "cells": self._cells(shown.columns, columns, measures, dims, values),
                 "token": token,
                 "is_active": bool(token) and token in selected,
             }
-            for values, token in zip(df.iter_rows(), tokens)
+            for values, token in zip(shown.iter_rows(), tokens)
         ]
 
         return _TEMPLATE.render(

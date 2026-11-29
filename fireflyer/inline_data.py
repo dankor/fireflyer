@@ -78,8 +78,24 @@ def parse_block(raw) -> dict[str, str]:
                 "To read a file, upload it under Datasets and reference it by "
                 "name instead."
             )
+        _check_header(str(name), text)
         out[str(name)] = text
     return out
+
+
+def _check_header(name: str, text: str) -> None:
+    """Each column's name in the CSV header: one a column can't take (a dot,
+    a space) is refused here, with the name to change."""
+    from fireflyer.calcs import column_name_error
+
+    try:
+        header = pl.read_csv(io.StringIO(text), n_rows=0).columns
+    except pl.exceptions.PolarsError:
+        return                                  # unreadable CSV says so when it's read
+    for column in header:
+        problem = column_name_error(column)
+        if problem:
+            raise InlineDataError(f"dataset {name!r}: column {problem}")
 
 
 def _csv_of(name, entry):

@@ -34,6 +34,7 @@ column of every type to filter.
   - [Filter dates](#filter-dates)
   - [Filter yes / no](#filter-yes--no)
   - [Filter a list](#filter-a-list)
+  - [Filter on a dictionary level](#filter-on-a-dictionary-level)
 - [Datasets](#datasets)
   - [Upload a dataset](#upload-a-dataset)
   - [Read a dataset from a database](#read-a-dataset-from-a-database)
@@ -41,6 +42,8 @@ column of every type to filter.
   - [Edit columns with code](#edit-columns-with-code)
   - [Compare dataset versions](#compare-dataset-versions)
   - [Set dataset permissions](#set-dataset-permissions)
+  - [Make a dictionary](#make-a-dictionary)
+  - [Show names from a dictionary](#show-names-from-a-dictionary)
 - [Access](#access)
   - [Add users and their roles](#add-users-and-their-roles)
   - [Sign in with single sign-on](#sign-in-with-single-sign-on)
@@ -252,6 +255,15 @@ the one with no tags too.
 
 ![Filtering a list: orders tagged promo, then the rest](../media/filter-list.webp)
 
+### Filter on a dictionary level
+
+A column with a dictionary has a **+** in the list of columns. Click it to see
+the levels of the dictionary, then pick one, for example `channel.kind`. The
+values are those of the level. The filter keeps the orders whose channel has
+one of them.
+
+![Filtering on a dictionary level: only the online channels](../media/filter-level.webp)
+
 ## Datasets
 
 ### Upload a dataset
@@ -335,6 +347,37 @@ In **permissions**, list the roles that may read the dataset: all of it
 many each role will see.
 
 ![Giving a role filtered access to a dataset](../media/dataset-permissions.webp)
+
+### Make a dictionary
+
+A dictionary gives each item an `id`, a `name` and other columns, its levels.
+For example, a dictionary of the sales channels gives each channel its name
+and its `kind`, online or offline. The orders then keep only the ids, and
+charts show the names. A new name in the dictionary changes no other dataset.
+
+On **Datasets**, click **+** and set **Type** to the dictionary (the book).
+The file must have an `id` and a `name` column. Every column stays text, and
+each `id` must be there once. If the file breaks a rule, Fireflyer refuses it
+and tells you why. To make an older dataset a dictionary, click the icon before
+its name in **edit** mode. A dictionary has at most 100 000 rows. To change
+this, use the **limit** field in **edit** mode: its arrows multiply or divide
+it by 10.
+
+![Making a dictionary of the sales channels](../media/dictionary-create.webp)
+
+### Show names from a dictionary
+
+Open the dataset that has the ids, for example `orders`. In **edit** mode, set
+the formula of its column to `lookup(channels, channel)` and click **Save**.
+The icon of the column changes to the book, a link to the dictionary. Pie, bar
+and table charts on `channel` now show the names. The ids that the dictionary
+doesn't have show as one item, **Unknown**. A filter on `channel` lists the
+names and keeps the ids.
+
+For inline data, write the lookup as a calc of the dashboard:
+`channel: {formula: 'lookup(channels, channel)'}`.
+
+![Showing the names of the channels in place of their ids](../media/dictionary-lookup.webp)
 
 ## Access
 

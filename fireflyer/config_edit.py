@@ -20,11 +20,13 @@ import polars as pl
 import yaml
 
 from fireflyer import calcs as calcs_mod
+from fireflyer import dictionaries
+from fireflyer import filters as filters_mod
 from fireflyer import inline_data
 from fireflyer.dashboard import CHART_TYPES, DashboardError
 from fireflyer.params import (
-    PICKABLE_OPS, ParamContext, ValueChoices, column_type, filter_fields,
-    filter_ops, value_list,
+    DICT_KIND, PICKABLE_OPS, ParamContext, ValueChoices, column_type, filter_fields,
+    filter_ops, value_list, with_levels,
 )
 from fireflyer.scan import scan
 
@@ -122,19 +124,49 @@ def _with_inline(config: dict, resolve=None):
         return resolve                        # a broken block reports itself at render
 
 
-def _scan(config: dict, dataset, resolve=None):
-    """The dataset as the chart reads it: inline data first, column calcs
-    attached. A calc block that doesn't parse is left off rather than failing
-    the read — it reports itself at render."""
-    calcs = None
+def _calcs_of(config: dict, dataset):
+    """The dataset's calc set, or None — a block that doesn't parse is left
+    off rather than failing the read: it reports itself at render."""
     block = config.get("calcs")
     defs = block.get(dataset) if isinstance(block, dict) else None
     if isinstance(defs, dict):
         try:
-            calcs = calcs_mod.CalcSet.from_defs(defs)
+            return calcs_mod.CalcSet.from_defs(defs)
         except calcs_mod.CalcError:
-            calcs = None
-    return scan(dataset, _with_inline(config, resolve), calcs)
+            return None
+    return None
+
+
+def _scan(config: dict, dataset, resolve=None):
+    """The dataset as the chart reads it: inline data first, column calcs
+    attached."""
+    return scan(dataset, _with_inline(config, resolve), _calcs_of(config, dataset))
+
+
+def dataset_dictionaries(dataset: str, resolve=None) -> dict:
+    """`_dicts` for a dataset with no dashboard behind it — its own filters
+    (its permissions) show names for its dictionaries' ids."""
+    return _dicts({}, dataset, resolve)
+
+
+def _dicts(config: dict, dataset, resolve=None) -> dict:
+    """Column -> its `Dictionary`, for each column of `dataset` that holds a
+    dictionary's ids — {} when there are none or they can't be read. A
+    managed dataset's `lookup()`s are in its mapping, which the store behind
+    `resolve` (the method's own object: a `DatasetStore` or the portal's
+    reader) gives with `get`."""
+    if not dataset:
+        return {}
+    store = getattr(resolve, "__self__", None)
+    raw = config.get("datasets")
+    inline = frozenset(raw) if isinstance(raw, dict) else frozenset()
+    meta = getattr(store, "get", None)
+    try:
+        lookups = dictionaries.lookups_of(dataset, _calcs_of(config, dataset), meta,
+                                          getattr(store, "home", ""), getattr(store, "normalize", None), inline)
+        return dictionaries.load_all(lookups, _with_inline(config, resolve), meta, inline)
+    except Exception:
+        return {}
 
 
 def _types(config: dict, dataset, resolve=None) -> dict[str, str]:
@@ -146,7 +178,8 @@ def _types(config: dict, dataset, resolve=None) -> dict[str, str]:
         schema = _scan(config, dataset, resolve).collect_schema()
     except Exception:
         return {}
-    return {name: column_type(dtype) for name, dtype in schema.items()}
+    types = {name: column_type(dtype) for name, dtype in schema.items()}
+    return dictionaries.with_types(types, _dicts(config, dataset, resolve), DICT_KIND)
 
 
 # A value picker lists at most this many values at once. A column with more
@@ -177,6 +210,11 @@ def _distinct(config: dict, dataset, column: str, resolve=None, query="") -> Val
     the column can't be read."""
     if not dataset or not column:
         return None
+    base, level = dictionaries.split_level(column)
+    d = _dicts(config, dataset, resolve).get(base)
+    if d is not None:
+        # Unknown is a dashboard's to filter on; a role's filters name ids.
+        return _dictionary_choices(d, level, query, unknown=bool(config))
     try:
         frame = _scan(config, dataset, resolve)
         values = (
@@ -194,6 +232,19 @@ def _distinct(config: dict, dataset, column: str, resolve=None, query="") -> Val
     except Exception:
         return None
     return ValueChoices(found[:VALUE_LIST_LIMIT], more=len(found) > VALUE_LIST_LIMIT)
+
+
+def _dictionary_choices(d, level, query="", unknown=True) -> ValueChoices:
+    """A filter's values on a dictionary's column: its ids, shown by name,
+    then Unknown (`unknown`) — or, on a level, that level's values."""
+    rows, more = d.choices(level or "name", query, VALUE_LIST_LIMIT)
+    values = [v for v, _ in rows]
+    labels = {v: label for v, label in rows}
+    if level is None and unknown:
+        labels.update({filters_mod.NULL: dictionaries.UNKNOWN})
+        if not query or query.lower() in dictionaries.UNKNOWN.lower():
+            values.append(filters_mod.NULL)
+    return ValueChoices(values, more=more, labels=labels)
 
 
 def _latest(config: dict, dataset, column: str, resolve=None) -> str:
@@ -225,6 +276,11 @@ def _present(config: dict, dataset, column: str, values, resolve=None) -> list[s
     value can sit beyond the first page the picker lists."""
     if not values:
         return []
+    base, level = dictionaries.split_level(column)
+    d = _dicts(config, dataset, resolve).get(base)
+    if d is not None:
+        have = set(d.frame[level].drop_nulls().to_list()) if level in d.frame.columns else set(d.ids)
+        return [v for v in values if v is None or v == filters_mod.NULL or str(v) in have]
     try:
         frame = _scan(config, dataset, resolve)
         found = set(
@@ -281,6 +337,10 @@ def filter_fields_for(
     column_keys, _ = _calc_keys(config, dataset)
     columns = _column_list(config, dataset, column_keys, resolve)
     types = _types(config, dataset, resolve)
+    # A dictionary's levels are for a dashboard's filters: a dataset's own
+    # (its permissions) filter on the ids alone.
+    if text.strip():
+        columns = with_levels(columns, types)
     kind = types.get(column)
     # A switch to a column that can't take the op (a range on text) falls back
     # to `in` rather than offering an op the new column doesn't have.

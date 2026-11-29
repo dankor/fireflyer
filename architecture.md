@@ -221,6 +221,18 @@ many values). A list is never a chart's axis or slice: the single-column fields
 
 `filters` is a list of these; all must match (AND) for a row to pass. There is no `or` and no nesting.
 
+**A value `null`** matches a row that has no value: `in [a, null]` keeps the
+rows that are `a` or empty, and `ni [null]` keeps the rows that have a value.
+On a column of a dictionary's ids, `null` is **Unknown** (see Dictionaries). A
+form and a click token carry only text, so there `null` travels as
+`filters.NULL` (`∅`); `normalize`, the token reader and `parse_filters` change
+it back to `None`, and the YAML keeps `null`.
+
+**A level of a dictionary** — `city.region` — is a filter's column when `city`
+holds a dictionary's ids. The dashboard changes the filter into one on `city`,
+on the ids whose `region` is in the values (`dictionaries.rewrite`), before the
+chart reads the data.
+
 **`between` is half-open on dates** — `low <= v < high` — so adjacent ranges tile without double-counting. It's an **owner-approved addition** to the original in/not-in-only model, added because a bucketed axis is a *range*: a bar labelled `2026-06` covers every date in June, which no list of exact values can express. Half-open is what lets `2026-06` and `2026-07` sit next to each other cleanly. **On numbers it is inclusive** — `low <= v <= high` — an owner-approved refinement: nothing tiles numbers (the bar's buckets are always dates), and a number range is picked by a person — a price from 10 to 20 — who means 20 too. So `values: [10, 20]` on a number column includes 20. Bounds are compared as numbers when both parse as numbers, as text otherwise — text is correct for the case it exists for, since ISO-8601 dates sort chronologically as strings, but `"10" < "9"` lexicographically, so numeric bounds have to opt out of the stringify-both-sides rule the other ops use.
 
 ## Declared filters
@@ -609,6 +621,119 @@ Datasets from before versions (`<name>.parquet` + `<name>.yaml`) become version
 1.0 the first time the store opens them, their old guessed number columns kept
 numbers (`to_number(<column>)`), so dashboards read them as before. A dataset name can't contain `/`
 or `\` or start with a dot: each lives in its own folder.
+
+**Column names** are letters (any script), digits and `_`, and do not start
+with a digit — the names a database takes without quotes (`calcs.column_name_error`).
+There is no dot, so `city.region` always means a level of a dictionary
+(below), and no space. The rule applies to a mapping's columns, to an upload's
+header (the upload is refused, with the name to change), to a query's result,
+to an inline dataset's header, and to a column calc's key.
+
+## Dictionaries
+
+A **dictionary** gives each item an `id`, a `name` and other columns — its
+**levels** (`region`, `country`). A **fact** dataset keeps only the `id`.
+Charts and filters show the `name`. If an item gets a new name, no fact
+changes and nothing is built again. All of it is in `fireflyer/dictionaries.py`.
+
+This is a **narrow, owner-approved exception** to "no joins": one key (`id`),
+one dictionary per column, at most `row_limit` rows. General joins stay out of
+scope.
+
+**The dictionary.** A managed dataset is a dictionary when its mapping says
+`type: dictionary` (`type: regular` is the default, left out). The icon
+before the dataset's name shows the type: a table for a regular dataset, the
+book for a dictionary. The datasets list shows it before each name too. In
+edit mode, a click on the icon switches the type (`dataset-columns.js`
+`paintType`); in the other modes it only shows the type being edited. While it
+is a dictionary, a whole-number field over the columns, **limit**, sets
+`row_limit:` (its arrows and the ↑ ↓ keys multiply or divide it by 10), and
+the service toggles are hidden (a dictionary can't have service columns). The
+**New dataset** dialog has a regular | dictionary switch (`type` in its form): a new
+dictionary (CSV or SQL) has every column as text and the default row limit,
+and the checks below run before anything is kept, so a file that can't be a
+dictionary is refused at once (`datasets._check_dictionary`). The build checks it (`dictionaries.check`), and a failure keeps the previous version:
+
+* an `id` column and a `name` column;
+* every column is text (no `to_number()` or other typed formula);
+* each `id` is there and unique;
+* at most `row_limit:` rows — 100 000 when the mapping leaves it out;
+* no `lookup()` and no service columns (`column_map.parse`);
+* permissions are `full` or nothing: no role sees only some items.
+
+Repeated names are allowed: two items, shown as two. An upload or a refresh
+keeps the type, as it keeps `permissions:`. The type's icon is in a box the
+size of a mode button (`portal._type_mark`).
+
+**The fact.** A column of another dataset holds a dictionary's ids. Its formula
+says which: `lookup(<dictionary>, <column of ids>)` — only as a whole formula
+(`calcs.lookup_of`). The value is the column as text; nothing is joined when
+the fact is built. Write it in the fact's mapping (`Dataset.lookups`: column →
+dictionary, a bare name in the fact's group), or as a column calc of a
+dashboard — the way for inline data:
+
+```yaml
+calcs:
+  orders:
+    city: {formula: 'lookup(cities, city_id)'}
+```
+
+An inline dataset that a `lookup()` names is a dictionary, and it is checked
+when it is read. The fact's column type is `dict` (`params.DICT_KIND`, an open
+book icon). On the dataset page the icon links to the dictionary.
+
+**Each render.** `Dashboard._dictionaries` finds the chart's dataset's lookups
+(`dictionaries.lookups_of`: the mapping's, rebased to the dashboard's group,
+then the calcs') and reads each dictionary through the dashboard's resolver
+(`dictionaries.load_all`), so the reader's access applies. Then:
+
+* `scan_chart` makes each id the dictionary doesn't have null
+  (`unknown_to_null`), so all of them make **one Unknown group**;
+* a level filter becomes a filter on the ids (`rewrite`);
+* the chart gets `chart._dicts` (column → `Dictionary`). The pie, the bar and
+  the table keep the ids as their keys — so a click token holds the id, and
+  `filters.NULL` for Unknown — and show the names (`dictionaries.shown`). The
+  table sorts and searches by name (the ids ride beside each column, `__id__`,
+  and break a tie between two equal names); the bar breaks a tie of totals by
+  name. Unknown sorts after the names in both directions
+  (`dictionaries.is_unknown_expr`: "Unknown" is not a name). Unknown is shown apart (`.is-unknown`: italic, muted);
+* the filter panel shows names for ids (`dictionaries.values_text`).
+
+A dictionary the reader can't read locks the chart (`NoAccess`). A missing
+dictionary, or a managed dataset that isn't one, is the chart's error.
+
+**Filters.** A saved filter keeps **ids** (the YAML, the URL state, click
+tokens); Unknown is `null`. The value list shows names, sorted by name, then
+Unknown (`config_edit._dictionary_choices`). A filter on a dashboard can choose
+a **level** — every column of the dictionary but `id` — written
+`city.region`; the column list folds the levels under their column behind a
++/− (`params.with_levels`, `_column_picker`). A chart's own column fields
+(`x`, `column`) don't take a level. A role's filters (a dataset's
+permissions) name ids only: no levels, no Unknown — a filter row with no
+dashboard behind it offers neither. In a calc's formula the column gives the
+id.
+
+**Guards and cascades** (`app._facts_using`: every dataset, of any group that
+can read the dictionary's, whose `lookup()` names it):
+
+* A dictionary that a fact uses can't be removed (409) or made regular (400).
+* A renamed dictionary: each fact's mapping names the new one (a new minor,
+  built in the background), and each dashboard's `lookup()` too (`_rewrite_refs`).
+* A renamed level (`region` → `area`): the filters on `city.region` become
+  `city.area` in every dashboard on a fact that uses it. A renamed fact column
+  takes its levels along (`city.region` → `town.region`).
+* The trash on a dictionary's page counts the facts that use it.
+
+**Versions.** A fact always shows names from the dictionary's latest version,
+also when you compare or restore an older version of the fact.
+
+**The assistant** sees a dictionary as `name (dictionary)` and a fact's column
+as `dict(<dictionary>)`, and its prompt has a Dictionaries section.
+
+For later: grouping a chart by a level (it needs a join of the fact and the
+dictionary when a chart reads), a dictionary as a chart's dataset (a tree or a
+table can show its levels), `city.name` in a formula, and a history of builds
+with their errors.
 
 ## Calcs
 

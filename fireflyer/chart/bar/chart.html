@@ -16,7 +16,7 @@
           <rect x="{{ '%.2f'|format(s.x) }}" y="{{ '%.2f'|format(s.y) }}" width="{{ '%.2f'|format(s.width) }}" height="{{ '%.2f'|format(s.height) }}" fill="{{ s.color }}" data-i="{{ s.i }}"{% if crossfilter %} data-active="{{ '1' if s.is_active else '0' }}" hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ s.click_token }}"}'{% endif %} aria-label="{{ b.label }}{% if s.label %} · {{ s.label }}{% endif %}: {{ s.count }}" />
           {%- endfor %}
           <text x="{{ '%.2f'|format(b.value_x) }}" y="{{ '%.2f'|format(b.value_y) }}" text-anchor="{{ b.value_anchor }}" font-size="11" class="fireflyer-bar-value">{{ b.total }}</text>
-          <text x="{{ '%.2f'|format(b.label_x) }}" y="{{ '%.2f'|format(b.label_y) }}" text-anchor="{{ b.label_anchor }}" font-size="10"{% if b.label_rotate %} transform="rotate({{ b.label_rotate }} {{ '%.2f'|format(b.label_x) }} {{ '%.2f'|format(b.label_y) }})"{% endif %} class="fireflyer-bar-label">{{ b.label }}</text>
+          <text x="{{ '%.2f'|format(b.label_x) }}" y="{{ '%.2f'|format(b.label_y) }}" text-anchor="{{ b.label_anchor }}" font-size="10"{% if b.label_rotate %} transform="rotate({{ b.label_rotate }} {{ '%.2f'|format(b.label_x) }} {{ '%.2f'|format(b.label_y) }})"{% endif %} class="fireflyer-bar-label{% if b.is_unknown %} is-unknown{% endif %}">{{ b.label }}</text>
           {%- endfor %}
           {%- for s in all_segments %}
           <foreignObject x="{{ '%.2f'|format(s.x + s.width / 2) }}" y="{{ '%.2f'|format(s.y) }}" width="1" height="1"><div xmlns="http://www.w3.org/1999/xhtml" class="fireflyer-bar-tip-anchor" style="anchor-name: --ff-bar-s{{ s.i }}"></div></foreignObject>
@@ -24,7 +24,7 @@
         </svg>
         {%- for s in all_segments %}
         <div class="fireflyer-bar-tooltip" data-i="{{ s.i }}" style="--ff-tip-x: {{ s.tip_x }}%; --ff-tip-y: {{ s.tip_y }}%; position-anchor: --ff-bar-s{{ s.i }}" role="tooltip">
-          <div class="fireflyer-bar-tooltip-head">{{ s.x_label }}</div>
+          <div class="fireflyer-bar-tooltip-head{% if s.x_unknown %} is-unknown{% endif %}">{{ s.x_label }}</div>
           <div class="fireflyer-bar-tooltip-row">
             {%- if s.label or calc_name %}<span class="fireflyer-bar-tooltip-name">{{ s.label or calc_name }}</span>{% endif %}
             <span class="fireflyer-bar-tooltip-val">{{ s.exact }}</span>
@@ -58,7 +58,7 @@
         {%- for l in legend %}
         <li{% if l.is_active %} class="active"{% endif %}{% if crossfilter %} hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ l.click_token }}"}' role="button" tabindex="0"{% endif %}>
           <span class="swatch" style="background:{{ l.color }};"></span>
-          <span class="label">{{ l.label }}</span>
+          <span class="label{% if l.is_unknown %} is-unknown{% endif %}">{{ l.label }}</span>
         </li>
         {%- endfor %}
       </ul>

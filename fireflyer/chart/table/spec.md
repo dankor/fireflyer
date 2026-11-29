@@ -98,6 +98,16 @@ Display the contents of a CSV as a tabular HTML view.
 - Alternating row backgrounds; hover highlights the row under the cursor.
 - Empty cells render blank, not as the string `None`.
 
+## Dictionary columns
+
+A column in `columns` that holds the ids of a dictionary (`lookup()`, see
+`architecture.md` → Dictionaries) shows the dictionary's **names**. `sort` and
+the search box use the names; two items with one name keep the order of their
+ids. Unknown is last, in both directions. The ids that the dictionary doesn't have, and an empty id, make one row
+value, **Unknown**, shown in italic and muted. A row's click keeps the id in
+its token, and `∅` (null) for Unknown — unlike an empty value of another
+column, which makes the row not clickable.
+
 ## Theming
 Card, header, row stripes, hover highlight, borders, search input, and pagination colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart's `.fireflyer-chart-root`, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
 

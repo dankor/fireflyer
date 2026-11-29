@@ -1,0 +1,22 @@
+name: Orders by channel
+description: Revenue and orders for each sales channel.
+calcs:
+  orders:
+    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0a $}
+    order_count: {name: Orders, agg: count}
+charts:
+  total: {type: number, dataset: orders, title: Revenue, calc: revenue}
+  orders_kpi: {type: number, dataset: orders, title: Orders, calc: order_count}
+  share: {type: pie, dataset: orders, title: Revenue by channel, column: channel, calc: revenue}
+  by_channel:
+    type: table
+    dataset: orders
+    title: By channel
+    columns: [channel]
+    measures: [order_count, revenue]
+    sort: ['-revenue']
+    pagination: 0
+    search: false
+layout:
+  - ["@18", total, orders_kpi]
+  - ["@52", "share:55", "by_channel:45"]

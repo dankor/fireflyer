@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-29
+
+### Added
+
+- **Dictionaries.** A dataset with `type: dictionary` in its mapping gives each
+  item an `id`, a `name` and other columns, its levels. Every column is text,
+  and each `id` is there once. A dictionary has at most 100 000 rows; set
+  `row_limit:` to change this. Its permissions are full or nothing.
+- **The type of a dataset is an icon before its name**: a table for a regular
+  dataset, a book for a dictionary. The datasets list shows it too. In edit
+  mode, a click on the icon switches the type, and a field over the columns
+  sets the row limit. The **New dataset** dialog has a **Type** switch, and
+  it refuses a file that can't be a dictionary.
+- **`lookup(<dictionary>, <column>)`** marks a column of another dataset as
+  the ids of a dictionary. Write it in the dataset's mapping, or as a calc of
+  a dashboard for inline data. Pie, bar and table charts show the names. The
+  ids that the dictionary doesn't have show as one item, **Unknown**.
+- **Filters on a dictionary's column** list the names and keep the ids. The
+  value `null` selects Unknown. A dashboard's filter can also choose a level,
+  for example `city.region`.
+- A dictionary that a dataset uses can't be removed or made regular. If you
+  rename a dictionary or one of its levels, the datasets and dashboards that
+  use it change too.
+- **Use cases**: make a dictionary, show names from a dictionary and filter on
+  a dictionary level, each with a recording.
+
+### Changed
+
+- **A column name has only letters, digits and `_`**, and doesn't start with
+  a digit. It has no dot and no space. An upload, a query result or an inline
+  dataset with another name is refused, and the message names the column to
+  rename. This applies also to the key of a column calc.
+- **A filter value `null` matches a row with no value.**
+
 ## [0.32.2] - 2026-11-25
 
 ### Fixed
@@ -1647,7 +1681,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.32.2...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/dankor/fireflyer/compare/v0.32.2...v0.33.0
 [0.32.2]: https://github.com/dankor/fireflyer/compare/v0.32.1...v0.32.2
 [0.32.1]: https://github.com/dankor/fireflyer/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/dankor/fireflyer/compare/v0.31.3...v0.32.0

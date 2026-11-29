@@ -46,7 +46,7 @@
       </svg>
       {%- for s in segments %}
       <div class="fireflyer-pie-tooltip fireflyer-pie-tooltip--{{ s.tip_side }}" data-i="{{ loop.index0 }}" style="--ff-tip-x: {{ s.tip_x }}px; --ff-tip-y: {{ s.tip_y }}px; position-anchor: --ff-pie-s{{ loop.index0 }}" role="tooltip">
-        <div class="fireflyer-pie-tooltip-head">{{ s.label }}</div>
+        <div class="fireflyer-pie-tooltip-head{% if s.is_unknown %} is-unknown{% endif %}">{{ s.label }}</div>
         <div class="fireflyer-pie-tooltip-row">
           {%- if calc_name %}<span class="fireflyer-pie-tooltip-name">{{ calc_name }}</span>{% endif %}
           <span class="fireflyer-pie-tooltip-val">{{ s.exact }}</span>
@@ -68,7 +68,7 @@
       {%- for s in legend %}
       <li{% if s.is_active %} class="active"{% endif %}{% if crossfilter %} hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ s.click_token }}"}' role="button" tabindex="0"{% endif %}>
         <span class="swatch" style="background:{{ s.color }};"></span>
-        <span class="label">{{ s.label }}</span>
+        <span class="label{% if s.is_unknown %} is-unknown{% endif %}">{{ s.label }}</span>
       </li>
       {%- endfor %}
       </ul>

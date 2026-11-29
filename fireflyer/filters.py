@@ -13,6 +13,11 @@ express, and half-open is what makes adjacent buckets tile without overlap. On
 numbers here: a number range is picked by a person (a price from 10 to 20), who
 means 20 too.
 
+A value `null` (None) matches a row with no value: `in [a, null]` keeps the
+rows that are `a` or empty, `ni [null]` the rows that have one. On a column of
+a dictionary's ids that is **Unknown** (see `dictionaries.py`). In a form or a
+click token, where everything is text, null travels as `NULL`.
+
 On a **list** column (text read by `to_list()`) `in` means the list **contains**
 one of the values, `ni` that it contains none of them — an empty list contains
 none, and so does a missing one; `between` means nothing there.
@@ -30,6 +35,9 @@ from typing import Any, Iterable
 import polars as pl
 
 OPS = ("in", "ni", "between")
+# How a null value travels where everything is text: a form's checkbox, a click
+# token. `normalize` and the token reader turn it back into None.
+NULL = "\u2205"
 # `between` is a range, so it needs exactly a low and a high bound.
 _BETWEEN_ARITY = 2
 
@@ -59,7 +67,7 @@ class Filter:
         "to" of the date picker that sets them; a single day reads as itself.
         Display only — the stored values still round-trip exactly."""
         if self.op != "between":
-            return ", ".join(str(v) for v in self.values)
+            return ", ".join(NULL if v is None else str(v) for v in self.values)
         days = day_range(self.values)
         if days is None:
             return "–".join(_drop_midnight(v) for v in self.values)
@@ -142,7 +150,8 @@ def normalize(raw) -> list[Filter]:
                 f"filter #{i}: `between` takes exactly two values "
                 f"(low, high), got {len(values)}"
             )
-        out.append(Filter(column=column, op=op, values=tuple(values)))
+        values = tuple(None if v == NULL else v for v in values)
+        out.append(Filter(column=column, op=op, values=values))
     return out
 
 
@@ -172,7 +181,7 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
     for f in filters:
         if f.column not in have:
             continue
-        targets = [str(v) for v in f.values]
+        targets = [str(v) for v in f.values if v is not None]
         if isinstance(dtypes.get(f.column), pl.List):
             exprs.append(_contains(f, targets))
             continue
@@ -181,8 +190,11 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
         col = pl.col(f.column).cast(pl.String, strict=False)
         if f.op == "between":
             exprs.append(_between(f.column, col, *targets))
-        else:
-            exprs.append(col.is_in(targets) if f.op == "in" else ~col.is_in(targets))
+            continue
+        hit = col.is_in(targets)
+        if None in f.values:                       # null: a row with no value
+            hit = hit.fill_null(False) | pl.col(f.column).is_null()
+        exprs.append(hit if f.op == "in" else ~hit)
     return exprs
 
 
@@ -280,7 +292,7 @@ def _parts(token: str, emitter_filter=None) -> list[tuple[str, str, tuple]]:
         if _IN_SEP in part:
             column, _, value = part.partition(_IN_SEP)
             if column:
-                out.append((column, "in", (value,)))
+                out.append((column, "in", (None if value == NULL else value,)))
         elif _RANGE_SEP in part:
             column, _, bounds = part.partition(_RANGE_SEP)
             low, sep, high = bounds.partition(_RANGE_SEP)
@@ -325,7 +337,7 @@ def decode_tokens(tokens: Iterable[str], exclude_emitter: str | None = None) -> 
 
 def global_token(column: str, op: str, values) -> str:
     """The token for a global quick filter typed into a filter panel."""
-    payload = {"column": column, "op": op, "values": [str(v) for v in values]}
+    payload = {"column": column, "op": op, "values": [NULL if v is None else str(v) for v in values]}
     return GLOBAL + "|" + json.dumps(payload, separators=(",", ":"))
 
 
@@ -420,8 +432,8 @@ def range_part(column: str, low, high) -> str:
 
 
 def value_part(column: str, value) -> str:
-    """An `in` token part."""
-    return f"{column}{_IN_SEP}{value}"
+    """An `in` token part. A null value travels as `NULL`."""
+    return f"{column}{_IN_SEP}{NULL if value is None else value}"
 
 
 # --- URL state -------------------------------------------------------------------

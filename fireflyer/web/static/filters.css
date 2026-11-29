@@ -104,9 +104,11 @@
 .ff-colpick-name { overflow: hidden; text-overflow: ellipsis; }
 .ff-colpick-chevron { margin-left: auto; flex: none; color: var(--muted); }
 .ff-colpick[open] > .ff-colpick-field { border-color: var(--accent); }
+/* As wide as its longest name, past a narrow field (the chart modal's) —
+   over what's beside it, on its own background. */
 .ff-colpick-list {
   display: flex; flex-direction: column; margin-top: 4px; padding: 4px;
-  max-height: 220px; overflow: auto;
+  max-height: 220px; overflow: auto; min-width: max-content; position: relative; z-index: 2;
   border: 1px solid var(--border); border-radius: 4px; background: var(--panel);
 }
 .ff-colpick-item {
@@ -197,3 +199,33 @@
   border-radius: 4px; cursor: pointer; color: var(--text);
 }
 .ff-filter-add svg { width: 14px; height: 14px; display: block; }
+
+/* A dictionary column's levels (`city.region`), folded under it behind a +/−
+   at the end of the column's row (its height: the item's, 5px + 16px + 5px). */
+.ff-colpick-group { position: relative; display: flex; flex-direction: column; }
+.ff-colpick-group > .ff-colpick-item { padding-right: 32px; }
+.ff-colpick-levels { display: flex; flex-direction: column; }
+.ff-colpick-levels > summary {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 26px;
+  border-radius: 3px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+}
+.ff-colpick-levels > summary:hover { color: var(--text); background: var(--bg); }
+.ff-colpick-levels > summary::-webkit-details-marker { display: none; }
+.ff-colpick-levels > summary::before { content: "+"; }
+.ff-colpick-levels[open] > summary::before { content: "\2212"; }
+.ff-colpick-level { padding-left: 22px; }
+/* Unknown in a value list: set apart from the names, as the charts show it. */
+.ff-filter-choice .is-unknown { font-style: italic; }

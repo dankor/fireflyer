@@ -20,12 +20,15 @@ import io
 import os
 import time
 from pathlib import Path
+from urllib.parse import quote
 
+import yaml
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
 SIZE = {"width": 960, "height": 540}
 MEDIA = Path(__file__).resolve().parent.parent / "media"
+SEEDS = Path(__file__).resolve().parent / "scenes"        # the data some scenes seed
 FADE_FRAMES = 8          # the fade in: this many frames from black …
 FADE_MS = 60             # … each held this long
 QUALITY = 80             # lossy WebP: the clips stay a few hundred KB
@@ -513,11 +516,147 @@ def sso(clip: Clip) -> None:
     clip.hold(1.2)
 
 
+# --- dictionaries: the demo's orders, and a dictionary of their channels -----------
+#
+# Portal mode, in `_admin`. Each scene seeds what it starts from through the
+# app's own routes — the dictionary `channels` (scenes/channels.csv: no `phone`,
+# so its orders are Unknown), the demo's `orders` uploaded and typed
+# (scenes/orders.mapping.yaml) and the dashboard "Orders by channel" — after
+# removing them, in the order the delete guards allow.
+
+_DASHBOARD = "Orders by channel"
+
+
+def _upload(clip: Clip, name: str, csv: bytes, description: str, kind: str = "regular") -> None:
+    clip.page.request.post(f"{clip.base}/datasets/_admin/new", multipart={
+        "name": name, "description": description, "delimiter": ",", "type": kind,
+        "file": {"name": f"{name}.csv", "mimeType": "text/csv", "buffer": csv},
+    })
+
+
+def _orders_csv() -> bytes:
+    demo = yaml.safe_load((SEEDS.parent.parent / "demo/dashboards/orders-overview.yaml").read_text())
+    return demo["datasets"]["orders"]["csv"].encode()
+
+
+def _channels(clip: Clip, seed: bool = True, lookup: bool = False) -> None:
+    """Remove the scenes' data; then, with `seed`, make it again — `orders`
+    looking `channel` up in `channels` when `lookup`."""
+    req, base = clip.page.request, clip.base
+    req.post(f"{base}/d/_admin/{quote(_DASHBOARD)}/delete")
+    req.post(f"{base}/datasets/_admin/orders/delete")
+    req.post(f"{base}/datasets/_admin/channels/delete")
+    if not seed:
+        return
+    _upload(clip, "channels", (SEEDS / "channels.csv").read_bytes(),
+            "A name and a kind for each sales channel", "dictionary")
+    _upload(clip, "orders", _orders_csv(), "One row per order, April to June 2026")
+    mapping = (SEEDS / "orders.mapping.yaml").read_text()
+    if lookup:
+        mapping = mapping.replace("  channel: channel", "  channel: lookup(channels, channel)")
+    req.post(f"{base}/datasets/_admin/orders/mapping", form={"mapping": mapping})
+    req.post(f"{base}/d/_admin/new", form={"name": _DASHBOARD})
+    req.post(f"{base}/d/_admin/{quote(_DASHBOARD)}/save",
+             form={"yaml_text": (SEEDS / "orders-by-channel.yaml").read_text()})
+    time.sleep(1.5)                                      # the builds run in the background
+
+
+def _built(clip: Clip, limit: float = 20.0) -> None:
+    """Film the dataset's page while it builds: it reloads itself on the new
+    version, in view mode."""
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        clip.hold(0.3)
+        try:
+            if not clip.page.locator(".ds-spin").count():
+                break
+        except Exception:                                # navigating: the reload
+            pass
+    clip.page.wait_for_load_state("networkidle")
+    clip._dot()
+    clip.hold(0.4)
+
+
+def dictionary_create(clip: Clip) -> None:
+    """docs/use-cases.md → "Make a dictionary": `channels` from the New dataset
+    dialog with the dictionary type, then its row limit down to 1 000."""
+    page = clip.page
+    _channels(clip, seed=False)
+    clip.goto("/datasets/_admin")
+    clip.hold(1.0)
+    _dialog(clip, "th.actions button[title='New dataset']")
+    _fast(clip, "channels", 3)
+    clip.click("#upload-dialog textarea[name=description]", settle=0.1)
+    _fast(clip, "A name and a kind for each sales channel")
+    clip.click("#upload-dialog .ds-new-type button[data-type=dictionary]", settle=1.0)
+    clip.move("#upload-dialog input[name=file]")
+    page.set_input_files("#upload-dialog input[name=file]", files=[{
+        "name": "channels.csv", "mimeType": "text/csv", "buffer": (SEEDS / "channels.csv").read_bytes(),
+    }])
+    clip.hold(0.8)
+    clip.click("#upload-dialog button.ok", settle=1.0)
+    page.reload()                                        # built: its columns, with examples
+    page.wait_for_load_state("networkidle")
+    clip._dot()
+    clip.move("#ds-type-mark")
+    clip.hold(2.0)
+    clip.click("#ds-modes button[data-mode=edit]", settle=1.2)
+    clip.click(".ds-row-limit-steps button[aria-label='÷10']", settle=0.6)
+    clip.click(".ds-row-limit-steps button[aria-label='÷10']", settle=0.8)
+    clip.click("#ds-save", settle=1.4)
+    clip.click("#ds-modes button[data-mode=code]", settle=2.4)        # type: dictionary, row_limit: 1000
+
+
+def dictionary_lookup(clip: Clip) -> None:
+    """docs/use-cases.md → "Show names from a dictionary": the dashboard on the
+    ids, `channel` made `lookup(channels, channel)`, the dashboard on names."""
+    page = clip.page
+    _channels(clip)
+    dashboard = f"/d/_admin/{quote(_DASHBOARD)}"
+    clip.goto(dashboard)
+    clip.hold(2.4)                                       # the ids
+    clip.goto("/datasets/_admin/orders")
+    clip.hold(0.8)
+    clip.click("#ds-modes button[data-mode=edit]", settle=0.8)
+    field = "input[aria-label='channel formula']"
+    clip.click(field, settle=0.2)
+    page.keyboard.press("ControlOrMeta+A")
+    clip.type("lookup(channels, channel)", per_key=0.05)
+    clip.hold(0.6)
+    clip.click("#ds-save", settle=0.2)
+    _built(clip)
+    clip.move("tr:has-text('channel') a.type-icon")     # the book: a link to the dictionary
+    clip.hold(1.6)
+    clip.goto(dashboard)
+    clip.hold(3.4)                                       # the names, and Unknown
+
+
+def filter_level(clip: Clip) -> None:
+    """docs/use-cases.md → "Filter on a dictionary level": the revenue badge's
+    column list, + under `channel`, `channel.kind` = Online."""
+    _channels(clip, lookup=True)
+    badge = f".fireflyer-dashboard-cell[data-cid=total] {_BADGE}"
+    form = f"{badge} form.fireflyer-filter-add"
+    clip.goto(f"/d/_admin/{quote(_DASHBOARD)}")
+    clip.hold(1.4)
+    _open(clip, badge)
+    clip.tap(f"{form} .ff-colpick > summary", settle=0.6)
+    clip.tap(f"{form} .ff-colpick-group:has([data-column=channel]) summary.ff-colpick-more", settle=1.0)
+    clip.tap(f"{form} .ff-colpick-item[data-column='channel.kind']", settle=0.2)
+    clip.page.wait_for_selector(f"{form} input[name=filter_column][value='channel.kind']", state="attached")
+    clip.hold(0.6)
+    _tick(clip, badge, "Online")
+    _add(clip, badge)
+    _look(clip, badge, 3.0)
+
+
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
     "filter-yes-no": filter_yes_no, "filter-list": filter_list,
     "dataset-query": dataset_query, "usage": usage,
+    "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
+    "filter-level": filter_level,
 }
 
 
