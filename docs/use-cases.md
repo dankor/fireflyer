@@ -44,6 +44,7 @@ column of every type to filter.
   - [Set dataset permissions](#set-dataset-permissions)
   - [Make a dictionary](#make-a-dictionary)
   - [Show names from a dictionary](#show-names-from-a-dictionary)
+  - [Show a tree of units](#show-a-tree-of-units)
 - [Access](#access)
   - [Add users and their roles](#add-users-and-their-roles)
   - [Sign in with single sign-on](#sign-in-with-single-sign-on)
@@ -368,16 +369,39 @@ it by 10.
 ### Show names from a dictionary
 
 Open the dataset that has the ids, for example `orders`. In **edit** mode, set
-the formula of its column to `lookup(channels, channel)` and click **Save**.
+the formula of its column to `lookup(channel, channels)` and click **Save**.
 The icon of the column changes to the book, a link to the dictionary. Pie, bar
 and table charts on `channel` now show the names. The ids that the dictionary
 doesn't have show as one item, **Unknown**. A filter on `channel` lists the
 names and keeps the ids.
 
 For inline data, write the lookup as a calc of the dashboard:
-`channel: {formula: 'lookup(channels, channel)'}`.
+`channel: {formula: 'lookup(channel, channels)'}`.
 
 ![Showing the names of the channels in place of their ids](../media/dictionary-lookup.webp)
+
+### Show a tree of units
+
+A company has units in a tree: Company, then North, South and West, then the
+offices under each. Each sale keeps a list of unit ids, from its own unit to
+the root: `5;2;1` is Kyiv, under North, under Company. Set the formula of its
+column to `lookup(to_list(unit_ids, ;), units)`. The column is now a **tree
+column**. Nobody sees the list itself.
+
+If the dictionary keeps the list for each unit, keep only the unit's id in the
+sale, and name the list column of the dictionary:
+`lookup(unit_id, units, path)`. Then a unit that moves takes its old sales with
+it. With the list in the sale, old sales keep the tree as it was.
+
+A table with the tree column starts with **All**, and the root under it. Click
+**+** to see the units one level down. The rows of a unit itself, for example
+the sales of the North office, show as "(North)". Each row adds up all the
+rows under it. A click on a unit filters the other charts to it and to all the
+units under it. A bar or a pie shows one item for each unit that a filter
+picks, or the root when no filter picks one. The values of a filter are the
+units that are in the data.
+
+![Opening the tree of units, then filtering the bar to North and South](../media/tree.webp)
 
 ## Access
 

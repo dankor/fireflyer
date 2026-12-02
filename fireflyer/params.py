@@ -468,6 +468,9 @@ PICKABLE_OPS = ("in", "ni")
 DATE_KIND = "date"
 # A column of a dictionary's ids (`lookup()`): shown and filtered by name.
 DICT_KIND = "dict"
+# A tree column: a list of a dictionary's ids, from the row's unit to the root
+# (`dictionaries.py`). Shown by name, filtered on what the list contains.
+TREE_KIND = "tree"
 NUMBER_KIND = "number"
 # A list of text (`to_list()`): filtered on what it contains, shown as its
 # items — never one chart's axis or slice, which is one value per row.
@@ -487,6 +490,10 @@ COLUMN_TYPES = {
     # An open book: a dictionary's ids, shown by name.
     DICT_KIND: ('<path d="M8 4.5C6.5 3.4 4.4 3 2 3.2v9c2.4-.2 4.5.2 6 1.3 1.5-1.1 3.6-1.5 6-1.3v-9'
                 'c-2.4-.2-4.5.2-6 1.3z"/><path d="M8 4.5v9"/>', "dictionary"),
+    # A root over two branches: a tree of a dictionary's items.
+    TREE_KIND: ('<rect x="5.5" y="1.5" width="5" height="3.5" rx="1"/>'
+                '<rect x="1.5" y="11" width="5" height="3.5" rx="1"/><rect x="9.5" y="11" width="5" height="3.5" rx="1"/>'
+                '<path d="M8 5v3M4 11V8h8v3"/>', "tree"),
     # Bullets beside lines: a list.
     LIST_KIND: ('<path d="M6 4.5h7.5M6 8h7.5M6 11.5h7.5"/>'
                 '<path d="M2.6 4.5h.1M2.6 8h.1M2.6 11.5h.1" stroke-width="2"/>', "list"),

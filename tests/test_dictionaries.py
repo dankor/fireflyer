@@ -39,7 +39,7 @@ datasets:
     ,2
 calcs:
   orders:
-    city: {formula: 'lookup(cities, city_id)'}
+    city: {formula: 'lookup(city_id, cities)'}
     total: {agg: sum, formula: amount}
 charts:
   p: {type: pie, dataset: orders, title: P, column: city, calc: total}
@@ -64,21 +64,22 @@ def _tokens(html: str) -> list[str]:
 # --- lookup() and the column-name rule ------------------------------------------------
 
 
-def test_lookup_is_a_whole_formula_that_keeps_the_ids_as_text():
-    assert calcs.lookup_of("lookup(common:cities, city_id)") == ("common:cities", "city_id")
-    assert calcs.formula_names("lookup(cities, city_id)") == {"city_id"}
-    expr, _ = calcs.compile_formula("lookup(cities, city_id)", pl.col)
-    assert pl.DataFrame({"city_id": [1, 2]}).select(expr).to_series().to_list() == ["1", "2"]
+def test_lookup_is_a_whole_formula_that_keeps_the_ids():
+    assert calcs.lookup_of("lookup(city_id, common:cities)") == calcs.Lookup("city_id", "city_id", "common:cities")
+    assert calcs.formula_names("lookup(city_id, cities)") == {"city_id"}
+    expr, _ = calcs.compile_formula("lookup(city_id, cities)", pl.col)
+    # As they are: a chart reads them as text (`with_names`), a list too.
+    assert pl.DataFrame({"city_id": [1, 2]}).select(expr).to_series().to_list() == [1, 2]
     with pytest.raises(calcs.CalcError, match="whole formula"):
-        calcs.formula_names("lookup(cities, city_id) + 1")
+        calcs.formula_names("lookup(city_id, cities) + 1")
     # Cut at its comma by an inline `{...}`: say to quote it.
     with pytest.raises(calcs.CalcError, match="quote the formula"):
         calcs.formula_names("lookup(cities")
 
 
 def test_a_column_calc_that_looks_up_is_a_column():
-    cs = calcs.CalcSet.from_defs({"city": {"formula": "lookup(cities, city_id)"}, "n": {"agg": "count"}})
-    assert cs.get("city").is_column and cs.lookups() == {"city": "cities"}
+    cs = calcs.CalcSet.from_defs({"city": {"formula": "lookup(city_id, cities)"}, "n": {"agg": "count"}})
+    assert cs.get("city").is_column and cs.lookups()["city"].dictionary == "cities"
 
 
 @pytest.mark.parametrize("name", ["city.region", "unit price", "1st"])
@@ -113,7 +114,7 @@ def test_a_dictionary_mapping_round_trips_with_its_row_limit():
     ("type: dictionary\nrow_limit: 0\ncolumns:\n  id: city_id\n  name: city\n", "a whole number, 1 or more"),
     ("type: dictionary\ncolumns:\n  name: city\n", "needs an `id` column"),
     ("type: dictionary\ncolumns:\n  id: city_id\n", "needs an `name` column"),
-    ("type: dictionary\ncolumns:\n  id: city_id\n  name: city\n  up: lookup(other, city)\n", "can't use lookup()"),
+    ("type: dictionary\ncolumns:\n  id: city_id\n  name: city\n  up: lookup(city, other)\n", "can't use lookup()"),
     ("type: dictionary\ncolumns:\n  id: city_id\n  name: city\npermissions:\n"
      "  viewer:\n    - {column: name, op: in, values: [Kyiv]}\n", "`full` or nothing"),
 ])
@@ -123,8 +124,8 @@ def test_a_dictionary_mapping_is_checked(text, message):
 
 
 def test_lookups_lists_the_columns_that_hold_ids():
-    text = "columns:\n  city:\n    formula: lookup(sales:cities, city_id)\n  amount: to_number(amount)\n"
-    assert column_map.lookups(text) == {"city": "sales:cities"}
+    text = "columns:\n  city:\n    formula: lookup(city_id, sales:cities)\n  amount: to_number(amount)\n"
+    assert {c: found.dictionary for c, found in column_map.lookups(text).items()} == {"city": "sales:cities"}
 
 
 # --- a managed dictionary and fact ------------------------------------------------------
@@ -136,7 +137,7 @@ def store(tmp_path):
     s.create("cities", b"city_id,city,region\n1,Kyiv,East\n2,Lviv,West\n")
     s.remap("cities", "type: dictionary\ncolumns:\n  id: city_id\n  name: city\n  region: region\n")
     s.create("orders", b"city_id,amount\n1,10\n2,20\n7,1\n")
-    s.remap("orders", "columns:\n  city: lookup(cities, city_id)\n  amount: to_number(amount)\n")
+    s.remap("orders", "columns:\n  city: lookup(city_id, cities)\n  amount: to_number(amount)\n")
     return s
 
 
@@ -202,7 +203,7 @@ def test_charts_on_a_managed_fact_show_its_dictionarys_names(store):
     assert {"p|city=Kyiv", "p|city=Lviv", f"p|city={NULL}"} <= set(_tokens(html))
     # A lookup of a dataset that isn't a dictionary is the chart's error.
     store.create("plain", b"a\n1\n")
-    store.remap("orders", "columns:\n  city: lookup(plain, city_id)\n  amount: to_number(amount)\n")
+    store.remap("orders", "columns:\n  city: lookup(city_id, plain)\n  amount: to_number(amount)\n")
     html = Dashboard.from_yaml(yaml_text, datasets=store).render_cell("p")
     assert "is not a dictionary" in html and "plain" in html
 
@@ -289,7 +290,7 @@ def test_an_inline_dictionary_with_a_repeated_name_is_the_charts_error():
 
 
 def test_a_lookup_of_no_dataset_is_the_charts_error():
-    html = Dashboard.from_yaml(INLINE.replace("lookup(cities", "lookup(towns")).render_cell("p")
+    html = Dashboard.from_yaml(INLINE.replace("lookup(city_id, cities", "lookup(city_id, towns")).render_cell("p")
     assert "fireflyer-chart-error" in html and "towns" in html and "Kyiv" not in html
 
 
@@ -352,9 +353,9 @@ def test_the_panel_lists_a_level_under_its_column():
 
 
 def test_a_renamed_dictionary_reaches_lookups_in_calcs_and_mappings():
-    assert "lookup(towns, city_id)" in rename_dataset_ref(INLINE, "cities", "towns")
-    mapping = "columns:\n  city:\n    formula: lookup(cities, city_id)\n"
-    assert "lookup(common:towns, city_id)" in column_map.rename_lookups(mapping, "cities", "common:towns")
+    assert "lookup(city_id, towns)" in rename_dataset_ref(INLINE, "cities", "towns")
+    mapping = "columns:\n  city:\n    formula: lookup(city_id, cities)\n"
+    assert "lookup(city_id, common:towns)" in column_map.rename_lookups(mapping, "cities", "common:towns")
 
 
 def test_a_level_filter_follows_its_column_when_renamed():
@@ -424,7 +425,7 @@ def test_the_new_dataset_dialog_makes_a_dictionary(client, store):
 
 
 def test_a_dashboard_holds_the_dictionary_its_calcs_look_up():
-    text = ("name: D\ncalcs:\n  orders:\n    city: {formula: 'lookup(common:cities, city_id)'}\n"
+    text = ("name: D\ncalcs:\n  orders:\n    city: {formula: 'lookup(city_id, common:cities)'}\n"
             "charts:\n  p: {type: pie, dataset: orders, title: P, column: city}\nlayout:\n  - ['@40', p]\n")
     assert Dashboard.dataset_names(text, "sales") == {"orders", "common:cities"}
     # An inline dictionary is the dashboard's own: it holds nothing.

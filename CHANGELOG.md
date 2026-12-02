@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-02
+
+### Added
+
+- **Tree columns.** A column can hold, for each row, a list of a dictionary's
+  ids from the row's own unit to the root: `lookup(to_list(unit_ids, ;), units)`.
+  Or the dictionary keeps the list for each unit, and the row only the unit's
+  id: `lookup(unit_id, units, path)`. Nobody sees the list itself. A filter
+  keeps the rows whose list contains the units it picks, and its values are
+  the units in the data. See
+  [Show a tree of units](docs/use-cases.md#show-a-tree-of-units).
+- **A table shows the tree.** It starts with **All** and the root under it. A
+  **+** opens the units one level down, each with the measures of all the rows
+  under it. The rows of a unit itself show as "(North)". Each open unit has
+  its own pages. A click on a unit filters the other charts to it and the
+  units under it.
+- **Pie and bar on a tree column** show the root, or each unit that a filter
+  picks. If one row is in two slices, the pie shows no percentage.
+- **The `brainstorm` skill** (`fireflyer/BRAINSTORM_SKILL.md`): it asks the
+  questions about a new feature, round by round, before any code.
+
+### Changed
+
+- **`lookup()` takes the column first**: `lookup(city_id, cities)`. A mapping
+  or a calc with the old order, `lookup(cities, city_id)`, now fails, and its
+  message gives the new order. Change each one by hand.
+- A filter value `null` on a list column keeps a list that is empty, or that
+  has an item with no value.
+
 ## [0.34.0] - 2026-11-29
 
 ### Changed
@@ -1703,7 +1732,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/dankor/fireflyer/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/dankor/fireflyer/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/dankor/fireflyer/compare/v0.32.2...v0.33.0
 [0.32.2]: https://github.com/dankor/fireflyer/compare/v0.32.1...v0.32.2

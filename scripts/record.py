@@ -553,7 +553,7 @@ def _channels(clip: Clip, seed: bool = True, lookup: bool = False) -> None:
     _upload(clip, "orders", _orders_csv(), "One row per order, April to June 2026")
     mapping = (SEEDS / "orders.mapping.yaml").read_text()
     if lookup:
-        mapping = mapping.replace("  channel: channel", "  channel: lookup(channels, channel)")
+        mapping = mapping.replace("  channel: channel", "  channel: lookup(channel, channels)")
     req.post(f"{base}/datasets/_admin/orders/mapping", form={"mapping": mapping})
     req.post(f"{base}/d/_admin/new", form={"name": _DASHBOARD})
     req.post(f"{base}/d/_admin/{quote(_DASHBOARD)}/save",
@@ -609,7 +609,7 @@ def dictionary_create(clip: Clip) -> None:
 
 def dictionary_lookup(clip: Clip) -> None:
     """docs/use-cases.md → "Show names from a dictionary": the dashboard on the
-    ids, `channel` made `lookup(channels, channel)`, the dashboard on names."""
+    ids, `channel` made `lookup(channel, channels)`, the dashboard on names."""
     page = clip.page
     _channels(clip)
     dashboard = f"/d/_admin/{quote(_DASHBOARD)}"
@@ -621,7 +621,7 @@ def dictionary_lookup(clip: Clip) -> None:
     field = "input[aria-label='channel formula']"
     clip.click(field, settle=0.2)
     page.keyboard.press("ControlOrMeta+A")
-    clip.type("lookup(channels, channel)", per_key=0.05)
+    clip.type("lookup(channel, channels)", per_key=0.05)
     clip.hold(0.6)
     clip.click("#ds-save", settle=0.2)
     _built(clip)
@@ -650,13 +650,52 @@ def filter_level(clip: Clip) -> None:
     _look(clip, badge, 3.0)
 
 
+_SALES = "Sales by unit"
+
+
+def _sales(clip: Clip) -> None:
+    """Remove the tree scene's data, then make it again: the dictionary
+    `units`, `sales` with its tree column `unit` (scenes/sales.mapping.yaml)
+    and the dashboard "Sales by unit"."""
+    req, base = clip.page.request, clip.base
+    req.post(f"{base}/d/_admin/{quote(_SALES)}/delete")
+    req.post(f"{base}/datasets/_admin/sales/delete")
+    req.post(f"{base}/datasets/_admin/units/delete")
+    _upload(clip, "units", (SEEDS / "units.csv").read_bytes(), "The units of the company", "dictionary")
+    _upload(clip, "sales", (SEEDS / "sales.csv").read_bytes(), "One row per sale, with its unit and the units over it")
+    req.post(f"{base}/datasets/_admin/sales/mapping", form={"mapping": (SEEDS / "sales.mapping.yaml").read_text()})
+    req.post(f"{base}/d/_admin/new", form={"name": _SALES})
+    req.post(f"{base}/d/_admin/{quote(_SALES)}/save", form={"yaml_text": (SEEDS / "sales-by-unit.yaml").read_text()})
+    time.sleep(1.5)                                      # the builds run in the background
+
+
+def tree(clip: Clip) -> None:
+    """docs/use-cases.md → "Show a tree of units": + opens Company, then
+    North; a click on North, then South, filters the bar to them."""
+    _sales(clip)
+    table = ".fireflyer-dashboard-cell[data-cid=tree]"
+
+    def unit(name: str) -> str:
+        """The row of unit `name`, whatever its + / −."""
+        return f"{table} tr:has(td.fireflyer-table-tree:text-matches('^[+−]?\\s*{name}$'))"
+
+    clip.goto(f"/d/_admin/{quote(_SALES)}")
+    clip.hold(2.0)                                       # All, and the company under it
+    clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=1.6)
+    clip.click(f"{unit('North')} button.fireflyer-table-toggle", settle=2.0)
+    clip.click(f"{unit('North')} td.num", settle=1.6)   # the bar: North
+    clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=1.2)
+    clip.click(f"{unit('South')} td.num", settle=1.6)   # the bar: North and South
+    clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=2.8)
+
+
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
     "filter-yes-no": filter_yes_no, "filter-list": filter_list,
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
-    "filter-level": filter_level,
+    "filter-level": filter_level, "tree": tree,
 }
 
 

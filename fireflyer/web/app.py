@@ -2573,12 +2573,19 @@ def _dataset_schemas(request: Request) -> list[dict]:
         for d in reader.list():
             # A column of a dictionary's ids reads `dict(<dictionary>)`, named
             # as the dashboard names it; the dictionary is listed with its levels.
+            # A tree column (a list of ids, or a dictionary's path) `tree(…)`.
             lookups = {c: dictionaries.rebase(ref, d.name, home) for c, ref in d.lookups.items()}
+
+            def dtype(c):
+                if c.name not in lookups:
+                    return c.dtype
+                tree = c.name in d.paths or c.dtype.lower().startswith("list")
+                return f"{'tree' if tree else 'dict'}({lookups[c.name]})"
+
             out.append({
                 "name": d.name,
                 "kind": d.kind,
-                "columns": [{"name": c.name, "dtype": f"dict({lookups[c.name]})" if c.name in lookups else c.dtype}
-                            for c in d.columns],
+                "columns": [{"name": c.name, "dtype": dtype(c)} for c in d.columns],
             })
         return out
     except Exception:
@@ -2774,6 +2781,7 @@ async def dashboard_cell(
     legend_page: int = Form(0),
     table_page: int = Form(1),
     table_q: str = Form(""),
+    table_tree: str = Form(""),
     col: str = Form("1"),
     row: str = Form("1"),
     editing: str = Form(""),
@@ -2796,8 +2804,9 @@ async def dashboard_cell(
     yaml_text = _yaml_for(request, yaml_text)
     # A render fans out into a cell request per chart — logged as its one
     # `refresh`. A cell's own row is a viewer paging, searching or re-graining it.
-    if set_grain or legend_page or table_page > 1 or table_q:
-        _log(request, "search" if table_q else "grain" if set_grain else "page", "dashboard",
+    if set_grain or legend_page or table_page > 1 or table_q or table_tree:
+        action = ("search" if table_q else "grain" if set_grain else "tree" if table_tree else "page")
+        _log(request, action, "dashboard",
              _dash_of(request, yaml_text), chart=cid, q=table_q, page=table_page if table_page > 1 else None,
              legend_page=legend_page, grain=set_grain, filters=list(cf), role=role, user=user)
     try:
@@ -2812,6 +2821,7 @@ async def dashboard_cell(
             legend_page=legend_page,
             table_page=table_page,
             table_query=table_q,
+            table_tree=table_tree,
             open_filter=bool(open_filter),
         )
         return html + grain_state_html(grains) if set_grain else html
@@ -3172,6 +3182,7 @@ async def chart_config_preview(request: Request) -> str:
             legend_page=int(form.get("legend_page") or 0),
             table_page=int(form.get("table_page") or 1),
             table_query=form.get("table_q", ""),
+            table_tree=form.get("table_tree", ""),
         )
     except (config_edit.ConfigEditError, DashboardError, ValueError) as exc:
         return f'<div class="ff-preview-error" role="alert">{escape(str(exc))}</div>'

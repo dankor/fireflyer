@@ -10,10 +10,11 @@ import yaml
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
+from fireflyer import column_map
 from fireflyer import dictionaries
 from fireflyer import groups
 from fireflyer import inline_data
-from fireflyer.params import DICT_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
+from fireflyer.params import DICT_KIND, TREE_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
 from fireflyer.scan import NoAccess, scan
 from fireflyer.chart.bar.chart import Bar
 from fireflyer.chart.map.chart import Map
@@ -342,7 +343,7 @@ class Dashboard:
         }
         # A dictionary its calcs `lookup()` is read too, so it's held as well.
         for calc_set in dash.calc_sets.values():
-            for ref in calc_set.lookups().values():
+            for ref in (found.dictionary for found in calc_set.lookups().values()):
                 if ref not in inline:
                     names.add(groups.normal(ref, group) if group else ref)
         return names
@@ -538,6 +539,7 @@ class Dashboard:
         table_page: int = 1,
         table_query: str = "",
         open_filter: bool = False,
+        table_tree: str = "",
     ) -> str:
         """Render a single dashboard cell (indicator + chart). Used by
         /dashboard/cell — the response replaces the placeholder in place.
@@ -552,7 +554,7 @@ class Dashboard:
             cid, cf_tokens, list(grain_tokens or []),
             col=col, row=row, legend_page=legend_page,
             table_page=table_page, table_query=table_query,
-            open_filter=open_filter,
+            open_filter=open_filter, table_tree=table_tree,
         )
         return _CELL_TEMPLATE.render(
             chart_html=result["html"],
@@ -739,8 +741,16 @@ class Dashboard:
         role with no grant on it): the chart then shows a lock."""
         lookups = dictionaries.lookups_of(dataset, calcs, self._dataset_meta, self._home,
                                           self._normalize, self._inline_names)
+        if not lookups:
+            return {}
+        try:
+            schema = scan(dataset, self._resolve, calcs).collect_schema()
+        except calcs_mod.CalcError as exc:            # a `lookup()` in the order of before
+            raise dictionaries.DictionaryError(str(exc)) from exc
+        except Exception:
+            schema = None
         return dictionaries.load_all(lookups, self._resolve, self._dataset_meta, self._inline_names,
-                                     may_read=lambda ref: self._role_filters(ref) is not None)
+                                     may_read=lambda ref: self._role_filters(ref) is not None, schema=schema)
 
     def kept_token(self, token: str) -> str:
         """A token a chart emitted, as the dashboard keeps it: a dictionary's
@@ -768,6 +778,7 @@ class Dashboard:
         table_page: int = 1,
         table_query: str = "",
         open_filter: bool = False,
+        table_tree: str = "",
     ) -> dict:
         # Re-instantiate every render so merged filters reflect the current
         # crossfilter state. Cheap — chart classes are dataclasses, real work
@@ -788,7 +799,7 @@ class Dashboard:
             return {"html": _no_access_html(cid, self._role_name), "panel": ""}
         except dictionaries.DictionaryError as exc:
             return {"html": _chart_error_html(cid, exc), "panel": ""}
-        types = dictionaries.with_types(types, dicts, DICT_KIND)
+        types = dictionaries.with_types(types, dicts, DICT_KIND, TREE_KIND)
         declared = filters_mod.normalize(kwargs.pop("filters", None))
         cross = filters_mod.decode_tokens(cf_tokens, exclude_emitter=cid)
         merged = role + declared + cross
@@ -859,6 +870,7 @@ class Dashboard:
                 chart_html = chart.to_html(
                     page=table_page,
                     query=table_query,
+                    tree=table_tree,
                     refresh=refresh,
                     crossfilter={
                         "endpoint": CROSSFILTER_ENDPOINT,
@@ -1174,8 +1186,6 @@ def qualify_refs(text: str, group: str, inline: set[str] = frozenset()) -> str:
 _DATASET_VALUE = re.compile(r"(\bdataset:[ \t]*)(['\"]?)([^\n,}'\"#]*?[^\s,}'\"#])\2(?=[ \t]*(?:[,}#]|$))", re.M)
 
 
-# The dictionary a `lookup()` in a calc's formula names.
-_LOOKUP_REF = re.compile(r"(\blookup\s*\(\s*)([A-Za-z0-9_.:-]+)(?=\s*,)")
 
 
 def _rewrite_refs(text: str, change) -> str:
@@ -1190,7 +1200,7 @@ def _rewrite_refs(text: str, change) -> str:
         new = change(m.group(2))
         return m.group(0) if new is None else f"{m.group(1)}{new}"
 
-    text = _LOOKUP_REF.sub(lookup, text)
+    text = column_map.LOOKUP_REF.sub(lookup, text)
     lines = _DATASET_VALUE.sub(value, text).split("\n")
     start = next((i for i, l in enumerate(lines) if re.match(r"calcs[ \t]*:[ \t]*(#.*)?$", l)), None)
     if start is None:
