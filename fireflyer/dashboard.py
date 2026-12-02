@@ -46,6 +46,8 @@ CELL_TARGET = "closest .fireflyer-dashboard-cell"
 # The page-level grain state, wrapped so a cell-scoped response can rewrite it
 # out-of-band — see `grain_state_html`.
 GRAIN_STATE_ID = "ff-grain-state"
+# The same for what each tree table has open (`chart/table/tree.py`).
+TREE_STATE_ID = "ff-tree-state"
 
 
 def grain_state_html(tokens: list[str]) -> str:
@@ -58,13 +60,24 @@ def grain_state_html(tokens: list[str]) -> str:
         f'<input type="hidden" name="grain" value="{escape(tok, quote=True)}">'
         for tok in tokens
     )
-    return f'<span id="{GRAIN_STATE_ID}" hx-swap-oob="true">{inputs}</span>' 
+    return f'<span id="{GRAIN_STATE_ID}" hx-swap-oob="true">{inputs}</span>'
 
 
-def set_grain_token(tokens: list[str], token: str) -> list[str]:
-    """Apply one `"<chart id>|<grain>[|<offset>]"` pick to the token list,
-    replacing any previous pick for that chart. A bare `"by_day|"` drops the
-    entry, putting the chart back on its automatic grain and default window.
+def tree_state_html(tokens: list[str]) -> str:
+    """The dashboard's tree hidden inputs as an out-of-band swap, as
+    `grain_state_html`: a + / − re-renders only its own cell."""
+    inputs = "".join(
+        f'<input type="hidden" name="tree" value="{escape(tok, quote=True)}">'
+        for tok in tokens
+    )
+    return f'<span id="{TREE_STATE_ID}" hx-swap-oob="true">{inputs}</span>'
+
+
+def set_chart_token(tokens: list[str], token: str) -> list[str]:
+    """Apply one `"<chart id>|<view>"` to the token list, replacing any
+    previous one for that chart. A bare `"by_day|"` drops the entry. A bar's
+    view is `<grain>[|<offset>]` — empty puts it back on its automatic grain
+    and default window; a tree table's is what it has open (`tree_for`).
 
     One token carries both parts because they're one idea — how *this viewer* is
     looking at this chart's time axis right now. It lives beside the crossfilter
@@ -73,6 +86,16 @@ def set_grain_token(tokens: list[str], token: str) -> list[str]:
     cid, _, rest = token.partition("|")
     kept = [t for t in tokens if t.partition("|")[0] != cid]
     return kept + [token] if rest else kept
+
+
+def tree_for(tokens: list[str], cid: str) -> str:
+    """What tree table `cid` has open — the state its controls post
+    (`tree.State`), "" for its default."""
+    for token in tokens:
+        owner, _, rest = token.partition("|")
+        if owner == cid:
+            return rest
+    return ""
 
 
 def view_for(tokens: list[str], cid: str) -> tuple[str, int | None]:
@@ -420,11 +443,13 @@ class Dashboard:
         active_tab: int = 0,
         theme: str | None = None,
         grain_tokens: list[str] | None = None,
+        tree_tokens: list[str] | None = None,
     ) -> str:
         cf_tokens = list(cf_tokens or [])
         grain_tokens = list(grain_tokens or [])
+        tree_tokens = list(tree_tokens or [])
         tabs_meta, active_tab, items = self._tab_context(active_tab)
-        rendered = [self._render_item(item, cf_tokens, grain_tokens) for item in items]
+        rendered = [self._render_item(item, cf_tokens, grain_tokens, tree_tokens) for item in items]
         return _TEMPLATE.render(
             css=_CSS,
             items=rendered,
@@ -433,6 +458,7 @@ class Dashboard:
             yaml_source=self.yaml_source,
             cf_tokens=cf_tokens,
             grain_tokens=grain_tokens,
+            tree_tokens=tree_tokens,
             ff_theme=_normalize_theme(theme),
         )
 
@@ -446,6 +472,7 @@ class Dashboard:
         open_filter: str = "",
         role: str = "",
         user: str = "",
+        tree_tokens: list[str] | None = None,
     ) -> str:
         """Layout-only render: cells are placeholders that hx-trigger on load.
 
@@ -520,6 +547,7 @@ class Dashboard:
             yaml_source=self.yaml_source,
             cf_tokens=cf_tokens,
             grain_tokens=grain_tokens,
+            tree_tokens=list(tree_tokens or []),
             editing=editing,
             open_filter=open_filter,
             role=role,
@@ -539,7 +567,7 @@ class Dashboard:
         table_page: int = 1,
         table_query: str = "",
         open_filter: bool = False,
-        table_tree: str = "",
+        tree_tokens: list[str] | None = None,
     ) -> str:
         """Render a single dashboard cell (indicator + chart). Used by
         /dashboard/cell — the response replaces the placeholder in place.
@@ -554,7 +582,7 @@ class Dashboard:
             cid, cf_tokens, list(grain_tokens or []),
             col=col, row=row, legend_page=legend_page,
             table_page=table_page, table_query=table_query,
-            open_filter=open_filter, table_tree=table_tree,
+            open_filter=open_filter, table_tree=tree_for(list(tree_tokens or []), cid),
         )
         return _CELL_TEMPLATE.render(
             chart_html=result["html"],
@@ -571,7 +599,7 @@ class Dashboard:
     def __str__(self) -> str:
         return self.to_html()
 
-    def _render_item(self, item, cf_tokens: list[str], grain_tokens: list[str]) -> dict:
+    def _render_item(self, item, cf_tokens: list[str], grain_tokens: list[str], tree_tokens=()) -> dict:
         if isinstance(item, _Header):
             return {"kind": "header", "text": item.text}
         if isinstance(item, _Separator):
@@ -588,6 +616,7 @@ class Dashboard:
                     **self._render_chart(
                         p.chart_id, cf_tokens, grain_tokens,
                         col=p.grid_column, row=p.grid_row,
+                        table_tree=tree_for(list(tree_tokens), p.chart_id),
                     ),
                 }
                 for p in item.placements

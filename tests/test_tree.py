@@ -166,23 +166,22 @@ def test_the_table_opens_all_with_the_roots_under_it():
 
 
 def test_a_plus_opens_the_units_one_level_down():
-    html = Dashboard.from_yaml(TREE).render_cell("t", table_tree=_state((), ("Company",), ("Company", "North")))
+    html = Dashboard.from_yaml(TREE).render_cell("t", tree_tokens=["t|" + _state((), ("Company",), ("Company", "North"))])
     assert _rows(html) == [
         ["−All", "224"],
         ["−Company", "223"],
         ["−North", "150"],
         ["Kyiv", "100"],
-        ["Lviv", "40"],
-        ["(North)", "10"],          # the rows of North itself
+        ["Lviv", "40"],             # North's own 10 count in North only
         ["+South", "70"],
         ["Unknown", "3"],           # an id with no item, under Company
         ["Unknown", "1"],
     ]
-    # Each unit is a click; All and a unit's own rows aren't.
+    # Each unit is a click; All isn't.
     assert _tokens(html) == ["t|unit=Company", "t|unit=North", "t|unit=Kyiv", "t|unit=Lviv",
                              "t|unit=South", f"t|unit={NULL}", f"t|unit={NULL}"]
     # The + of South posts the state with South open too.
-    states = [json.loads(v["table_tree"]) for v in _vals(html) if "table_tree" in v]
+    states = [json.loads(v["set_tree"].partition("|")[2]) for v in _vals(html) if "set_tree" in v]
     south = next(s for s in states if tree_mod.key((), ("Company", "South")) in s["open"])
     assert tree_mod.key((), ("Company", "North")) in south["open"]
 
@@ -193,22 +192,22 @@ def test_the_table_starts_at_the_units_a_filter_picks():
 
 
 def test_a_minus_closes_all_and_changes_no_filter():
-    html = Dashboard.from_yaml(TREE).render_cell("t", table_tree=_state())
+    html = Dashboard.from_yaml(TREE).render_cell("t", tree_tokens=["t|" + _state()])
     assert _rows(html) == [["+All", "224"]]
 
 
 def test_an_open_unit_pages_its_units():
     text = TREE.replace("sort: [-total]", "sort: [-total], pagination: 1")
-    html = Dashboard.from_yaml(text).render_cell("t", table_tree=_state((), ("Company",)))
+    html = Dashboard.from_yaml(text).render_cell("t", tree_tokens=["t|" + _state((), ("Company",))])
     assert _rows(html) == [["−All", "224"], ["−Company", "223"], ["+North", "150"], ["‹1/3›"], ["‹1/2›"]]
     key = tree_mod.key((), ("Company",))
-    html = Dashboard.from_yaml(text).render_cell("t", table_tree=_state((), ("Company",), pages={key: 2}))
+    html = Dashboard.from_yaml(text).render_cell("t", tree_tokens=["t|" + _state((), ("Company",), pages={key: 2})])
     assert _rows(html)[2] == ["+South", "70"]
 
 
 def test_columns_after_the_tree_split_each_row():
     text = TREE.replace("columns: [unit]", "columns: [unit, product]")
-    rows = _rows(Dashboard.from_yaml(text).render_cell("t", table_tree=_state((), ("Company",))))
+    rows = _rows(Dashboard.from_yaml(text).render_cell("t", tree_tokens=["t|" + _state((), ("Company",))]))
     assert rows[:4] == [["−All", "Apples", "113"], ["", "Pears", "111"],
                         ["−Company", "Apples", "113"], ["", "Pears", "110"]]
 
@@ -218,7 +217,7 @@ def test_columns_before_the_tree_each_have_an_all():
     dash = Dashboard.from_yaml(text)
     assert _rows(dash.render_cell("t")) == [["Apples", "+All", "113"], ["Pears", "+All", "111"]]
     state = json.dumps({"open": [tree_mod.key(("Pears",), ())]})
-    html = dash.render_cell("t", table_tree=state)
+    html = dash.render_cell("t", tree_tokens=["t|" + state])
     assert _rows(html) == [["Apples", "+All", "113"], ["Pears", "−All", "111"],
                            ["", "+Company", "110"], ["", "Unknown", "1"]]
     assert "t|product=Pears|unit=Company" in _tokens(html)
@@ -237,9 +236,25 @@ def test_a_table_has_one_tree_column_and_no_tree_without_measures():
 def test_the_cell_route_posts_the_tree_state(monkeypatch):
     monkeypatch.setattr(app_mod, "PORTAL_ENABLED", False, raising=False)
     client = TestClient(app_mod.app)
-    r = client.post("/dashboard/cell", data={
-        "yaml_text": TREE, "cid": "t", "table_tree": _state((), ("Company",))})
+    r = client.post("/dashboard/cell", data={"yaml_text": TREE, "cid": "t", "set_tree": "t|" + _state((), ("Company",))},
+                    headers={"HX-Current-URL": "http://x/d/g/D?f=abc"})
     assert r.status_code == 200 and "−Company" in "".join(c for row in _rows(r.text) for c in row)
+    # The page keeps it (out of band) and so does its URL, beside the filters.
+    assert 'id="ff-tree-state" hx-swap-oob="true"' in r.text and 'name="tree"' in r.text
+    url = r.headers["HX-Replace-Url"]
+    assert "f=abc" in url and filters_mod.decode_state(re.search(r"t=([^&]+)", url).group(1)) == [
+        "t|" + _state((), ("Company",))]
+
+
+def test_a_click_that_filters_keeps_the_tree_open(monkeypatch):
+    monkeypatch.setattr(app_mod, "PORTAL_ENABLED", False, raising=False)
+    client = TestClient(app_mod.app)
+    tree = "t|" + _state((), ("Company",), ("Company", "North"))
+    r = client.post("/dashboard", data={"yaml_text": TREE, "toggle": "t|unit=Kyiv", "tree": tree})
+    assert 'name="tree"' in r.text and "North" in html_mod.unescape(r.text)
+    html = Dashboard.from_yaml(TREE).render_cell("t", cf_tokens=["t|unit=5"], tree_tokens=[tree])
+    assert [r[0] for r in _rows(html)][:4] == ["−All", "−Company", "−North", "Kyiv"]
+    assert re.search(r'<tr class="active is-unit"[^>]*>.*?Kyiv', html, re.S)
 
 
 # --- filters and the editor ---------------------------------------------------------------
@@ -281,7 +296,7 @@ TABLE = ("name: D\ncalcs:\n  orders:\n    total: {agg: sum, formula: amount}\n"
 def test_the_tree_can_come_from_the_dictionary(store):
     assert store.get("orders").paths == {"unit": "path"}
     html = Dashboard.from_yaml(TABLE, datasets=store).render_cell(
-        "t", table_tree=_state((), ("Company",)))
+        "t", tree_tokens=["t|" + _state((), ("Company",))])
     assert _rows(html) == [["−All", "181"], ["−Company", "180"], ["+North", "110"], ["South", "70"],
                            ["Unknown", "1"]]
 

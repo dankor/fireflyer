@@ -35,6 +35,7 @@ column of every type to filter.
   - [Filter yes / no](#filter-yes--no)
   - [Filter a list](#filter-a-list)
   - [Filter on a dictionary level](#filter-on-a-dictionary-level)
+  - [Filter a tree](#filter-a-tree)
 - [Datasets](#datasets)
   - [Upload a dataset](#upload-a-dataset)
   - [Read a dataset from a database](#read-a-dataset-from-a-database)
@@ -265,6 +266,15 @@ one of them.
 
 ![Filtering on a dictionary level: only the online channels](../media/filter-level.webp)
 
+### Filter a tree
+
+A tree column (see [Show a tree of units](#show-a-tree-of-units)) shows the
+units that are in the data, by name. `=` keeps the rows of a unit and of every
+unit under it, for example South with Odesa and Mykolaiv. The table then starts
+at South, and the bar shows South. `≠` keeps every row that is not under it.
+
+![Filtering a tree: South and the units under it, then every unit but South](../media/filter-tree.webp)
+
 ## Datasets
 
 ### Upload a dataset
@@ -394,14 +404,17 @@ sale, and name the list column of the dictionary:
 it. With the list in the sale, old sales keep the tree as it was.
 
 A table with the tree column starts with **All**, and the root under it. Click
-**+** to see the units one level down. The rows of a unit itself, for example
-the sales of the North office, show as "(North)". Each row adds up all the
-rows under it. A click on a unit filters the other charts to it and to all the
-units under it. A bar or a pie shows one item for each unit that a filter
+**+** to see the units one level down. Each row adds up all the rows under
+it. The sales of a unit itself, for example of the North office, count in the
+North row only, so the units under North can add up to less than North. To
+see one unit and the units under it, filter on the tree column: the table then
+starts at that unit. A click on a unit filters the other charts to it and to all the
+units under it, and the tree stays open. The page address keeps what is open,
+so a link opens the same tree. A bar or a pie shows one item for each unit that a filter
 picks, or the root when no filter picks one. The values of a filter are the
 units that are in the data.
 
-![Opening the tree of units, then filtering the bar to North and South](../media/tree.webp)
+![Opening the tree of units, then filtering the bar to Kyiv and West](../media/tree.webp)
 
 ## Access
 

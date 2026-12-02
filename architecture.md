@@ -307,6 +307,9 @@ On the wire it is a crossfilter token under the reserved emitter `*`, whose part
 All filter state — crossfilter clicks and global quick filters — rides in the page URL as one `f` query parameter, so reloading or sharing the page reopens the same view. It is the token list as JSON, zlib-compressed and base64url-encoded: always compressed, because typed values grow a URL fast and browsers and proxies cut long URLs off. A value that doesn't decode (a truncated link) opens the dashboard unfiltered rather than failing.
 
 A filter change redraws the dashboard by swapping `#fireflyer-dashboard` whole; the dashboard opts out of **scroll anchoring** (`overflow-anchor: none`), which — holding the old copy in place while the new one went in above it — threw a scrolled page to its bottom. The `/dashboard` route writes it back with htmx's `HX-Replace-Url` header after every filter change — no JavaScript — replacing the history entry rather than pushing one, so Back leaves the dashboard instead of replaying clicks. The dashboard root carries `hx-history="false"` so htmx doesn't snapshot the page (its YAML and inline data) into `localStorage` on the way. The editor reads `f` on every render, so a YAML edit keeps the filters too.
+What the tree tables have open rides beside it as `t`, encoded the same way:
+the `/dashboard/cell` route writes it (`HX-Replace-Url`) after a + / − or a
+page of a tree, and `/execute` reads it.
 
 ## One model, two entry points
 
@@ -773,10 +776,15 @@ then a split — no join). Nobody sees the list itself:
   measures only (raw rows show each row's own unit). See
   `fireflyer/chart/table/spec.md` → Tree.
 * **A click** on a unit filters on "the list contains it", kept as its id.
+  The table stays as it was opened: what each tree table has open is page
+  state, as a bar's grain is — a hidden `tree` input (`<cid>|<state>`,
+  `dashboard.tree_for`) that every render posts back, written out of band by
+  the cell a + / − redrew (`tree_state_html`) — and it is in the URL as `t`
+  (see Filter state in the URL).
 
 A formula can't use a tree column yet. For later: security on the tree (a user
 sees one level under the unit they filter on), the user's own unit, levels on
-a tree column, the open rows in the URL, search in the tree.
+a tree column, search in the tree.
 
 **Guards and cascades** (`app._facts_using`: every dataset, of any group that
 can read the dictionary's, whose `lookup()` names it):

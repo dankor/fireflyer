@@ -20,9 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Show a tree of units](docs/use-cases.md#show-a-tree-of-units).
 - **A table shows the tree.** It starts with **All** and the root under it. A
   **+** opens the units one level down, each with the measures of all the rows
-  under it. The rows of a unit itself show as "(North)". Each open unit has
+  under it. The rows of a unit itself count in its row only. Each open unit has
   its own pages. A click on a unit filters the other charts to it and the
-  units under it.
+  units under it, and the tree stays open as it was. What is open is in the
+  URL, so a reload or a link opens the same tree.
 - **Pie and bar on a tree column** show the root, or each unit that a filter
   picks. If one row is in two slices, the pie shows no percentage.
 - **The `brainstorm` skill** (`fireflyer/BRAINSTORM_SKILL.md`): it asks the

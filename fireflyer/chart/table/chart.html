@@ -14,7 +14,7 @@
          hx-target="#{{ chart_id }}" hx-swap="outerHTML"
 {%- endif %}
 {%- endmacro %}
-{#- A tree's + / − and its pages post what is open (`table_tree`) to the cell. -#}
+{#- A tree's + / − and its pages post what is open (`set_tree`) to the cell. -#}
 {%- macro tree_control(vals) %} hx-post="{{ refresh.endpoint }}" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-trigger="click consume" hx-vals="{{ vals }}"{% endmacro %}
 <div id="{{ chart_id }}" class="fireflyer-chart-root"{% if ff_theme %} data-ff-theme="{{ ff_theme }}"{% endif %}>
   <article class="fireflyer-chart fireflyer-table{% if has_selection %} has-selection{% endif %}">

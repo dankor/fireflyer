@@ -671,7 +671,8 @@ def _sales(clip: Clip) -> None:
 
 def tree(clip: Clip) -> None:
     """docs/use-cases.md → "Show a tree of units": + opens Company, then
-    North; a click on North, then South, filters the bar to them."""
+    North; a click on Kyiv, then West, filters the bar to them, and the tree
+    stays open."""
     _sales(clip)
     table = ".fireflyer-dashboard-cell[data-cid=tree]"
 
@@ -683,10 +684,30 @@ def tree(clip: Clip) -> None:
     clip.hold(2.0)                                       # All, and the company under it
     clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=1.6)
     clip.click(f"{unit('North')} button.fireflyer-table-toggle", settle=2.0)
-    clip.click(f"{unit('North')} td.num", settle=1.6)   # the bar: North
-    clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=1.2)
-    clip.click(f"{unit('South')} td.num", settle=1.6)   # the bar: North and South
-    clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=2.8)
+    clip.click(f"{unit('Kyiv')} td.num", settle=1.8)    # the bar: Kyiv; the tree stays open
+    clip.click(f"{unit('West')} td.num", settle=3.0)    # the bar: Kyiv and West
+
+
+def filter_tree(clip: Clip) -> None:
+    """docs/use-cases.md → "Filter a tree": the revenue badge, `unit` = South
+    (the units in the data), + on South, then ≠ South."""
+    _sales(clip)
+    badge = f".fireflyer-dashboard-cell[data-cid=total] {_BADGE}"
+    table = ".fireflyer-dashboard-cell[data-cid=tree]"
+    clip.goto(f"/d/_admin/{quote(_SALES)}")
+    clip.hold(1.4)
+    _open(clip, badge)
+    _column(clip, badge, "unit")
+    clip.hold(1.0)                                       # the units of the data, by name
+    clip.tap(f"{badge} form.fireflyer-filter-add input[placeholder='Search values']", settle=0.2)
+    clip.type("sou")
+    clip.hold(0.8)
+    _tick(clip, badge, "3")                              # South
+    _add(clip, badge)
+    _look(clip, badge, 2.4)                              # the table and the bar start at South
+    clip.click(f"{table} tr:has(td.fireflyer-table-tree:text-matches('^[+−]?\\s*South$')) "
+               "button.fireflyer-table-toggle", settle=2.2)
+    _edit_to_not_in(clip, badge)                         # every unit but South
 
 
 SCENES = {
@@ -695,7 +716,7 @@ SCENES = {
     "filter-yes-no": filter_yes_no, "filter-list": filter_list,
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
-    "filter-level": filter_level, "tree": tree,
+    "filter-level": filter_level, "tree": tree, "filter-tree": filter_tree,
 }
 
 

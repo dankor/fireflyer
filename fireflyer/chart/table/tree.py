@@ -5,16 +5,17 @@ The table shows an **All** row, and under it the units of the first level
 (`dictionaries.first_level`: the roots, or each unit a filter picked). A **+**
 opens a unit: its children are, for each row whose list contains the unit,
 the item just before it. A row whose list *starts* with the unit is the
-unit's own: it shows as "(North)", so the children add up to their parent.
-Each unit row is computed from its own rows, so a `dcount` or an `avg` stays
-right.
+unit's own: it counts in the unit's row, and under no unit below it — so the
+units under a unit can add up to less than it. Each unit row is computed from
+its own rows, so a `dcount` or an `avg` stays right.
 
 Columns before the tree column group the table as usual, each group with an
 All of its own, closed; columns after it split each row of the tree.
 
-What is open, and the page of each open row, is the **state**: it rides the
-+, − and page controls (`table_tree`), never the URL. With none, only the All
-of a table with no column before the tree column is open.
+What is open, and the page of each open row, is the **state**. The page keeps
+it beside the filters (hidden `tree` inputs, `dashboard.tree_for`) and in its
+URL (`t`), so a click that filters the dashboard keeps the tree as it is. With
+none, only the All of a table with no column before the tree column is open.
 """
 
 from __future__ import annotations
@@ -27,8 +28,6 @@ import polars as pl
 from fireflyer import filters as filters_mod
 from fireflyer.dictionaries import first_level
 
-# The rows whose list starts with the unit opened: its own.
-OWN = "\x00own"
 # The whole list of a row, kept beside the unit a level reads.
 _PATH = "__path__"
 _DEEPER = "__deeper__"
@@ -73,7 +72,7 @@ def key(group: tuple, path: tuple) -> str:
 class Node:
     """One unit row of a level, and the rows that split it."""
 
-    unit: str | None          # a name, OWN, or None (Unknown)
+    unit: str | None          # a name, or None (Unknown)
     deeper: bool              # it has units under it
     rows: list                # tuples, the frame's columns
 
@@ -88,18 +87,17 @@ def children(lf: pl.LazyFrame, tree: str, path: tuple, filters, measures_of, suf
     else:
         unit = path[-1]
         before = pl.col(tree).list.eval(pl.element().filter(pl.element().shift(-1) == unit))
-        lf = lf.with_columns(
-            pl.when(before.list.len() == 0).then(pl.lit(OWN)).otherwise(before.list.first()).alias(tree))
+        # The unit's own rows have nothing before it: they're under no unit.
+        lf = lf.filter(before.list.len() > 0).with_columns(before.list.first().alias(tree))
     deeper = dict(
         lf.group_by(tree)
-        .agg(((pl.col(_PATH).list.first() != pl.col(tree)) & (pl.col(tree) != OWN)).any().alias(_DEEPER))
+        .agg((pl.col(_PATH).list.first() != pl.col(tree)).any().alias(_DEEPER))
         .collect().iter_rows())
     frame = measures_of(lf, [tree, *suffix])
     units = frame if not suffix else measures_of(lf, [tree])
-    # The unit's own rows and Unknown last, whatever the order.
-    units = order(units).with_columns(
-        (pl.col(tree) == OWN).fill_null(False).alias("__own__"), pl.col(tree).is_null().alias("__unknown__"))
-    units = units.sort(["__own__", "__unknown__"], maintain_order=True)[tree].to_list()
+    # Unknown last, whatever the order.
+    units = order(units).with_columns(pl.col(tree).is_null().alias("__unknown__"))
+    units = units.sort("__unknown__", maintain_order=True)[tree].to_list()
     split = order(frame)
     out = []
     for unit in units:
@@ -170,8 +168,8 @@ class View:
             child = (*path, node.unit)
             child_key = key(group, child)
             is_open = node.deeper and child_key in self.state.open
-            kind = "own" if node.unit == OWN else "unknown" if node.unit is None else "unit"
-            text = f"({path[-1]})" if kind == "own" else filters_mod.UNKNOWN if kind == "unknown" else node.unit
+            kind = "unknown" if node.unit is None else "unit"
+            text = filters_mod.UNKNOWN if kind == "unknown" else node.unit
             for i, values in enumerate(node.rows):
                 rows.append(self._row((None,) * len(self.prefix), text, values[1:], depth, kind,
                                       toggle=(child_key, is_open) if i == 0 and node.deeper else None,
@@ -200,7 +198,7 @@ class View:
         if not show_group:
             for c in cells[:at]:
                 c.update({"text": "", "is_unknown": False})
-        token = self._token(group, unit, values[:len(self.suffix)]) if kind in ("unit", "unknown") else ""
+        token = self._token(group, unit, values[:len(self.suffix)]) if kind != "all" else ""
         return {"cells": cells, "token": token, "is_active": bool(token) and token in self.selected,
                 "kind": kind}
 
@@ -214,9 +212,11 @@ class View:
         return f"{self.emitter}|{'|'.join(parts)}"
 
     def _vals(self, **change) -> str:
-        """A control's `hx-vals`: the cell, and the state it posts."""
-        return json.dumps({"cid": self.refresh["cid"], "col": self.refresh["col"], "row": self.refresh["row"],
-                           "table_page": str(self.page), "table_tree": self.state.text(**change)})
+        """A control's `hx-vals`: the cell, and the state it sets — kept by the
+        page beside the filters (`dashboard.tree_for`), and in its URL."""
+        cid = self.refresh["cid"]
+        return json.dumps({"cid": cid, "col": self.refresh["col"], "row": self.refresh["row"],
+                           "table_page": str(self.page), "set_tree": f"{cid}|{self.state.text(**change)}"})
 
     def _toggle(self, k: str, is_open: bool) -> dict:
         return {"open": is_open, "vals": self._vals(toggle={k: not is_open})}
