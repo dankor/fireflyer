@@ -14,6 +14,8 @@
          hx-target="#{{ chart_id }}" hx-swap="outerHTML"
 {%- endif %}
 {%- endmacro %}
+{#- A tree's + / − and its pages post what is open (`set_tree`) to the cell. -#}
+{%- macro tree_control(vals) %} hx-post="{{ refresh.endpoint }}" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-trigger="click consume" hx-vals="{{ vals }}"{% endmacro %}
 <div id="{{ chart_id }}" class="fireflyer-chart-root"{% if ff_theme %} data-ff-theme="{{ ff_theme }}"{% endif %}>
   <article class="fireflyer-chart fireflyer-table{% if has_selection %} has-selection{% endif %}">
     <div class="fireflyer-title">{{ title }}</div>
@@ -57,22 +59,37 @@
         <tbody>
           {%- for row in rows %}
           {%- set r = loop.index0 %}
+          {%- if row.pager %}
+          {#- The page of an open unit's units (`tree.py`). -#}
+          <tr class="fireflyer-table-pager-row">
+            <td colspan="{{ row.span }}" style="--ff-depth: {{ row.pager.depth }}"><span class="fireflyer-table-tree-pager"><button type="button" class="page-link"{% if row.pager.at_start %} disabled{% endif %}{{ tree_control(row.pager.prev) }} aria-label="Previous">‹</button><span>{{ row.pager.label }}</span><button type="button" class="page-link"{% if row.pager.at_end %} disabled{% endif %}{{ tree_control(row.pager.next) }} aria-label="Next">›</button></span></td>
+          </tr>
+          {%- else %}
           {#- A row click filters on the whole combination of its dimension
               values — one token, toggling as a unit. The plain branch is the
               markup this table has always emitted. -#}
           {%- if crossfilter and row.token %}
-          <tr{% if row.is_active %} class="active"{% endif %} data-active="{{ '1' if row.is_active else '0' }}" hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ row.token }}"}' role="button" tabindex="0">
+          <tr{% if row.is_active or row.kind %} class="{{ ['active' if row.is_active, 'is-' ~ row.kind if row.kind]|select|join(' ') }}"{% endif %} data-active="{{ '1' if row.is_active else '0' }}" hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ row.token }}"}' role="button" tabindex="0">
           {%- else %}
-          <tr>
+          <tr{% if row.kind %} class="is-{{ row.kind }}"{% endif %}>
           {%- endif %}
             {%- for cell in row.cells %}
             {%- if cell.tip %}
             <td class="{{ 'num ' if cell.is_num }}has-tip" style="anchor-name: --ff-tbl-v{{ r }}x{{ loop.index0 }}">{{ cell.text }}<span class="fireflyer-table-tip" role="tooltip" style="position-anchor: --ff-tbl-v{{ r }}x{{ loop.index0 }}">{% if cell.tip.head %}<span class="fireflyer-table-tip-head">{{ cell.tip.head }}</span>{% endif %}<span class="fireflyer-table-tip-row"><span class="fireflyer-table-tip-name">{{ cell.tip.name }}</span><span class="fireflyer-table-tip-val">{{ cell.tip.exact }}</span></span>{% if cell.tip.desc %}<span class="fireflyer-table-tip-desc">{{ cell.tip.desc }}</span>{% endif %}</span></td>
+            {%- elif cell.tree %}
+            {#- The tree column: indented by its depth, a + / − before a unit
+                with units under it. The button's click is its own (`consume`),
+                not the row's crossfilter. -#}
+            {%- set t = cell.tree %}
+            <td class="fireflyer-table-tree is-{{ t.kind }}{{ ' is-unknown' if cell.is_unknown }}" style="--ff-depth: {{ t.depth }}">
+              {%- if t.toggle %}<button type="button" class="fireflyer-table-toggle"{{ tree_control(t.toggle.vals) }} aria-expanded="{{ 'true' if t.toggle.open else 'false' }}" aria-label="{{ 'Close' if t.toggle.open else 'Open' }}" title="{{ 'Close' if t.toggle.open else 'Open' }}">{{ '−' if t.toggle.open else '+' }}</button>
+              {%- else %}<span class="fireflyer-table-toggle-gap"></span>{% endif %}{{ cell.text }}</td>
             {%- else %}
             <td class="{{ 'num' if cell.is_num else ('is-unknown' if cell.is_unknown else '') }}">{{ cell.text }}</td>
             {%- endif %}
             {%- endfor %}
           </tr>
+          {%- endif %}
           {%- endfor %}
           {%- if not rows %}
           <tr><td class="fireflyer-table-empty" colspan="{{ columns|length or 1 }}">No matching rows.</td></tr>

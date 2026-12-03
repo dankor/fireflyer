@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import jinja2
+import polars as pl
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
@@ -145,6 +146,7 @@ def _build_segments(
     active: set[str],
     emitter: str | None,
     fmt,
+    overlap: bool = False,
 ) -> list[dict]:
     """One segment per category, used for both the SVG and the legend.
 
@@ -156,6 +158,9 @@ def _build_segments(
 
     `labels` are the categories' keys — what a click filters on. The group
     of rows with no value has the key `filters.NULL` and reads Unknown.
+
+    `overlap`: a row is in more than one slice, so the slices add to more than
+    the rows, and a percentage means nothing — none is shown.
     """
     n = len(values)
     # Start at 12 o'clock. SVG y grows downward, so angles increase clockwise.
@@ -186,7 +191,7 @@ def _build_segments(
         tip_y = CY + R_OUT * math.sin(mid)
         # On-slice percent label, centred in the ring band, shown only when it
         # fits its slice. `pct_w` is the highlight-box width (text + padding).
-        percent = f"{value / total * 100:.2f}"
+        percent = "" if overlap else f"{value / total * 100:.2f}"
         pct_x = CX + R_LABEL * math.cos(mid)
         pct_y = CY + R_LABEL * math.sin(mid)
         text_w = len(percent + "%") * PCT_CHAR_W
@@ -210,7 +215,7 @@ def _build_segments(
             "tip_y": f"{tip_y:.1f}",
             "tip_side": side,
             # On-slice percent label — only when the text actually fits the slice.
-            "show_pct": _label_fits(mid, span, text_w),
+            "show_pct": bool(percent) and _label_fits(mid, span, text_w),
             "pct_x": f"{pct_x:.1f}",
             "pct_y": f"{pct_y:.1f}",
             "pct_bg_x": f"{pct_x - pct_w / 2:.1f}",
@@ -218,6 +223,15 @@ def _build_segments(
             "pct_bg_w": f"{pct_w:.1f}",
         })
     return segments
+
+
+def _overlaps(lf: pl.LazyFrame, column: str) -> bool:
+    """Whether a row is in more than one slice: `column` is a list (each row
+    counts under each item — a tree column's units, `scan_chart`) and some
+    row lists two."""
+    if not isinstance(lf.collect_schema().get(column), pl.List):
+        return False
+    return (lf.select(pl.col(column).list.len().max()).collect().item() or 0) > 1
 
 
 @dataclass
@@ -329,7 +343,7 @@ class Pie:
         emitter = ctx.get("emitter")
         segments = _build_segments(
             labels, values, shown_total, self.column, active, emitter,
-            lambda v: calcs.fmt(key, v),
+            lambda v: calcs.fmt(key, v), _overlaps(lf, self.column),
         )
 
         # `"_"` is the synthetic key for an inline/standalone calc with no real

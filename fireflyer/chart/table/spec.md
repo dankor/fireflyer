@@ -102,6 +102,45 @@ A column of a dictionary's ids (`lookup()`, see `architecture.md` →
 Dictionaries) needs no code here: the table reads the names, so it sorts and
 searches by name, and an id the dictionary doesn't have is Unknown.
 
+## Tree
+
+A **tree column** in `columns` (a list of a dictionary's ids, from the row's
+own unit to the root — see `architecture.md` → Dictionaries → Tree columns)
+makes a grouped table a tree. No param turns it on. The code is in `tree.py`.
+
+- **All** is the first row: the measures of every row the filters let through.
+  Under it are the units of the **first level**: the root, or each unit that a
+  filter picks. A row under two picks counts in both, so they can add to more
+  than All.
+- **+** opens a unit: the units one level down, each from the rows whose list
+  holds the unit — the item just before it. **−** closes it. All closes too.
+  Neither changes a filter (the button's click is its own: `consume`).
+- The rows of a unit itself — its list *starts* with the unit — are a row
+  "(North)", in italic, so the units under a unit add up to it. A unit row is
+  computed from its own rows, so `dcount` and `avg` stay right.
+- An id the dictionary doesn't have, or an empty list, is **Unknown**, which
+  doesn't open.
+- Units sort by `sort` (by name when it names no column); "(North)" and
+  Unknown come last.
+- Each open unit pages its units, `pagination` at a time, with a pager
+  "‹ 1/3 ›" under them. `pagination: 0` shows them all.
+- **Columns before the tree column** group the table as usual (the main pager
+  pages the groups); each group has its own All, closed. **Columns after it**
+  split each row of the tree: one row for each of their values, the unit's
+  name on the first.
+- **What is open** is kept by the page: a hidden `tree` input per table,
+  `<cid>|<state>` (JSON: the keys of the open rows and their pages,
+  `tree.State`), beside the filters, and in the URL as `t` — so a reload, a
+  link, or a click that filters the dashboard keeps the tree as it is. A
+  + / − or a page posts `set_tree` to its cell, which writes the page's
+  state back out of band. With none, All is open (with columns before the
+  tree, nothing).
+- A click on a unit row is a crossfilter on "the list contains the unit"
+  (with its group's and split's values). All and "(North)" rows are no
+  click. There is no search box.
+- One tree column in a table: two are the chart's error. Without `measures`
+  (raw rows) a tree column shows each row's own unit, never the list.
+
 ## Theming
 Card, header, row stripes, hover highlight, borders, search input, and pagination colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart's `.fireflyer-chart-root`, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
 

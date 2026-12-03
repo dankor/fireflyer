@@ -25,7 +25,7 @@ from fireflyer import filters as filters_mod
 from fireflyer import inline_data
 from fireflyer.dashboard import CHART_TYPES, DashboardError
 from fireflyer.params import (
-    DICT_KIND, PICKABLE_OPS, ParamContext, ValueChoices, column_type, filter_fields,
+    DICT_KIND, PICKABLE_OPS, TREE_KIND, ParamContext, ValueChoices, column_type, filter_fields,
     filter_ops, value_list, with_levels,
 )
 from fireflyer.scan import scan
@@ -164,7 +164,10 @@ def _dicts(config: dict, dataset, resolve=None) -> dict:
     try:
         lookups = dictionaries.lookups_of(dataset, _calcs_of(config, dataset), meta,
                                           getattr(store, "home", ""), getattr(store, "normalize", None), inline)
-        return dictionaries.load_all(lookups, _with_inline(config, resolve), meta, inline)
+        if not lookups:
+            return {}
+        schema = _scan(config, dataset, resolve).collect_schema()
+        return dictionaries.load_all(lookups, _with_inline(config, resolve), meta, inline, schema=schema)
     except Exception:
         return {}
 
@@ -179,7 +182,7 @@ def _types(config: dict, dataset, resolve=None) -> dict[str, str]:
     except Exception:
         return {}
     types = {name: column_type(dtype) for name, dtype in schema.items()}
-    return dictionaries.with_types(types, _dicts(config, dataset, resolve), DICT_KIND)
+    return dictionaries.with_types(types, _dicts(config, dataset, resolve), DICT_KIND, TREE_KIND)
 
 
 # A value picker lists at most this many values at once. A column with more
@@ -213,8 +216,15 @@ def _distinct(config: dict, dataset, column: str, resolve=None, query="") -> Val
     base, level = dictionaries.split_level(column)
     d = _dicts(config, dataset, resolve).get(base)
     if d is not None:
+        # A tree column lists only the units its data holds.
+        ids = None
+        if d.tree and level is None:
+            try:
+                ids = dictionaries.ids_in(_scan(config, dataset, resolve), base, d)
+            except Exception:
+                return None
         # Unknown is a dashboard's to filter on; a role's filters name ids.
-        return _dictionary_choices(d, level, query, unknown=bool(config))
+        return _dictionary_choices(d, level, query, unknown=bool(config), ids=ids)
     try:
         frame = _scan(config, dataset, resolve)
         values = (
@@ -234,10 +244,11 @@ def _distinct(config: dict, dataset, column: str, resolve=None, query="") -> Val
     return ValueChoices(found[:VALUE_LIST_LIMIT], more=len(found) > VALUE_LIST_LIMIT)
 
 
-def _dictionary_choices(d, level, query="", unknown=True) -> ValueChoices:
-    """A filter's values on a dictionary's column: its ids, shown by name,
-    then Unknown (`unknown`) — or, on a level, that level's values."""
-    rows, more = d.choices(level or "name", query, VALUE_LIST_LIMIT)
+def _dictionary_choices(d, level, query="", unknown=True, ids=None) -> ValueChoices:
+    """A filter's values on a dictionary's column: its ids (only `ids`, when
+    given), shown by name, then Unknown (`unknown`) — or, on a level, that
+    level's values."""
+    rows, more = d.choices(level or "name", query, VALUE_LIST_LIMIT, ids)
     values = [v for v, _ in rows]
     labels = {v: label for v, label in rows}
     if level is None and unknown:

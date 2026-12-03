@@ -10,10 +10,11 @@ import yaml
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
+from fireflyer import column_map
 from fireflyer import dictionaries
 from fireflyer import groups
 from fireflyer import inline_data
-from fireflyer.params import DICT_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
+from fireflyer.params import DICT_KIND, TREE_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
 from fireflyer.scan import NoAccess, scan
 from fireflyer.chart.bar.chart import Bar
 from fireflyer.chart.map.chart import Map
@@ -45,6 +46,8 @@ CELL_TARGET = "closest .fireflyer-dashboard-cell"
 # The page-level grain state, wrapped so a cell-scoped response can rewrite it
 # out-of-band — see `grain_state_html`.
 GRAIN_STATE_ID = "ff-grain-state"
+# The same for what each tree table has open (`chart/table/tree.py`).
+TREE_STATE_ID = "ff-tree-state"
 
 
 def grain_state_html(tokens: list[str]) -> str:
@@ -57,13 +60,24 @@ def grain_state_html(tokens: list[str]) -> str:
         f'<input type="hidden" name="grain" value="{escape(tok, quote=True)}">'
         for tok in tokens
     )
-    return f'<span id="{GRAIN_STATE_ID}" hx-swap-oob="true">{inputs}</span>' 
+    return f'<span id="{GRAIN_STATE_ID}" hx-swap-oob="true">{inputs}</span>'
 
 
-def set_grain_token(tokens: list[str], token: str) -> list[str]:
-    """Apply one `"<chart id>|<grain>[|<offset>]"` pick to the token list,
-    replacing any previous pick for that chart. A bare `"by_day|"` drops the
-    entry, putting the chart back on its automatic grain and default window.
+def tree_state_html(tokens: list[str]) -> str:
+    """The dashboard's tree hidden inputs as an out-of-band swap, as
+    `grain_state_html`: a + / − re-renders only its own cell."""
+    inputs = "".join(
+        f'<input type="hidden" name="tree" value="{escape(tok, quote=True)}">'
+        for tok in tokens
+    )
+    return f'<span id="{TREE_STATE_ID}" hx-swap-oob="true">{inputs}</span>'
+
+
+def set_chart_token(tokens: list[str], token: str) -> list[str]:
+    """Apply one `"<chart id>|<view>"` to the token list, replacing any
+    previous one for that chart. A bare `"by_day|"` drops the entry. A bar's
+    view is `<grain>[|<offset>]` — empty puts it back on its automatic grain
+    and default window; a tree table's is what it has open (`tree_for`).
 
     One token carries both parts because they're one idea — how *this viewer* is
     looking at this chart's time axis right now. It lives beside the crossfilter
@@ -72,6 +86,16 @@ def set_grain_token(tokens: list[str], token: str) -> list[str]:
     cid, _, rest = token.partition("|")
     kept = [t for t in tokens if t.partition("|")[0] != cid]
     return kept + [token] if rest else kept
+
+
+def tree_for(tokens: list[str], cid: str) -> str:
+    """What tree table `cid` has open — the state its controls post
+    (`tree.State`), "" for its default."""
+    for token in tokens:
+        owner, _, rest = token.partition("|")
+        if owner == cid:
+            return rest
+    return ""
 
 
 def view_for(tokens: list[str], cid: str) -> tuple[str, int | None]:
@@ -342,7 +366,7 @@ class Dashboard:
         }
         # A dictionary its calcs `lookup()` is read too, so it's held as well.
         for calc_set in dash.calc_sets.values():
-            for ref in calc_set.lookups().values():
+            for ref in (found.dictionary for found in calc_set.lookups().values()):
                 if ref not in inline:
                     names.add(groups.normal(ref, group) if group else ref)
         return names
@@ -419,11 +443,13 @@ class Dashboard:
         active_tab: int = 0,
         theme: str | None = None,
         grain_tokens: list[str] | None = None,
+        tree_tokens: list[str] | None = None,
     ) -> str:
         cf_tokens = list(cf_tokens or [])
         grain_tokens = list(grain_tokens or [])
+        tree_tokens = list(tree_tokens or [])
         tabs_meta, active_tab, items = self._tab_context(active_tab)
-        rendered = [self._render_item(item, cf_tokens, grain_tokens) for item in items]
+        rendered = [self._render_item(item, cf_tokens, grain_tokens, tree_tokens) for item in items]
         return _TEMPLATE.render(
             css=_CSS,
             items=rendered,
@@ -432,6 +458,7 @@ class Dashboard:
             yaml_source=self.yaml_source,
             cf_tokens=cf_tokens,
             grain_tokens=grain_tokens,
+            tree_tokens=tree_tokens,
             ff_theme=_normalize_theme(theme),
         )
 
@@ -445,6 +472,7 @@ class Dashboard:
         open_filter: str = "",
         role: str = "",
         user: str = "",
+        tree_tokens: list[str] | None = None,
     ) -> str:
         """Layout-only render: cells are placeholders that hx-trigger on load.
 
@@ -519,6 +547,7 @@ class Dashboard:
             yaml_source=self.yaml_source,
             cf_tokens=cf_tokens,
             grain_tokens=grain_tokens,
+            tree_tokens=list(tree_tokens or []),
             editing=editing,
             open_filter=open_filter,
             role=role,
@@ -538,6 +567,7 @@ class Dashboard:
         table_page: int = 1,
         table_query: str = "",
         open_filter: bool = False,
+        tree_tokens: list[str] | None = None,
     ) -> str:
         """Render a single dashboard cell (indicator + chart). Used by
         /dashboard/cell — the response replaces the placeholder in place.
@@ -552,7 +582,7 @@ class Dashboard:
             cid, cf_tokens, list(grain_tokens or []),
             col=col, row=row, legend_page=legend_page,
             table_page=table_page, table_query=table_query,
-            open_filter=open_filter,
+            open_filter=open_filter, table_tree=tree_for(list(tree_tokens or []), cid),
         )
         return _CELL_TEMPLATE.render(
             chart_html=result["html"],
@@ -569,7 +599,7 @@ class Dashboard:
     def __str__(self) -> str:
         return self.to_html()
 
-    def _render_item(self, item, cf_tokens: list[str], grain_tokens: list[str]) -> dict:
+    def _render_item(self, item, cf_tokens: list[str], grain_tokens: list[str], tree_tokens=()) -> dict:
         if isinstance(item, _Header):
             return {"kind": "header", "text": item.text}
         if isinstance(item, _Separator):
@@ -586,6 +616,7 @@ class Dashboard:
                     **self._render_chart(
                         p.chart_id, cf_tokens, grain_tokens,
                         col=p.grid_column, row=p.grid_row,
+                        table_tree=tree_for(list(tree_tokens), p.chart_id),
                     ),
                 }
                 for p in item.placements
@@ -739,8 +770,16 @@ class Dashboard:
         role with no grant on it): the chart then shows a lock."""
         lookups = dictionaries.lookups_of(dataset, calcs, self._dataset_meta, self._home,
                                           self._normalize, self._inline_names)
+        if not lookups:
+            return {}
+        try:
+            schema = scan(dataset, self._resolve, calcs).collect_schema()
+        except calcs_mod.CalcError as exc:            # a `lookup()` in the order of before
+            raise dictionaries.DictionaryError(str(exc)) from exc
+        except Exception:
+            schema = None
         return dictionaries.load_all(lookups, self._resolve, self._dataset_meta, self._inline_names,
-                                     may_read=lambda ref: self._role_filters(ref) is not None)
+                                     may_read=lambda ref: self._role_filters(ref) is not None, schema=schema)
 
     def kept_token(self, token: str) -> str:
         """A token a chart emitted, as the dashboard keeps it: a dictionary's
@@ -768,6 +807,7 @@ class Dashboard:
         table_page: int = 1,
         table_query: str = "",
         open_filter: bool = False,
+        table_tree: str = "",
     ) -> dict:
         # Re-instantiate every render so merged filters reflect the current
         # crossfilter state. Cheap — chart classes are dataclasses, real work
@@ -788,7 +828,7 @@ class Dashboard:
             return {"html": _no_access_html(cid, self._role_name), "panel": ""}
         except dictionaries.DictionaryError as exc:
             return {"html": _chart_error_html(cid, exc), "panel": ""}
-        types = dictionaries.with_types(types, dicts, DICT_KIND)
+        types = dictionaries.with_types(types, dicts, DICT_KIND, TREE_KIND)
         declared = filters_mod.normalize(kwargs.pop("filters", None))
         cross = filters_mod.decode_tokens(cf_tokens, exclude_emitter=cid)
         merged = role + declared + cross
@@ -859,6 +899,7 @@ class Dashboard:
                 chart_html = chart.to_html(
                     page=table_page,
                     query=table_query,
+                    tree=table_tree,
                     refresh=refresh,
                     crossfilter={
                         "endpoint": CROSSFILTER_ENDPOINT,
@@ -1174,8 +1215,6 @@ def qualify_refs(text: str, group: str, inline: set[str] = frozenset()) -> str:
 _DATASET_VALUE = re.compile(r"(\bdataset:[ \t]*)(['\"]?)([^\n,}'\"#]*?[^\s,}'\"#])\2(?=[ \t]*(?:[,}#]|$))", re.M)
 
 
-# The dictionary a `lookup()` in a calc's formula names.
-_LOOKUP_REF = re.compile(r"(\blookup\s*\(\s*)([A-Za-z0-9_.:-]+)(?=\s*,)")
 
 
 def _rewrite_refs(text: str, change) -> str:
@@ -1190,7 +1229,7 @@ def _rewrite_refs(text: str, change) -> str:
         new = change(m.group(2))
         return m.group(0) if new is None else f"{m.group(1)}{new}"
 
-    text = _LOOKUP_REF.sub(lookup, text)
+    text = column_map.LOOKUP_REF.sub(lookup, text)
     lines = _DATASET_VALUE.sub(value, text).split("\n")
     start = next((i for i, l in enumerate(lines) if re.match(r"calcs[ \t]*:[ \t]*(#.*)?$", l)), None)
     if start is None:

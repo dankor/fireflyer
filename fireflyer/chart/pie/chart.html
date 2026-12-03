@@ -12,9 +12,9 @@
       <svg viewBox="0 0 220 220" width="220" height="220" xmlns="http://www.w3.org/2000/svg">
         {%- for s in segments %}
         {%- if s.path %}
-        <path d="{{ s.path }}" fill="{{ s.color }}" stroke-width="1.5" data-i="{{ loop.index0 }}"{% if crossfilter %} data-active="{{ '1' if s.is_active else '0' }}" hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ s.click_token }}"}'{% endif %} aria-label="{{ s.label }}: {{ s.display }} ({{ s.percent }}%)" />
+        <path d="{{ s.path }}" fill="{{ s.color }}" stroke-width="1.5" data-i="{{ loop.index0 }}"{% if crossfilter %} data-active="{{ '1' if s.is_active else '0' }}" hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ s.click_token }}"}'{% endif %} aria-label="{{ s.label }}: {{ s.display }}{% if s.percent %} ({{ s.percent }}%){% endif %}" />
         {%- else %}
-        <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r_out }}" fill="{{ s.color }}" data-i="{{ loop.index0 }}"{% if crossfilter %} data-active="{{ '1' if s.is_active else '0' }}" hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ s.click_token }}"}'{% endif %} aria-label="{{ s.label }}: {{ s.display }} ({{ s.percent }}%)" />
+        <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r_out }}" fill="{{ s.color }}" data-i="{{ loop.index0 }}"{% if crossfilter %} data-active="{{ '1' if s.is_active else '0' }}" hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{"toggle": "{{ s.click_token }}"}'{% endif %} aria-label="{{ s.label }}: {{ s.display }}{% if s.percent %} ({{ s.percent }}%){% endif %}" />
         <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r_in }}" class="fireflyer-pie-hole" />
         {%- endif %}
         {%- endfor %}
@@ -50,7 +50,9 @@
         <div class="fireflyer-pie-tooltip-row">
           {%- if calc_name %}<span class="fireflyer-pie-tooltip-name">{{ calc_name }}</span>{% endif %}
           <span class="fireflyer-pie-tooltip-val">{{ s.exact }}</span>
+          {%- if s.percent %}
           <span class="fireflyer-pie-tooltip-pct">{{ s.percent }}%</span>
+          {%- endif %}
         </div>
         {%- if calc_desc %}<div class="fireflyer-pie-tooltip-desc">{{ calc_desc }}</div>{% endif %}
       </div>

@@ -22,7 +22,8 @@ null travels as `NULL` (`key_of`).
 
 On a **list** column (text read by `to_list()`) `in` means the list **contains**
 one of the values, `ni` that it contains none of them — an empty list contains
-none, and so does a missing one; `between` means nothing there.
+none, and so does a missing one; `between` means nothing there. A `null` value
+there selects a list that is empty, or has an item with no value.
 """
 
 import base64
@@ -224,6 +225,11 @@ def _contains(f: Filter, targets: list[str]) -> pl.Expr:
         raise FilterError(f"filter on {f.column!r}: a list column takes = or ≠, not a range")
     items = pl.element().cast(pl.String, strict=False)
     hit = pl.col(f.column).list.eval(items.is_in(targets)).list.any().fill_null(False)
+    if None in f.values:
+        # Unknown: a row that lists nothing, or an item with no value — an id
+        # a tree column's dictionary doesn't have (`dictionaries.with_names`).
+        empty = pl.col(f.column).list.len().fill_null(0) == 0
+        hit = hit | empty | pl.col(f.column).list.eval(pl.element().is_null()).list.any().fill_null(False)
     return hit if f.op == "in" else ~hit
 
 

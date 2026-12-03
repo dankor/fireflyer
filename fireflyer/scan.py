@@ -10,7 +10,8 @@ needs — never the whole file.
 `calcs` (the dataset's `CalcSet`, set on the chart by the dashboard) adds its
 **column calcs** to the frame here, so a chart sees them as ordinary columns.
 A column of a dictionary's ids (`chart._dicts`, set by the dashboard) is read
-as the names, so a chart sees an ordinary text column there too.
+as the names, so a chart sees an ordinary text column there too — and a tree
+column as the list of the units of its first level.
 
 A chart reads through `scan_chart`, never `scan` itself: it hands the chart only
 the columns its params declare (`params.columns_read`), so using one it didn't
@@ -60,16 +61,28 @@ def scan_chart(chart) -> pl.LazyFrame:
     lf = scan(chart.dataset, chart._resolve, chart._calcs)
     # A column of a dictionary's ids (set by the dashboard): the chart reads
     # their names, and an id with no item as null (`dictionaries.py`).
-    dicts = getattr(chart, "_dicts", None)
+    dicts = getattr(chart, "_dicts", None) or {}
     if dicts:
         from fireflyer.dictionaries import with_names
 
         lf = with_names(lf, dicts)
     values = {p.name: getattr(chart, p.name, None) for p in chart.PARAMS}
     used = columns_read(chart.PARAMS, values, chart._calcs)
-    if used is None:
-        return lf
-    kept = [c for c in lf.collect_schema().names() if c in used]
-    # A chart that reads no column — a bare count — still needs the rows: a
-    # frame of no columns has none. One column keeps them, the cheapest kept.
-    return lf.select(kept) if kept else lf.select(pl.first())
+    if used is not None:
+        kept = [c for c in lf.collect_schema().names() if c in used]
+        # A chart that reads no column — a bare count — still needs the rows: a
+        # frame of no columns has none. One column keeps them, the cheapest kept.
+        lf = lf.select(kept) if kept else lf.select(pl.first())
+    # A tree column a chart groups by (an `x`, a `column`): the chart reads
+    # each row as the units of its first level, a list it groups by item by
+    # item (`calcs.aggregate`). Only there: a filter elsewhere, a calc's own
+    # among them, asks the whole list. The table draws the tree itself, so it
+    # reads the whole list (`TREE`).
+    groups_by = {getattr(chart, p.name, None) for p in chart.PARAMS if p.reads == "column"}
+    trees = [c for c, d in dicts.items() if d.tree and c in groups_by and c in lf.collect_schema()]
+    if trees and not getattr(chart, "TREE", False):
+        from fireflyer.dictionaries import first_level
+
+        for column in trees:
+            lf = first_level(lf, column, getattr(chart, "filters", ()))
+    return lf
