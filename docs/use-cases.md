@@ -405,8 +405,8 @@ it. With the list in the sale, old sales keep the tree as it was.
 
 A table with the tree column starts with **All**, and the root under it. Click
 **+** to see the units one level down. Each row adds up all the rows under
-it. The sales of a unit itself, for example of the North office, count in the
-North row only, so the units under North can add up to less than North. To
+it. The sales of a unit itself, for example of the North office, show as
+"(North)" under North, so the units under North add up to North. To
 see one unit and the units under it, filter on the tree column: the table then
 starts at that unit. A click on a unit filters the other charts to it and to all the
 units under it, and the tree stays open. The page address keeps what is open,

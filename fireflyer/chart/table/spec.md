@@ -115,13 +115,13 @@ makes a grouped table a tree. No param turns it on. The code is in `tree.py`.
 - **+** opens a unit: the units one level down, each from the rows whose list
   holds the unit — the item just before it. **−** closes it. All closes too.
   Neither changes a filter (the button's click is its own: `consume`).
-- The rows of a unit itself — its list *starts* with the unit — count in the
-  unit's row and in no row under it, so the units under a unit can add up to
-  less than it. A unit row is computed from its own rows, so `dcount` and
-  `avg` stay right.
+- The rows of a unit itself — its list *starts* with the unit — are a row
+  "(North)", in italic, so the units under a unit add up to it. A unit row is
+  computed from its own rows, so `dcount` and `avg` stay right.
 - An id the dictionary doesn't have, or an empty list, is **Unknown**, which
   doesn't open.
-- Units sort by `sort` (by name when it names no column); Unknown comes last.
+- Units sort by `sort` (by name when it names no column); "(North)" and
+  Unknown come last.
 - Each open unit pages its units, `pagination` at a time, with a pager
   "‹ 1/3 ›" under them. `pagination: 0` shows them all.
 - **Columns before the tree column** group the table as usual (the main pager
@@ -136,7 +136,7 @@ makes a grouped table a tree. No param turns it on. The code is in `tree.py`.
   state back out of band. With none, All is open (with columns before the
   tree, nothing).
 - A click on a unit row is a crossfilter on "the list contains the unit"
-  (with its group's and split's values). The All row is no
+  (with its group's and split's values). All and "(North)" rows are no
   click. There is no search box.
 - One tree column in a table: two are the chart's error. Without `measures`
   (raw rows) a tree column shows each row's own unit, never the list.

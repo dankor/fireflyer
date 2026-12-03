@@ -172,12 +172,13 @@ def test_a_plus_opens_the_units_one_level_down():
         ["−Company", "223"],
         ["−North", "150"],
         ["Kyiv", "100"],
-        ["Lviv", "40"],             # North's own 10 count in North only
+        ["Lviv", "40"],
+        ["(North)", "10"],          # the rows of North itself
         ["+South", "70"],
         ["Unknown", "3"],           # an id with no item, under Company
         ["Unknown", "1"],
     ]
-    # Each unit is a click; All isn't.
+    # Each unit is a click; All and a unit's own rows aren't.
     assert _tokens(html) == ["t|unit=Company", "t|unit=North", "t|unit=Kyiv", "t|unit=Lviv",
                              "t|unit=South", f"t|unit={NULL}", f"t|unit={NULL}"]
     # The + of South posts the state with South open too.
