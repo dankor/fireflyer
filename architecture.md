@@ -217,7 +217,9 @@ apart); the editor offers a list column `=` / `≠` only, its value picker lists
 the **items**, a table shows a list as its items joined by `, ` (and its search
 finds one), and a table row's click leaves the list out of its token (a list is
 many values). A list is never a chart's axis or slice: the single-column fields
-(`ColumnParam`) don't offer it.
+(`ColumnParam`) don't offer it — a tree column, a list of a dictionary's ids,
+is the one that is (see Dictionaries → Tree columns). `null` on a list column
+keeps a list that is empty or has an item with no value.
 
 `filters` is a list of these; all must match (AND) for a row to pass. There is no `or` and no nesting.
 
@@ -305,6 +307,9 @@ On the wire it is a crossfilter token under the reserved emitter `*`, whose part
 All filter state — crossfilter clicks and global quick filters — rides in the page URL as one `f` query parameter, so reloading or sharing the page reopens the same view. It is the token list as JSON, zlib-compressed and base64url-encoded: always compressed, because typed values grow a URL fast and browsers and proxies cut long URLs off. A value that doesn't decode (a truncated link) opens the dashboard unfiltered rather than failing.
 
 A filter change redraws the dashboard by swapping `#fireflyer-dashboard` whole; the dashboard opts out of **scroll anchoring** (`overflow-anchor: none`), which — holding the old copy in place while the new one went in above it — threw a scrolled page to its bottom. The `/dashboard` route writes it back with htmx's `HX-Replace-Url` header after every filter change — no JavaScript — replacing the history entry rather than pushing one, so Back leaves the dashboard instead of replaying clicks. The dashboard root carries `hx-history="false"` so htmx doesn't snapshot the page (its YAML and inline data) into `localStorage` on the way. The editor reads `f` on every render, so a YAML edit keeps the filters too.
+What the tree tables have open rides beside it as `t`, encoded the same way:
+the `/dashboard/cell` route writes it (`HX-Replace-Url`) after a + / − or a
+page of a tree, and `/execute` reads it.
 
 ## One model, two entry points
 
@@ -663,7 +668,8 @@ and the checks below run before anything is kept, so a file that can't be a
 dictionary is refused at once (`datasets._check_dictionary`). The build checks it (`dictionaries.check`), and a failure keeps the previous version:
 
 * an `id` column and a `name` column;
-* every column is text (no `to_number()` or other typed formula);
+* every column is text (no `to_number()` or other typed formula), or a list of
+  text (`to_list()`) — the path of a tree (see **Tree columns**);
 * each `id` is there and unique;
 * each `name` is there and unique — a chart shows an item by its name;
 * at most `row_limit:` rows — 100 000 when the mapping leaves it out;
@@ -675,16 +681,20 @@ keeps the type, as it keeps `permissions:`. The type's icon is in a box the
 size of a mode button (`portal._type_mark`).
 
 **The fact.** A column of another dataset holds a dictionary's ids. Its formula
-says which: `lookup(<dictionary>, <column of ids>)` — only as a whole formula
-(`calcs.lookup_of`). The value is the column as text; nothing is joined when
-the fact is built. Write it in the fact's mapping (`Dataset.lookups`: column →
+says which: `lookup(<column of ids>, <dictionary>)`, the column first — only as
+a whole formula (`calcs.lookup_of`, a `calcs.Lookup`). The value is the column
+as it is; nothing is joined when the fact is built. The order of 0.34 and
+before, `lookup(<dictionary>, <column>)`, is refused with a message that gives
+the new order (`calcs.lookup_order_error`: the column isn't one, the
+dictionary is): in the mapping (`column_map.parse`) and in a column calc
+(`CalcSet.attach`, the chart's error). Nothing migrates it. Write it in the fact's mapping (`Dataset.lookups`: column →
 dictionary, a bare name in the fact's group), or as a column calc of a
 dashboard — the way for inline data:
 
 ```yaml
 calcs:
   orders:
-    city: {formula: 'lookup(cities, city_id)'}
+    city: {formula: 'lookup(city_id, cities)'}
 ```
 
 An inline dataset that a `lookup()` names is a dictionary, and it is checked
@@ -725,6 +735,57 @@ permissions) name ids only: no levels, no Unknown — a filter row with no
 dashboard behind it offers neither. In a column calc's formula the column
 gives the id (it is made before the names); in an aggregate calc's, the name.
 
+**Tree columns.** A fact column can hold, for each row, a **list** of a
+dictionary's ids, from the row's own unit to the root: `[5, 2, 1]` is Kyiv,
+under North, under Company. The list comes from one of two places:
+
+* the fact — `lookup(to_list(unit_ids, ;), units)`. A row keeps the tree as it
+  was when it was written. The build fails when one list has an id twice
+  (`column_map._check_tree`);
+* the dictionary — `lookup(unit_id, units, path)`: the fact keeps the unit's id,
+  and the list column `path` of the dictionary gives each item's list
+  (`Dataset.paths`). A unit that moves takes its old rows with it. A
+  dictionary can have more than one list column; `lookup()` names the one it
+  uses. It is checked when a chart reads the `lookup()`, not when the
+  dictionary is built (`Dictionary.check_path`): a column that is no list, a
+  list that doesn't start with the item's own id, or an id twice in one list
+  is the chart's error.
+
+The `Dictionary` read for such a column has `tree` set (`load_all`, from the
+fact's schema or the `path`), and the column's type is `tree`
+(`params.TREE_KIND`). `with_names` reads it as the **list of names** (an id
+with no item a null item; a `path` by one `replace_strict` to the joined names,
+then a split — no join). Nobody sees the list itself:
+
+* **A filter** asks what the list contains (`filters._contains`): `=` a list
+  that holds one of the units, `≠` one that holds none. `null` (Unknown) is a
+  list that is empty or has an item with no value. The value list is flat:
+  the names of the units the data holds (`dictionaries.ids_in`), sorted, then
+  Unknown. A tree column has no levels (`to_names` refuses one).
+* **The first level** (`dictionaries.first_level`): with no `=` filter on the
+  column, each row's root (the last item); with one, each picked unit that
+  the row's list holds — a row under two picks is in both. The column's
+  filters apply first, to the whole list. `scan_chart` gives a chart that
+  groups by the column (a `column` param: `x`, `y`, `column`) this list, and
+  `CalcSet.aggregate` groups a list column item by item (`explode`), an empty
+  list under Unknown. Anywhere else — a chart that only filters on it, a
+  calc's own filters — the column stays the whole list. So pie and bar
+  have no code for trees. A pie whose rows can be in two slices shows no
+  percentage (`pie._overlaps`).
+* **The table** reads the whole list (`Table.TREE`) and draws the tree, with
+  measures only (raw rows show each row's own unit). See
+  `fireflyer/chart/table/spec.md` → Tree.
+* **A click** on a unit filters on "the list contains it", kept as its id.
+  The table stays as it was opened: what each tree table has open is page
+  state, as a bar's grain is — a hidden `tree` input (`<cid>|<state>`,
+  `dashboard.tree_for`) that every render posts back, written out of band by
+  the cell a + / − redrew (`tree_state_html`) — and it is in the URL as `t`
+  (see Filter state in the URL).
+
+A formula can't use a tree column yet. For later: security on the tree (a user
+sees one level under the unit they filter on), the user's own unit, levels on
+a tree column, search in the tree.
+
 **Guards and cascades** (`app._facts_using`: every dataset, of any group that
 can read the dictionary's, whose `lookup()` names it):
 
@@ -739,8 +800,9 @@ can read the dictionary's, whose `lookup()` names it):
 **Versions.** A fact always shows names from the dictionary's latest version,
 also when you compare or restore an older version of the fact.
 
-**The assistant** sees a dictionary as `name (dictionary)` and a fact's column
-as `dict(<dictionary>)`, and its prompt has a Dictionaries section.
+**The assistant** sees a dictionary as `name (dictionary)`, a fact's column
+as `dict(<dictionary>)` and a tree column as `tree(<dictionary>)`, and its
+prompt has a Dictionaries section.
 
 For later: grouping a chart by a level (`city.region` as a bar's `x`: the
 same swap as the names, `with_names`, with the level's values), a dictionary as a chart's dataset (a tree or a

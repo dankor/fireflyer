@@ -183,9 +183,9 @@ class _Parser:
         if name == "lookup":
             # Cut short at its comma, it's the inline-YAML mistake str2dt() has.
             hint = "" if ")" in self.text else _FLOW_MAPPING_HINT.replace(
-                "str2dt(day, YYYYMMDD)", "lookup(cities, city_id)")
+                "str2dt(day, YYYYMMDD)", "lookup(city_id, cities)")
             raise CalcError(
-                f"lookup() is a whole formula on its own, e.g. lookup(cities, city_id).{hint}"
+                f"lookup() is a whole formula on its own, e.g. lookup(city_id, cities).{hint}"
             )
         if name != "str2dt":
             raise CalcError(
@@ -248,19 +248,51 @@ def compile_formula(text: str, resolve) -> tuple[pl.Expr, set[str]]:
     bare identifier to a polars expression."""
     found = lookup_of(text)
     if found is not None:
-        _, column = found
-        return resolve(column).cast(pl.String), {column}
+        if found.source == found.column:
+            # Not cast to text here: the column may be a list already. A chart
+            # reads it through `dictionaries.with_names`, which casts.
+            return resolve(found.column), {found.column}
+        parser = _Parser(found.source, _tokenize(found.source), resolve)
+        return parser.parse(), parser.names
     parser = _Parser(text, _tokenize(text), resolve)
     return parser.parse(), parser.names
 
 
-# `lookup(<dictionary>, <column>)` marks a column as the ids of a dictionary
-# (`dictionaries.py`): its values stay the ids, as text, and charts show the
+# `lookup(<column>, <dictionary>)` marks a column as the ids of a dictionary
+# (`dictionaries.py`): its values stay the ids, and charts show the
 # dictionary's names for them. Only a whole formula: an id in arithmetic means
 # nothing. The dictionary is a dataset reference, `cities` or `common:cities`.
+#
+# A **tree column** (`dictionaries.py`): the column is a list of ids, from the
+# row's own item to the root — `lookup(to_list(unit_ids), units)` — or the
+# third argument names a list column of the dictionary that holds that list
+# for each item — `lookup(unit_id, units, path)`.
 _LOOKUP_RE = re.compile(
-    r"\s*lookup\s*\(\s*([A-Za-z0-9_.:-]+)\s*,\s*([A-Za-z_]\w*)\s*\)\s*"
+    r"\s*lookup\s*\(\s*(to_list\s*\(\s*([^\W\d]\w*)[^)]*\)|[^\W\d]\w*)\s*,"
+    r"\s*([A-Za-z0-9_.:-]+)\s*(?:,\s*([^\W\d]\w*)\s*)?\)\s*"
 )
+
+
+@dataclass(frozen=True)
+class Lookup:
+    """A `lookup()` formula. `source` is its first argument as written — a
+    column, or `to_list(<column>…)`; `column` the column it reads."""
+
+    source: str
+    column: str
+    dictionary: str
+    path: str | None = None
+
+
+def lookup_order_error(found: Lookup, columns) -> str:
+    """The message for a `lookup()` written in the order of 0.34 and before,
+    `lookup(<dictionary>, <column>)` — its column is not one of `columns`, but
+    its dictionary is. "" when the order is right, or can't be told."""
+    names = set(columns)
+    if found.column in names or found.dictionary not in names or found.path:
+        return ""
+    return (f"lookup() takes the column first: lookup({found.dictionary}, {found.column})"
+            f" — not lookup({found.column}, {found.dictionary})")
 
 
 # A column's name: letters (any script), digits and `_`, not starting with a
@@ -277,10 +309,13 @@ def column_name_error(name: str) -> str:
             "start with a letter or _ (rename it)")
 
 
-def lookup_of(text: str) -> tuple[str, str] | None:
-    """`(dictionary, column)` when `text` is a `lookup()` formula, else None."""
+def lookup_of(text: str) -> Lookup | None:
+    """The `Lookup` when `text` is a `lookup()` formula, else None."""
     m = _LOOKUP_RE.fullmatch(text or "")
-    return (m.group(1), m.group(2)) if m else None
+    if not m:
+        return None
+    source = m.group(1).strip()
+    return Lookup(source, m.group(2) or source, m.group(3), m.group(4))
 
 
 # `str2dt(<column>, <pattern>)` turns a string (or integer) column into a real
@@ -544,6 +579,13 @@ class CalcSet:
         calc's formula. Added one at a time in declaration order, so a later
         column calc can build on an earlier one; Polars' projection pushdown
         prunes the ones a given chart doesn't touch."""
+        lookups = self.lookups()
+        if lookups:
+            have = set(lf.collect_schema().names()) | set(self.calcs)
+            for key, found in lookups.items():
+                wrong_order = lookup_order_error(found, have)
+                if wrong_order:
+                    raise CalcError(f"calc {key!r}: {wrong_order}")
         for calc in self.calcs.values():
             if calc.is_column:
                 expr, _ = compile_formula(calc.formula, pl.col)
@@ -577,13 +619,13 @@ class CalcSet:
                 out.add(name)
         return out
 
-    def lookups(self) -> dict[str, str]:
-        """Column-calc key -> the dictionary its `lookup()` names, as written."""
+    def lookups(self) -> dict[str, Lookup]:
+        """Column-calc key -> its `lookup()`, as written."""
         out = {}
         for key, calc in self.calcs.items():
             found = lookup_of(calc.formula) if calc.is_column else None
             if found:
-                out[key] = found[0]
+                out[key] = found
         return out
 
     def column_keys(self) -> list[str]:
@@ -634,6 +676,9 @@ class CalcSet:
         (derived or trivial) value expression is evaluated. Non-finite results —
         empty groups, divide-by-zero — become null so callers can drop them."""
         schema = lf.collect_schema()
+        # A list grouped by is grouped item by item: a row counts under each
+        # item of its list, and an empty list under the group of no value.
+        lists = [d for d in dims if isinstance(schema.get(d), pl.List)]
         frames = []
         for leaf in self._leaves(key):
             lm = self.get(leaf)
@@ -642,6 +687,8 @@ class CalcSet:
                 preds = filters_mod.predicates(lm.filters, schema)
                 if preds:
                     sub = sub.filter(*preds)
+            for column in lists:
+                sub = sub.explode(column)
             agg = self._agg_expr(lm).alias(leaf)
             frames.append(sub.group_by(dims).agg(agg) if dims else sub.select(agg))
 

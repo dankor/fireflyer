@@ -19,6 +19,7 @@ from fireflyer.params import (
     TextParam,
 )
 from fireflyer.scan import scan_chart
+from fireflyer.chart.table import tree as tree_mod
 
 # Row cap. Without measures it bounds the rows *read* (pushed into the scan).
 # With measures it bounds the **groups returned** instead — the aggregation
@@ -146,6 +147,10 @@ class Table:
     # CalcSet for this chart's dataset; set by the dashboard. Column calcs show
     # up as columns, and `measures` keys resolve against it.
     _calcs = None
+    # Column -> its `Dictionary`; set by the dashboard. A tree column among
+    # `columns` makes the table a tree (`tree.py`), so it reads the whole list.
+    _dicts = None
+    TREE = True
 
     # Every chart type ships an icon: it names the chart wherever the type is
     # shown (the filter panel's source column, the editor's type picker).
@@ -283,7 +288,9 @@ class Table:
         df = filters_mod.apply(lf.head(MAX_ROWS).collect(), self.filters)
         if self.columns:
             df = df.select([c for c in self.columns if c in df.columns])
-        return df
+        # A tree column's list is never shown: a row shows its own unit.
+        trees = [c for c, d in (self._dicts or {}).items() if d.tree and c in df.columns]
+        return df.with_columns(pl.col(c).list.first() for c in trees) if trees else df
 
     def _aggregate(self, lf: pl.LazyFrame) -> pl.DataFrame:
         """Group by `columns` and compute one output column per measure.
@@ -305,7 +312,10 @@ class Table:
         if preds:
             lf = lf.filter(*preds)
 
-        dims = [c for c in self.columns if c in schema]
+        return self._measures(lf, [c for c in self.columns if c in schema]).head(MAX_ROWS)
+
+    def _measures(self, lf: pl.LazyFrame, dims: list[str]) -> pl.DataFrame:
+        """`dims`, then one column per measure, a row for each group."""
         frames = []
         for key in self.measures:
             frame = self._calcs.aggregate(lf, dims, key)
@@ -325,7 +335,7 @@ class Table:
                 if dims
                 else out.hstack(other)
             )
-        return out.head(MAX_ROWS)
+        return out
 
     def to_html(
         self,
@@ -335,42 +345,40 @@ class Table:
         theme: str | None = None,
         refresh: dict | None = None,
         crossfilter: dict | None = None,
+        tree: str = "",
     ) -> str:
+        """Render the table. `tree` is what a tree table has open (`tree.py`):
+        the state its + / − and page controls post back."""
+        tree_column = self._tree_column() if self.measures else None
+        if tree_column:
+            view = self._tree_view(tree_column, page, tree, refresh, crossfilter)
+        else:
+            view = self._flat_view(page, query, crossfilter)
+        return _TEMPLATE.render(
+            css=_CSS,
+            title=self.title,
+            chart_id=self._chart_id(),
+            endpoint=ENDPOINT,
+            base_params=self._base_params(),
+            search=self.search and not tree_column,
+            query=query,
+            pagination=self.pagination,
+            refresh=refresh,
+            crossfilter=crossfilter,
+            has_selection=any(r.get("is_active") for r in view["rows"]),
+            ff_theme=theme if theme in ("dark", "light") else "",
+            page_links=_page_links(view["page"], view["total_pages"]),
+            **view,
+        )
+
+    def _flat_view(self, page: int, query: str, crossfilter: dict | None) -> dict:
+        """The rows of a table with no tree: one page of them."""
         df = self._rows()
         if query:
             df = _search(df, query, self.measures)
-
-        total_rows = df.height
-        if self.pagination > 0:
-            total_pages = max(1, math.ceil(total_rows / self.pagination))
-            page = max(1, min(page, total_pages))
-            start = (page - 1) * self.pagination
-            df = df.slice(start, self.pagination)
-        else:
-            total_pages = 1
-            page = 1
-
-        # is_numeric drives right-alignment and thousands-separator formatting.
-        # A measure column shows the calc's `name` as its header and is formatted
-        # by the calc's own `format` token, so the table reads the same as a
-        # number KPI on that calc. `desc` is the calc's description, shown as a
-        # header tooltip — a header is a label, and this is where you find out
-        # what it stands for (same role the description plays on the other
-        # charts' tooltips).
+        df, page, total_pages = self._page(df, page)
         measures = [m for m in self.measures if m in df.columns]
-        columns = []
-        for name in df.columns:
-            header = self._header(name, measures)
-            desc = self._describe(name)
-            columns.append({
-                "header": header,
-                "is_num": True if name in measures else df[name].dtype.is_numeric(),
-                "desc": desc,
-                # A card either explains the column or restores a name the
-                # two-line clamp cut off. `desc` alone drives the underline —
-                # an ellipsis already announces itself.
-                "tip": bool(desc) or len(header) > HEADER_CLAMP_CHARS,
-            })
+        columns = self._columns(df.columns, df.schema, measures)
         dims = [c for c in df.columns if c not in measures]
         emitter = (crossfilter or {}).get("emitter", "")
         selected = (crossfilter or {}).get("selected", set())
@@ -383,26 +391,84 @@ class Table:
             }
             for values, token in zip(df.iter_rows(), tokens)
         ]
+        return {"rows": rows, "columns": columns, "page": page, "total_pages": total_pages}
 
-        return _TEMPLATE.render(
-            css=_CSS,
-            title=self.title,
-            chart_id=self._chart_id(),
-            endpoint=ENDPOINT,
-            base_params=self._base_params(),
-            search=self.search,
-            query=query,
-            pagination=self.pagination,
-            page=page,
-            total_pages=total_pages,
-            page_links=_page_links(page, total_pages),
-            columns=columns,
-            rows=rows,
-            refresh=refresh,
-            crossfilter=crossfilter,
-            has_selection=any(r["is_active"] for r in rows),
-            ff_theme=theme if theme in ("dark", "light") else "",
-        )
+    def _page(self, df: pl.DataFrame, page: int) -> tuple[pl.DataFrame, int, int]:
+        """Page `page` of `df` (from 1), the page it really is, and how many."""
+        if self.pagination <= 0:
+            return df, 1, 1
+        total_pages = max(1, math.ceil(df.height / self.pagination))
+        page = max(1, min(page, total_pages))
+        return df.slice((page - 1) * self.pagination, self.pagination), page, total_pages
+
+    def _columns(self, names: list[str], dtypes, measures: list[str]) -> list[dict]:
+        """A header for each of `names` (`dtypes`: name -> its dtype).
+
+        is_numeric drives right-alignment and thousands-separator formatting.
+        A measure column shows the calc's `name` as its header and is formatted
+        by the calc's own `format` token, so the table reads the same as a
+        number KPI on that calc. `desc` is the calc's description, shown as a
+        header tooltip — a header is a label, and this is where you find out
+        what it stands for (same role the description plays on the other
+        charts' tooltips)."""
+        columns = []
+        for name in names:
+            header = self._header(name, measures)
+            desc = self._describe(name)
+            columns.append({
+                "header": header,
+                "is_num": True if name in measures else dtypes[name].is_numeric(),
+                "desc": desc,
+                # A card either explains the column or restores a name the
+                # two-line clamp cut off. `desc` alone drives the underline —
+                # an ellipsis already announces itself.
+                "tip": bool(desc) or len(header) > HEADER_CLAMP_CHARS,
+            })
+        return columns
+
+    # --- the tree (`tree.py`) -------------------------------------------------
+
+    def _tree_column(self) -> str | None:
+        """The tree column among `columns`, if there is one — one at most."""
+        trees = [c for c in self.columns if c in (self._dicts or {}) and self._dicts[c].tree]
+        if len(trees) > 1:
+            raise calcs_mod.CalcError(f"a table can have one tree column, not {len(trees)}: {', '.join(trees)}")
+        return trees[0] if trees else None
+
+    def _order(self, df: pl.DataFrame) -> pl.DataFrame:
+        """`df` in the table's `sort:` order — by the first column when it
+        names none of `df`'s, so the rows don't move between renders."""
+        names, descending = _sort_order(self.sort)
+        keep = [(n, d) for n, d in zip(names, descending) if n in df.columns] or [(df.columns[0], False)]
+        return df.sort([n for n, _ in keep], descending=[d for _, d in keep], nulls_last=True)
+
+    def _tree_view(self, tree: str, page: int, state_text: str, refresh, crossfilter) -> dict:
+        """The rows of a tree table: for each group of the columns before the
+        tree column, its All row, and the units open under it."""
+        lf = scan_chart(self)
+        schema = lf.collect_schema()
+        preds = filters_mod.predicates(self.filters, schema)
+        if preds:
+            lf = lf.filter(*preds)
+        dims = [c for c in self.columns if c in schema]
+        at = dims.index(tree)
+        prefix, suffix = dims[:at], dims[at + 1:]
+        state = tree_mod.State.read(state_text, set() if prefix else {tree_mod.key((), ())})
+        if prefix:
+            groups, page, total_pages = self._page(self._order(self._measures(lf, prefix)), page)
+            groups = groups.select(prefix)
+        else:
+            groups, page, total_pages = pl.DataFrame(), 1, 1
+        names = [*dims, *self.measures]
+        columns = self._columns(names, {**schema, tree: pl.String}, self.measures)
+        view = tree_mod.View(self, tree, prefix, suffix, names, columns, state, page, refresh, crossfilter)
+        # The groups of the columns before the tree, as shown and as a click
+        # carries them; with none, the one group of every row.
+        texts = groups.select(pl.all().cast(pl.String, strict=False)).rows() if prefix else [()]
+        rows = []
+        for shown, text in zip(groups.rows() if prefix else [()], texts):
+            rows += view.group(lf, shown, text)
+        return {"rows": rows, "columns": columns, "page": page, "total_pages": total_pages}
 
     def _repr_html_(self) -> str:
         return self.to_html()

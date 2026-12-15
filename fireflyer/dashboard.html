@@ -9,6 +9,12 @@
     <input type="hidden" name="grain" value="{{ tok }}">
     {%- endfor %}
   </span>
+  {#- What each tree table has open (`chart/table/tree.py`), kept across renders. -#}
+  <span id="ff-tree-state">
+    {%- for tok in tree_tokens %}
+    <input type="hidden" name="tree" value="{{ tok }}">
+    {%- endfor %}
+  </span>
   {%- for tok in cf_tokens %}
   <input type="hidden" name="cf" value="{{ tok }}">
   {%- endfor %}

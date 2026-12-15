@@ -1,6 +1,6 @@
 # The demo's orders, uploaded: each column typed as the dashboard reads it.
 # `channel` holds the ids of the `channels` dictionary; the dictionary scenes
-# switch it between `channel` and `lookup(channels, channel)`.
+# switch it between `channel` and `lookup(channel, channels)`.
 columns:
   id: id
   day: str2dt(day, YYYY-MM-DD)

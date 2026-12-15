@@ -1,0 +1,7 @@
+# The mapping the tree scene gives `sales`: `unit` is a tree column — the list
+# of units from the order's own unit to the root, read by `to_list()`.
+columns:
+  order_id: to_number(order_id)
+  unit: lookup(to_list(unit_ids, ;), units)
+  product: product
+  amount: to_number(amount)

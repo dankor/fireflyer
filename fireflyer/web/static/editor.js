@@ -52,8 +52,11 @@ async function run() {
     // /dashboard route as you filter), so every render — first load, a shared
     // link, a YAML edit — starts from them instead of dropping them.
     const state = new URLSearchParams(location.search).get('f') || '';
+    // What the tree tables have open (`t`, written as you open them) likewise.
+    const trees = new URLSearchParams(location.search).get('t') || '';
     const asView = currentMode === 'view';
     const res = await fetch('/execute?active_tab=' + activeTab + '&f=' + encodeURIComponent(state)
+      + '&t=' + encodeURIComponent(trees)
       + '&role=' + encodeURIComponent(asView ? viewRole : '')
       + '&user=' + encodeURIComponent(asView ? viewUser : ''), {
       method: 'POST',

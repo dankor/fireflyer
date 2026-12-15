@@ -58,12 +58,17 @@ when left out); more fail the build. `type: regular`, the default, is left out.
     type: dictionary
     row_limit: 10000
 
-A column of another dataset names a dictionary with `lookup()`: its values are
-that dictionary's ids, and charts show its names.
+A column of another dataset names a dictionary with `lookup()`, the column
+first: its values are that dictionary's ids, and charts show its names. A list
+of ids, from the row's own item to the root, makes a **tree column** — from the
+upload (`to_list()`), or from a list column of the dictionary, the third
+argument.
 
     columns:
       city:
-        formula: lookup(cities, city_id)
+        formula: lookup(city_id, cities)
+      unit:
+        formula: lookup(to_list(unit_ids), units)   # or: lookup(unit_id, units, path)
 
 `history:` is how many uploads before the one in use the dataset keeps — 0
 (the default, left out) keeps only the one in use. When a version on a new
@@ -85,7 +90,8 @@ import polars as pl
 import yaml
 
 from fireflyer import filters as filters_mod
-from fireflyer.calcs import CalcError, column_name_error, compile_formula, formula_names, lookup_of
+from fireflyer.calcs import (CalcError, Lookup, column_name_error, compile_formula, formula_names, lookup_of,
+                             lookup_order_error)
 
 # Polars dtypes of an older, type-guessed dataset that were numbers.
 _NUMERIC_DTYPES = ("Int", "UInt", "Float", "Decimal")
@@ -190,6 +196,10 @@ def parse(text: str, sources: list[str]) -> list[Rule]:
     _check_dictionary(doc, rules)
     have = set(sources)
     for r in rules:
+        found = lookup_of(r.formula)
+        wrong_order = lookup_order_error(found, have) if found else ""
+        if wrong_order:
+            raise MappingError(f"column {r.name!r}: {wrong_order}")
         missing = sorted(formula_names(r.formula) - have)
         if missing:
             raise MappingError(
@@ -295,9 +305,9 @@ def dictionary(text: str) -> int | None:
         return None
 
 
-def lookups(text: str) -> dict[str, str]:
-    """Column -> the dictionary its `lookup()` names, as written: the columns
-    of a mapping that are ids of a dictionary. {} when the YAML doesn't read."""
+def lookups(text: str) -> dict[str, Lookup]:
+    """Column -> its `lookup()`, as written: the columns of a mapping that are
+    ids of a dictionary. {} when the YAML doesn't read."""
     try:
         doc = yaml.safe_load(text) or {}
     except yaml.YAMLError:
@@ -308,17 +318,19 @@ def lookups(text: str) -> dict[str, str]:
         formula = spec.get("formula") if isinstance(spec, dict) else spec
         found = lookup_of(str(formula or ""))
         if found:
-            out[str(name)] = found[0]
+            out[str(name)] = found
     return out
 
 
-_LOOKUP_REF = re.compile(r"(\blookup\s*\(\s*)([A-Za-z0-9_.:-]+)(?=\s*,)")
+# The dictionary of a `lookup()`: its second argument.
+LOOKUP_REF = re.compile(
+    r"(\blookup\s*\(\s*(?:to_list\s*\([^)]*\)|[^\W\d]\w*)\s*,\s*)([A-Za-z0-9_.:-]+)(?=\s*[,)])")
 
 
 def rename_lookups(text: str, old: str, new: str) -> str:
-    """`text` with each `lookup(<old>, …)` naming `<new>` instead — a renamed
+    """`text` with each `lookup(…, <old>)` naming `<new>` instead — a renamed
     dictionary, spelled as this mapping spells it."""
-    return _LOOKUP_REF.sub(lambda m: f"{m.group(1)}{new}" if m.group(2) == old else m.group(0), text)
+    return LOOKUP_REF.sub(lambda m: f"{m.group(1)}{new}" if m.group(2) == old else m.group(0), text)
 
 
 def _dictionary(doc: dict) -> int | None:
@@ -509,8 +521,18 @@ def apply(df: pl.DataFrame, rules: list[Rule]) -> pl.DataFrame:
         except pl.exceptions.PolarsError as exc:
             hint = " — wrap a column in to_number() to do arithmetic on it" if "str" in str(exc).lower() else ""
             raise MappingError(f"column {r.name!r} ({r.formula}): {str(exc).splitlines()[0]}{hint}") from exc
+        if lookup_of(r.formula) and column.dtype == pl.List(pl.String):
+            _check_tree(r.name, column)
         columns.append(_narrow(column) if column.dtype == pl.Float64 else column)
     return pl.DataFrame(columns)
+
+
+def _check_tree(name: str, column: pl.Series) -> None:
+    """A tree column's lists: each goes from the row's own item to the root,
+    so an id is in one list once."""
+    repeated = column.list.eval(pl.element().filter(pl.element().is_duplicated())).explode().drop_nulls()
+    if repeated.len():
+        raise MappingError(f"column {name!r}: the id {repeated[0]!r} is in one list more than once")
 
 
 def _unreadable_numbers(df: pl.DataFrame, rules: list[Rule]) -> list[str]:

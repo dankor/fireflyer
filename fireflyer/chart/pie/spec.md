@@ -82,6 +82,15 @@ A column of a dictionary's ids (`lookup()`, see `architecture.md` →
 Dictionaries) needs no code here: the chart reads the names, and an id the
 dictionary doesn't have is null, so it is in Unknown.
 
+## Tree column
+
+A tree column (see `architecture.md` → Dictionaries → Tree columns) needs no
+code here either: the chart reads it as the units of its first level — the
+root, or each unit a filter picks — and a row counts in each of them. If one
+row can be in two slices (a filter picks a unit and a unit under it), the
+slices add to more than the rows: the pie then shows **no percentage**, on the
+slices or in their tooltips.
+
 ## Theming
 - Card, text, legend, and tooltip colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
 - Slice **fills** are the fixed categorical palette — theme-independent, so a value keeps its color in either mode. Slice separators and the donut hole take the card color (`--ff-panel`) so slices stay distinct on any background.

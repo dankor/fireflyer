@@ -134,13 +134,13 @@ dataset can hold a dictionary's ids: it is listed as `dict(<dictionary>)`.
 
 To make a column of a dictionary's ids yourself — inline data, or a managed
 dataset whose column already holds the ids — write a column calc whose whole
-formula is `lookup(<dictionary>, <column of ids>)`. Quote it when the calc is
-written inline as `{...}`, because of its comma:
+formula is `lookup(<column of ids>, <dictionary>)` — the column first. Quote it
+when the calc is written inline as `{...}`, because of its comma:
 
 ```
 calcs:
   orders:
-    city: {formula: 'lookup(cities, city_id)'}
+    city: {formula: 'lookup(city_id, cities)'}
 datasets:
   cities: |
     id,name,region
@@ -154,6 +154,16 @@ datasets:
 
 An inline dataset that a `lookup()` names is a dictionary: it must have an `id`
 column and a `name` column, each value of both once.
+
+**Tree columns.** A column `tree(<dictionary>)` holds, for each row, a list of
+ids from the row's own unit to the root (`5;2;1`: Kyiv, under North, under
+Company). Make one from a column of such lists with
+`lookup(to_list(unit_ids, ;), units)`. Use it as a table's column with
+`measures`: the table shows All, the root under it, and a + on each unit opens
+the units under it. A pie's `column` or a bar's `x` on it shows the root, or
+each unit a filter on it picks. A filter `{column: unit, op: in, values: ['2']}`
+keeps the rows under unit 2 (the list contains it). A tree column has no levels
+and can't be in a formula. A table has at most one.
 
 ## Chart types and their keys
 

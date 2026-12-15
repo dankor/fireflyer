@@ -1,0 +1,21 @@
+name: Sales by unit
+description: Revenue for each unit of the company, and the units under it.
+calcs:
+  sales:
+    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0a $}
+    order_count: {name: Orders, agg: count}
+charts:
+  total: {type: number, dataset: sales, title: Revenue, calc: revenue}
+  orders_kpi: {type: number, dataset: sales, title: Orders, calc: order_count}
+  by_unit: {type: bar, dataset: sales, title: Revenue by unit, x: unit, calc: revenue}
+  tree:
+    type: table
+    dataset: sales
+    title: Units
+    columns: [unit]
+    measures: [order_count, revenue]
+    sort: ['-revenue']
+    pagination: 0
+layout:
+  - ["@18", total, orders_kpi]
+  - ["@62", "tree:55", "by_unit:45"]

@@ -477,19 +477,19 @@ layout:
     assert "dataset: orders_archive" in out   # not renamed to sales_archive
 
 
-def test_set_grain_token_replaces_per_chart():
+def test_set_chart_token_replaces_per_chart():
     """One pick per chart: setting again replaces, and an empty grain clears it
     back to automatic without disturbing other charts."""
-    from fireflyer.dashboard import set_grain_token, view_for
+    from fireflyer.dashboard import set_chart_token, view_for
 
-    tokens = set_grain_token([], "by_day|month")
+    tokens = set_chart_token([], "by_day|month")
     assert tokens == ["by_day|month"]
-    tokens = set_grain_token(tokens, "by_day|year")
+    tokens = set_chart_token(tokens, "by_day|year")
     assert tokens == ["by_day|year"]
-    tokens = set_grain_token(tokens, "other|day")
+    tokens = set_chart_token(tokens, "other|day")
     assert sorted(tokens) == ["by_day|year", "other|day"]
 
-    tokens = set_grain_token(tokens, "by_day|")     # back to auto
+    tokens = set_chart_token(tokens, "by_day|")     # back to auto
     assert tokens == ["other|day"]
     assert view_for(tokens, "other") == ("day", None)
     assert view_for(tokens, "by_day") == ("", None)
@@ -497,9 +497,9 @@ def test_set_grain_token_replaces_per_chart():
 
     # The same token carries the window offset alongside the grain, and either
     # part can be set without the other.
-    tokens = set_grain_token(tokens, "by_day|month|120")
+    tokens = set_chart_token(tokens, "by_day|month|120")
     assert view_for(tokens, "by_day") == ("month", 120)
-    tokens = set_grain_token(tokens, "by_day||60")      # move window, grain auto
+    tokens = set_chart_token(tokens, "by_day||60")      # move window, grain auto
     assert view_for(tokens, "by_day") == ("", 60)
 
 

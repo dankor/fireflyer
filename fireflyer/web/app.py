@@ -48,7 +48,8 @@ from fireflyer.dashboard import (
     rename_column_refs,
     rename_dataset_ref,
     rename_group_ref,
-    set_grain_token,
+    set_chart_token,
+    tree_state_html,
 )
 from fireflyer.web import assets
 from fireflyer.web import auth as auth_mod
@@ -2414,10 +2415,11 @@ async def client_activity(request: Request) -> Response:
 
 @app.post("/execute")
 async def execute(request: Request, active_tab: int = 0, f: str = "", role: str = "",
-                  user: str = "") -> dict:
+                  user: str = "", t: str = "") -> dict:
     """`f` is the page URL's filter state (see `filters.encode_state`): the
     editor passes it on every render, so a reload, a shared link, or a YAML edit
-    all keep the filters in play."""
+    all keep the filters in play. `t` is, the same way, what each tree table
+    has open."""
     posted = (await request.body()).decode("utf-8")
     body = _yaml_for(request, posted)
     # Every render: opening, ↻, an edit applied, a role picked, a tab clicked.
@@ -2439,6 +2441,7 @@ async def execute(request: Request, active_tab: int = 0, f: str = "", role: str 
                 active_tab=active_tab,
                 role=role,
                 user=user,
+                tree_tokens=filters_mod.decode_state(t),
             ),
             # For the toolbar's ⓘ, which follows the YAML like the name does.
             "description": dashboard.description,
@@ -2573,12 +2576,19 @@ def _dataset_schemas(request: Request) -> list[dict]:
         for d in reader.list():
             # A column of a dictionary's ids reads `dict(<dictionary>)`, named
             # as the dashboard names it; the dictionary is listed with its levels.
+            # A tree column (a list of ids, or a dictionary's path) `tree(…)`.
             lookups = {c: dictionaries.rebase(ref, d.name, home) for c, ref in d.lookups.items()}
+
+            def dtype(c):
+                if c.name not in lookups:
+                    return c.dtype
+                tree = c.name in d.paths or c.dtype.lower().startswith("list")
+                return f"{'tree' if tree else 'dict'}({lookups[c.name]})"
+
             out.append({
                 "name": d.name,
                 "kind": d.kind,
-                "columns": [{"name": c.name, "dtype": f"dict({lookups[c.name]})" if c.name in lookups else c.dtype}
-                            for c in d.columns],
+                "columns": [{"name": c.name, "dtype": dtype(c)} for c in d.columns],
             })
         return out
     except Exception:
@@ -2643,15 +2653,16 @@ def chart_table(
     return chart.to_html(page=page, query=q)
 
 
-def _url_with_state(url: str, tokens: list[str]) -> str:
-    """`url`'s path and query with `f` set to `tokens` (or dropped when there
-    are none); every other parameter is kept. Path-relative, since htmx only
-    replaces within the page's own origin."""
+def _url_with_state(url: str, tokens: list[str], name: str = "f") -> str:
+    """`url`'s path and query with `name` (`f`: the filters; `t`: what the tree
+    tables have open) set to `tokens`, or dropped when there are none; every
+    other parameter is kept. Path-relative, since htmx only replaces within the
+    page's own origin."""
     parts = urlsplit(url)
-    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "f"]
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != name]
     state = filters_mod.encode_state(tokens)
     if state:
-        query.append(("f", state))
+        query.append((name, state))
     return urlunsplit(("", "", parts.path or "/", urlencode(query), ""))
 
 
@@ -2683,6 +2694,7 @@ async def dashboard_render(
     yaml_text: str = Form(""),
     cf: list[str] = Form(default=[]),
     grain: list[str] = Form(default=[]),
+    tree: list[str] = Form(default=[]),
     toggle: str = Form(""),
     remove: list[str] = Form(default=[]),
     replace: str = Form(""),
@@ -2739,7 +2751,7 @@ async def dashboard_render(
     # `set_grain` is a bar chart's time-grain picker: "<cid>|<grain>", or
     # "<cid>|" to go back to automatic. Rides the same hidden-input round-trip
     # as `cf` so a grain choice survives crossfilter clicks and tab switches.
-    grains = set_grain_token(list(grain), set_grain) if set_grain else list(grain)
+    grains = set_chart_token(list(grain), set_grain) if set_grain else list(grain)
     # The filters belong in the address bar, so reloading or sharing the page
     # keeps them. htmx applies this header itself — no editor JS — and replaces
     # the history entry rather than pushing one, so Back leaves the dashboard
@@ -2760,12 +2772,16 @@ async def dashboard_render(
         open_filter=open_filter,
         role=role,
         user=user,
+        # A tree table stays as it was opened: a click on its row filters,
+        # it doesn't close the tree.
+        tree_tokens=list(tree),
     )
 
 
 @app.post("/dashboard/cell", response_class=HTMLResponse)
 async def dashboard_cell(
     request: Request,
+    response: Response,
     yaml_text: str = Form(""),
     cid: str = Form(""),
     cf: list[str] = Form(default=[]),
@@ -2774,6 +2790,8 @@ async def dashboard_cell(
     legend_page: int = Form(0),
     table_page: int = Form(1),
     table_q: str = Form(""),
+    tree: list[str] = Form(default=[]),
+    set_tree: str = Form(""),
     col: str = Form("1"),
     row: str = Form("1"),
     editing: str = Form(""),
@@ -2792,12 +2810,14 @@ async def dashboard_cell(
     change nothing for the other charts, so they re-render this cell alone
     rather than the whole dashboard. The page-level grain state rides back as an
     out-of-band swap, since a cell response doesn't otherwise touch it."""
-    grains = set_grain_token(list(grain), set_grain) if set_grain else list(grain)
+    grains = set_chart_token(list(grain), set_grain) if set_grain else list(grain)
+    trees = set_chart_token(list(tree), set_tree) if set_tree else list(tree)
     yaml_text = _yaml_for(request, yaml_text)
     # A render fans out into a cell request per chart — logged as its one
     # `refresh`. A cell's own row is a viewer paging, searching or re-graining it.
-    if set_grain or legend_page or table_page > 1 or table_q:
-        _log(request, "search" if table_q else "grain" if set_grain else "page", "dashboard",
+    if set_grain or legend_page or table_page > 1 or table_q or set_tree:
+        action = ("search" if table_q else "grain" if set_grain else "tree" if set_tree else "page")
+        _log(request, action, "dashboard",
              _dash_of(request, yaml_text), chart=cid, q=table_q, page=table_page if table_page > 1 else None,
              legend_page=legend_page, grain=set_grain, filters=list(cf), role=role, user=user)
     try:
@@ -2812,8 +2832,15 @@ async def dashboard_cell(
             legend_page=legend_page,
             table_page=table_page,
             table_query=table_q,
+            tree_tokens=trees,
             open_filter=bool(open_filter),
         )
+        if set_tree:
+            # A + / −: the page keeps what is open, and its URL too (`t`).
+            current = request.headers.get("HX-Current-URL")
+            if current:
+                response.headers["HX-Replace-Url"] = _url_with_state(current, trees, "t")
+            html += tree_state_html(trees)
         return html + grain_state_html(grains) if set_grain else html
     except DashboardError as exc:
         return f'<pre class="error">{escape(str(exc))}</pre>'
@@ -3163,7 +3190,7 @@ async def chart_config_preview(request: Request) -> str:
     form = await request.form()
     grains = form.getlist("grain")
     if form.get("set_grain"):
-        grains = set_grain_token(grains, form["set_grain"])
+        grains = set_chart_token(grains, form["set_grain"])
     try:
         text, cid = config_edit.edited_chart(form.get("yaml_text", ""), form, form.get("cid", ""))
         dashboard, _, _ = _dashboard_for(request, text, "", "")
@@ -3172,6 +3199,8 @@ async def chart_config_preview(request: Request) -> str:
             legend_page=int(form.get("legend_page") or 0),
             table_page=int(form.get("table_page") or 1),
             table_query=form.get("table_q", ""),
+            tree_tokens=set_chart_token(form.getlist("tree"), form["set_tree"]) if form.get("set_tree")
+            else form.getlist("tree"),
         )
     except (config_edit.ConfigEditError, DashboardError, ValueError) as exc:
         return f'<div class="ff-preview-error" role="alert">{escape(str(exc))}</div>'

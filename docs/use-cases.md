@@ -35,6 +35,7 @@ column of every type to filter.
   - [Filter yes / no](#filter-yes--no)
   - [Filter a list](#filter-a-list)
   - [Filter on a dictionary level](#filter-on-a-dictionary-level)
+  - [Filter a tree](#filter-a-tree)
 - [Datasets](#datasets)
   - [Upload a dataset](#upload-a-dataset)
   - [Read a dataset from a database](#read-a-dataset-from-a-database)
@@ -44,6 +45,7 @@ column of every type to filter.
   - [Set dataset permissions](#set-dataset-permissions)
   - [Make a dictionary](#make-a-dictionary)
   - [Show names from a dictionary](#show-names-from-a-dictionary)
+  - [Show a tree of units](#show-a-tree-of-units)
 - [Access](#access)
   - [Add users and their roles](#add-users-and-their-roles)
   - [Sign in with single sign-on](#sign-in-with-single-sign-on)
@@ -264,6 +266,15 @@ one of them.
 
 ![Filtering on a dictionary level: only the online channels](../media/filter-level.webp)
 
+### Filter a tree
+
+A tree column (see [Show a tree of units](#show-a-tree-of-units)) shows the
+units that are in the data, by name. `=` keeps the rows of a unit and of every
+unit under it, for example South with Odesa and Mykolaiv. The table then starts
+at South, and the bar shows South. `≠` keeps every row that is not under it.
+
+![Filtering a tree: South and the units under it, then every unit but South](../media/filter-tree.webp)
+
 ## Datasets
 
 ### Upload a dataset
@@ -368,16 +379,42 @@ it by 10.
 ### Show names from a dictionary
 
 Open the dataset that has the ids, for example `orders`. In **edit** mode, set
-the formula of its column to `lookup(channels, channel)` and click **Save**.
+the formula of its column to `lookup(channel, channels)` and click **Save**.
 The icon of the column changes to the book, a link to the dictionary. Pie, bar
 and table charts on `channel` now show the names. The ids that the dictionary
 doesn't have show as one item, **Unknown**. A filter on `channel` lists the
 names and keeps the ids.
 
 For inline data, write the lookup as a calc of the dashboard:
-`channel: {formula: 'lookup(channels, channel)'}`.
+`channel: {formula: 'lookup(channel, channels)'}`.
 
 ![Showing the names of the channels in place of their ids](../media/dictionary-lookup.webp)
+
+### Show a tree of units
+
+A company has units in a tree: Company, then North, South and West, then the
+offices under each. Each sale keeps a list of unit ids, from its own unit to
+the root: `5;2;1` is Kyiv, under North, under Company. Set the formula of its
+column to `lookup(to_list(unit_ids, ;), units)`. The column is now a **tree
+column**. Nobody sees the list itself.
+
+If the dictionary keeps the list for each unit, keep only the unit's id in the
+sale, and name the list column of the dictionary:
+`lookup(unit_id, units, path)`. Then a unit that moves takes its old sales with
+it. With the list in the sale, old sales keep the tree as it was.
+
+A table with the tree column starts with **All**, and the root under it. Click
+**+** to see the units one level down. Each row adds up all the rows under
+it. The sales of a unit itself, for example of the North office, show as
+"(North)" under North, so the units under North add up to North. To
+see one unit and the units under it, filter on the tree column: the table then
+starts at that unit. A click on a unit filters the other charts to it and to all the
+units under it, and the tree stays open. The page address keeps what is open,
+so a link opens the same tree. A bar or a pie shows one item for each unit that a filter
+picks, or the root when no filter picks one. The values of a filter are the
+units that are in the data.
+
+![Opening the tree of units, then filtering the bar to Kyiv and West](../media/tree.webp)
 
 ## Access
 

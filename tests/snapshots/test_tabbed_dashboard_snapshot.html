@@ -1385,6 +1385,7 @@ layout:
     - [&#34;@50&#34;, &#34;c&#34;]
 ">
   <span id="ff-grain-state">
+  </span><span id="ff-tree-state">
   </span>
   <input type="hidden" name="active_tab" value="0">
   <div class="fireflyer-tabs" role="tablist">
@@ -1744,6 +1745,68 @@ layout:
 /* Unknown: the rows with no value — one item, set apart from the real values
    so it doesn't read as one. */
 .fireflyer-table .is-unknown { font-style: italic; color: var(--ff-muted); }
+
+/* ── The tree (`tree.py`) ─────────────────────────────────────────────────────
+   A unit row sits one step in from its parent: 18px for each level, the width
+   of the + / − box and its gap, so a unit's name lines up under its parent's
+   box. A unit with nothing under it keeps an empty box, so names line up too. */
+.fireflyer-table td.fireflyer-table-tree {
+  padding-left: calc(12px + var(--ff-depth, 0) * 18px);
+  white-space: nowrap;
+}
+.fireflyer-table .fireflyer-table-toggle,
+.fireflyer-table .fireflyer-table-toggle-gap {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+.fireflyer-table .fireflyer-table-toggle {
+  padding: 0;
+  border: 1px solid var(--ff-border-strong);
+  border-radius: 3px;
+  background: var(--ff-panel);
+  color: var(--ff-muted);
+  font: 600 11px/12px system-ui, sans-serif;
+  text-align: center;
+  cursor: pointer;
+}
+.fireflyer-table .fireflyer-table-toggle:hover {
+  border-color: var(--ff-accent);
+  color: var(--ff-accent);
+}
+/* All: the total of the rows the filters let through — read as a total. */
+.fireflyer-table tbody tr.is-all td { font-weight: 600; }
+/* "(North)": the rows of North itself, set apart from its units. */
+.fireflyer-table td.fireflyer-table-tree.is-own { font-style: italic; color: var(--ff-muted); }
+/* The page of an open unit's units, under the last of them. */
+.fireflyer-table .fireflyer-table-tree-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ff-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fireflyer-table tr.fireflyer-table-pager-row td {
+  padding-top: 2px;
+  padding-bottom: 4px;
+  padding-left: calc(12px + var(--ff-depth, 0) * 18px);
+}
+.fireflyer-table .fireflyer-table-tree-pager .page-link {
+  min-width: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--ff-border-strong);
+  border-radius: 3px;
+  background: var(--ff-panel);
+  color: var(--ff-ink);
+  cursor: pointer;
+}
+.fireflyer-table .fireflyer-table-tree-pager .page-link:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 </style>
 <div id="fireflyer-table-<ID>" class="fireflyer-chart-root">
   <article class="fireflyer-chart fireflyer-table">

@@ -2,12 +2,22 @@
 
 A dictionary is a dataset with `type: dictionary` in its mapping
 (`column_map.py`): an `id` column, unique, a `name` column, and other columns —
-the **levels** a filter can choose (`region`, `country`). Every column is text.
+the **levels** a filter can choose (`region`, `country`). Every column is text,
+or a list of text.
 
 A column of another dataset (a **fact**) holds the ids of a dictionary. Its
-formula says which: `lookup(cities, city_id)` — in the fact's mapping, or in a
+formula says which: `lookup(city_id, cities)` — in the fact's mapping, or in a
 column calc of a dashboard for inline data. Nothing is joined when the fact is
 built: it keeps the ids.
+
+A **tree column** holds, for each row, a list of ids from the row's own item to
+the root: `[5, 2, 1]` is Kyiv, under North, under Company. The list is in the
+fact (`lookup(to_list(unit_ids), units)`), or in a list column of the
+dictionary that gives it for each item (`lookup(unit_id, units, path)`). A
+chart reads the list as names, and never shows it: a filter on it asks what
+the list contains, and a chart that groups by it shows each row under the
+units of its **first level** (`first_level`) — the root, or each unit a
+filter picked. The table shows the tree itself (`chart/table/spec.md`).
 
 **Ids where they're kept, names where a chart reads.** When a chart reads a
 fact, its column holds the names (`with_names`), so a chart has no code for
@@ -55,7 +65,7 @@ def check(frame: pl.DataFrame, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Non
     if missing:
         raise DictionaryError(f"a dictionary needs an `{missing[0]}` column")
     for column, dtype in frame.schema.items():
-        if dtype != pl.String:
+        if dtype != pl.String and not (column not in REQUIRED and dtype == pl.List(pl.String)):
             raise DictionaryError(
                 f"column {column!r}: every column of a dictionary is text — remove its to_number() or other function"
             )
@@ -74,12 +84,21 @@ def check(frame: pl.DataFrame, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Non
             raise DictionaryError(f"the {column} {repeated[0]!r} is in the dictionary more than once")
 
 
+# A tree path's items as one text (`with_names`): ids and names hold no such
+# character.
+_PATH_SEP = "\x1f"
+
+
 @dataclass
 class Dictionary:
-    """One dictionary as read for a chart: every column as text."""
+    """One dictionary as read for a chart: every column as text (a list
+    column as a list of text). `tree`: the column it is read for is a tree
+    column — a list of ids, or ids whose list is the dictionary's `path`."""
 
     ref: str
     frame: pl.DataFrame
+    path: str | None = None
+    tree: bool = False
     _names: dict = field(default=None, repr=False)
     _ids: dict = field(default=None, repr=False)
 
@@ -104,8 +123,33 @@ class Dictionary:
     @property
     def levels(self) -> list[str]:
         """What a filter on its column can choose besides the name: every
-        column but `id` and `name`, in the order of the mapping."""
-        return [c for c in self.frame.columns if c not in REQUIRED]
+        text column but `id` and `name`, in the order of the mapping. A tree
+        column has none yet."""
+        if self.tree:
+            return []
+        return [c for c, t in self.frame.schema.items() if c not in REQUIRED and t == pl.String]
+
+    def check_path(self) -> None:
+        """The list column `path` gives the tree: each item's list goes from
+        the item itself to the root, each id once."""
+        if self.path not in self.frame.columns:
+            raise DictionaryError(f"dictionary {self.ref!r} has no column {self.path!r}")
+        paths = self.frame.get_column(self.path)
+        if paths.dtype != pl.List(pl.String):
+            raise DictionaryError(f"dictionary {self.ref!r}: {self.path!r} is no list — use to_list() in its mapping")
+        wrong = self.frame.filter(pl.col(self.path).list.first() != pl.col("id"))
+        if wrong.height:
+            raise DictionaryError(
+                f"dictionary {self.ref!r}: the {self.path} of {wrong['id'][0]!r} must start with its own id")
+        repeated = paths.list.eval(pl.element().filter(pl.element().is_duplicated())).explode().drop_nulls()
+        if repeated.len():
+            raise DictionaryError(f"dictionary {self.ref!r}: the id {repeated[0]!r} is in one {self.path} more than once")
+
+    def name_paths(self) -> list[str]:
+        """Each item's `path` as its names, one text (`_PATH_SEP` between) —
+        an id with no item as "", which no name is (`check`)."""
+        names = self.names
+        return [_PATH_SEP.join(names.get(i, "") for i in (p or ())) for p in self.frame[self.path].to_list()]
 
     def label(self, value) -> str:
         """The name of id `value`; Unknown for no id, or one with no item."""
@@ -121,12 +165,15 @@ class Dictionary:
         wanted = [str(v) for v in values if v is not None]
         return self.frame.filter(pl.col(level).is_in(wanted))["id"].to_list()
 
-    def choices(self, level: str = "name", query: str = "", limit: int = 100) -> tuple[list[tuple[str, str]], bool]:
+    def choices(self, level: str = "name", query: str = "", limit: int = 100,
+                ids=None) -> tuple[list[tuple[str, str]], bool]:
         """`[(value, label)]` for a filter's value list, sorted by label, and
         whether there are more than `limit`. On the name: the ids, labelled by
-        their names; on a level: its distinct values."""
+        their names — only `ids`, when given; on a level: its distinct
+        values."""
         if level == "name":
-            frame = self.frame.select(pl.col("id").alias("value"), pl.col("name").fill_null("").alias("label"))
+            frame = self.frame if ids is None else self.frame.filter(pl.col("id").is_in(list(ids)))
+            frame = frame.select(pl.col("id").alias("value"), pl.col("name").fill_null("").alias("label"))
         else:
             frame = (self.frame.select(pl.col(level).alias("value")).drop_nulls().unique()
                      .with_columns(pl.col("value").alias("label")))
@@ -134,6 +181,18 @@ class Dictionary:
             frame = frame.filter(pl.col("label").str.to_lowercase().str.contains(query.lower(), literal=True))
         rows = frame.sort(["label", "value"]).head(limit + 1).rows()
         return rows[:limit], len(rows) > limit
+
+
+def ids_in(lf: pl.LazyFrame, column: str, d: Dictionary) -> list[str]:
+    """The ids of the units a tree column `column` of the fact `lf` (as
+    stored: ids) holds — every item of every list, or every item of the
+    `path` of each id."""
+    if d.path:
+        own = lf.select(pl.col(column).cast(pl.String)).unique().collect().to_series().to_list()
+        return (d.frame.filter(pl.col("id").is_in(own)).select(pl.col(d.path).explode())
+                .unique().to_series().drop_nulls().to_list())
+    items = pl.col(column).explode().cast(pl.String)
+    return lf.select(items).unique().collect().to_series().drop_nulls().to_list()
 
 
 def load(ref: str, resolve, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Dictionary:
@@ -148,7 +207,9 @@ def load(ref: str, resolve, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Dictio
         raise
     except Exception as exc:                    # missing, still building, unreadable
         raise DictionaryError(f"dictionary {ref!r} can't be read: {str(exc).splitlines()[0]}") from exc
-    frame = frame.with_columns(pl.col(c).cast(pl.String) for c in frame.columns)
+    frame = frame.with_columns(
+        pl.col(c).cast(pl.List(pl.String)) if isinstance(t, pl.List) else pl.col(c).cast(pl.String)
+        for c, t in frame.schema.items())
     try:
         check(frame, row_limit)
     except DictionaryError as exc:
@@ -157,36 +218,41 @@ def load(ref: str, resolve, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Dictio
 
 
 def lookups_of(dataset: str, calcs=None, meta=None, home: str = "", normalize=None,
-               inline=frozenset()) -> dict[str, str]:
-    """Column -> the dictionary behind it, for `dataset` as a dashboard in
-    group `home` reads it: the `lookup()`s of a managed dataset's mapping
+               inline=frozenset()) -> dict[str, tuple[str, str | None]]:
+    """Column -> `(dictionary, path)` behind it, for `dataset` as a dashboard
+    in group `home` reads it: the `lookup()`s of a managed dataset's mapping
     (`meta(ref)` gives its `Dataset`; a bare dictionary is in that dataset's
     group), then the dashboard's column calcs on it (`calcs`), whose
     references `normalize` puts in their normal form. Inline data (`inline`,
-    its names) has no mapping, and shadows a bare name only."""
+    its names) has no mapping, and shadows a bare name only. `path` is the
+    list column of the dictionary that gives a tree, or None."""
     out = {}
     if dataset not in inline and meta is not None:
         try:
-            found = getattr(meta(dataset), "lookups", None) or {}
+            ds = meta(dataset)
+            found, paths = getattr(ds, "lookups", None) or {}, getattr(ds, "paths", None) or {}
         except Exception:
-            found = {}
+            found, paths = {}, {}
         for column, ref in found.items():
-            out[column] = rebase(ref, dataset, home)
-    for key, ref in (calcs.lookups() if calcs is not None else {}).items():
-        out[key] = ref if normalize is None or ref in inline else normalize(ref)
+            out[column] = (rebase(ref, dataset, home), paths.get(column))
+    for key, found in (calcs.lookups() if calcs is not None else {}).items():
+        ref = found.dictionary
+        out[key] = (ref if normalize is None or ref in inline else normalize(ref), found.path)
     return out
 
 
-def load_all(lookups: dict[str, str], resolve, meta=None, inline=frozenset(),
-             may_read=None) -> dict[str, Dictionary]:
-    """Column -> its `Dictionary`, for each of `lookups`. A managed one must
-    be a dictionary (`meta(ref).kind`); its build checked its row limit. An
-    inline one is checked here. `may_read(ref)` False: `scan.NoAccess`."""
+def load_all(lookups: dict[str, tuple], resolve, meta=None, inline=frozenset(),
+             may_read=None, schema=None) -> dict[str, Dictionary]:
+    """Column -> its `Dictionary`, for each of `lookups` (`lookups_of`). A
+    managed one must be a dictionary (`meta(ref).kind`); its build checked
+    its row limit. An inline one is checked here. `may_read(ref)` False:
+    `scan.NoAccess`. `schema` is the fact's: a column that is a list there is
+    a tree column, as is one with a `path`."""
     from fireflyer.column_map import DICTIONARY
     from fireflyer.scan import NoAccess
 
     out = {}
-    for column, ref in lookups.items():
+    for column, (ref, path) in lookups.items():
         if may_read is not None and not may_read(ref):
             raise NoAccess(f"no access to the dictionary {ref}")
         row_limit = DEFAULT_ROW_LIMIT
@@ -200,21 +266,27 @@ def load_all(lookups: dict[str, str], resolve, meta=None, inline=frozenset(),
             if getattr(found, "kind", None) != DICTIONARY:
                 raise DictionaryError(f"column {column!r}: {ref!r} is not a dictionary")
             row_limit = None
-        out[column] = load(ref, resolve, row_limit)
+        d = load(ref, resolve, row_limit)
+        d.path = path
+        d.tree = bool(path) or isinstance((schema or {}).get(column), pl.List)
+        if path:
+            d.check_path()
+        out[column] = d
     return out
 
 
-def with_types(types: dict | None, dicts: dict[str, Dictionary], kind: str = "dict") -> dict | None:
+def with_types(types: dict | None, dicts: dict[str, Dictionary], kind: str = "dict",
+               tree_kind: str = "tree") -> dict | None:
     """`types` (column -> `column_type`) with each column of a dictionary's ids
-    as `kind`, and each of its levels (`city.region`) as text — what a filter
-    can name."""
+    as `kind` (a tree column as `tree_kind`), and each of its levels
+    (`city.region`) as text — what a filter can name."""
     if types is None or not dicts:
         return types
     out = dict(types)
     for column, d in dicts.items():
         if column not in out:
             continue
-        out[column] = kind
+        out[column] = tree_kind if d.tree else kind
         for level in d.levels:
             out[f"{column}{LEVEL_SEPARATOR}{level}"] = "text"
     return out
@@ -236,14 +308,44 @@ def split_level(column: str) -> tuple[str, str | None]:
 
 def with_names(lf: pl.LazyFrame, dicts: dict[str, Dictionary]) -> pl.LazyFrame:
     """Each column of `lf` that holds a dictionary's ids, as their names — an
-    id with no item, or none, is null: the Unknown group."""
+    id with no item, or none, is null: the Unknown group. A tree column as the
+    list of the names, from the row's own unit to the root."""
     schema = lf.collect_schema()
-    changes = [
-        pl.col(c).cast(pl.String).replace_strict(d.ids, [d.names[i] for i in d.ids], default=None,
-                                                 return_dtype=pl.String).alias(c)
-        for c, d in dicts.items() if c in schema
-    ]
+    changes = [_names_expr(c, d, schema[c]).alias(c) for c, d in dicts.items() if c in schema]
     return lf.with_columns(changes) if changes else lf
+
+
+def _names_expr(column: str, d: Dictionary, dtype) -> pl.Expr:
+    names = [d.names[i] for i in d.ids]
+    if d.path:
+        # The item's path from the dictionary, as its names in one text, then
+        # split: no join for each read. An id with no item has no list.
+        joined = pl.col(column).cast(pl.String).replace_strict(d.ids, d.name_paths(), default=None,
+                                                               return_dtype=pl.String)
+        return joined.str.split(_PATH_SEP).list.eval(
+            pl.when(pl.element() == "").then(None).otherwise(pl.element()))
+    if isinstance(dtype, pl.List):
+        return pl.col(column).list.eval(
+            pl.element().cast(pl.String).replace_strict(d.ids, names, default=None, return_dtype=pl.String))
+    return pl.col(column).cast(pl.String).replace_strict(d.ids, names, default=None, return_dtype=pl.String)
+
+
+def first_level(lf: pl.LazyFrame, column: str, filters) -> pl.LazyFrame:
+    """`lf` with the tree column `column` (names, from `with_names`) as the
+    units of its first level: the root of each row's list, or — when a filter
+    picks units (`in`) — each of them that the row's list contains. A row
+    under two of them is in both. The filters on the column apply first, to
+    the whole list, so `≠ North` still drops a row under North."""
+    on_column = [f for f in filters if f.column == column]
+    preds = filters_mod.predicates(on_column, lf.collect_schema())
+    if preds:
+        lf = lf.filter(*preds)
+    picks = [v for f in on_column if f.op == "in" for v in f.values if v is not None]
+    if picks:
+        units = pl.col(column).list.eval(pl.element().filter(pl.element().is_in(picks)))
+    else:
+        units = pl.concat_list(pl.col(column).list.last())
+    return lf.with_columns(units.alias(column))
 
 
 def to_names(filters: list, dicts: dict[str, Dictionary]) -> list:
@@ -262,6 +364,8 @@ def to_names(filters: list, dicts: dict[str, Dictionary]) -> list:
             continue
         if f.op == "between":
             raise DictionaryError(f"filter on {f.column!r}: a dictionary's column takes = or ≠, not a range")
+        if level is not None and d.tree:
+            raise DictionaryError(f"filter on {f.column!r}: a tree column has no levels")
         if level is None:
             # An id with no item is null in the chart, so it matches nothing:
             # "" is no name (`check`).

@@ -98,6 +98,9 @@ class Dataset:
     # Column -> the dictionary its `lookup()` names, as written in the mapping
     # (a bare name is in this dataset's group).
     lookups: dict = field(default_factory=dict)
+    # Column -> the list column of its dictionary that gives the tree, for a
+    # `lookup(unit_id, units, path)` (`dictionaries.py`).
+    paths: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -363,7 +366,8 @@ class DatasetStore:
             data_size=doc.get("data_size", 0),
             history=column_map.history((current or {}).get("mapping", "")),
             kind=column_map.REGULAR if column_map.dictionary(mapping) is None else column_map.DICTIONARY,
-            lookups=column_map.lookups(mapping),
+            lookups={c: found.dictionary for c, found in column_map.lookups(mapping).items()},
+            paths={c: found.path for c, found in column_map.lookups(mapping).items() if found.path},
         )
 
     def versions(self, name: str) -> list[Version]:
