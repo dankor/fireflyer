@@ -672,7 +672,7 @@ dictionary is refused at once (`datasets._check_dictionary`). The build checks i
   text (`to_list()`) — the path of a tree (see **Tree columns**);
 * each `id` is there and unique — the id is the item;
 * each `name` is there; two items can have the same name (two offices
-  "Sales", one under North and one under South);
+  "Mykolaiv", one under North and one under South);
 * no `id` or `name` holds the separator of a key (`filters.KEY_SEP`, the
   private-use character U+E000) or of a tree path (U+001F);
 * at most `row_limit:` rows — 100 000 when the mapping leaves it out;
@@ -711,7 +711,7 @@ then the calcs') and reads each dictionary through the dashboard's resolver
 
 * the chart gets `chart._dicts` (column → `Dictionary`), and `scan_chart`
   reads each such column as the **keys** (`dictionaries.with_names`): the
-  name, the separator `filters.KEY_SEP`, the id — `Sales<U+E000>7`
+  name, the separator `filters.KEY_SEP`, the id — `Mykolaiv<U+E000>8`
   (`Dictionary.keys`). An id the dictionary doesn't have, or none, is null:
   the chart's **Unknown** (see Filters → Unknown). So a chart has **no code
   for dictionaries**: it groups and sorts the keys as any text — by name,

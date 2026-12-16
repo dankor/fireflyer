@@ -421,12 +421,12 @@ units that are in the data.
 ### Show two items with one name
 
 The id is the item, not the name. For example, North and South each have an
-office "Sales". The charts show two items "Sales", each with its own numbers.
-To see which is which, put the pointer on the item: the tooltip shows its id,
-for example `#8`. A filter on the column lists both, each with its id as its
+office "Mykolaiv". The charts show two items "Mykolaiv", each with its own
+numbers. To see which is which, put the pointer on the item: the tooltip shows
+its id, for example `#8`. A filter on the column lists both, each with its id as its
 tooltip, and keeps only the one you pick.
 
-![Two offices "Sales" in the tree, each with its own id](../media/same-name.webp)
+![Two offices "Mykolaiv" in the tree, each with its own id](../media/same-name.webp)
 
 ## Access
 

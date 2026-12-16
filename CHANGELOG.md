@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Two items of a dictionary can have the same name.** Only the `id` must be
   unique: the id is the item. For example, North and South can each have an
-  office "Sales". The charts show two items "Sales", each with its own
+  office "Mykolaiv". The charts show two items "Mykolaiv", each with its own
   numbers, and a filter keeps only the one it picks. See
   [Show two items with one name](docs/use-cases.md#show-two-items-with-one-name).
 - **The id is in a tooltip**: a muted `#8` after the name in the bar and pie
