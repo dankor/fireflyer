@@ -672,7 +672,7 @@ dictionary is refused at once (`datasets._check_dictionary`). The build checks i
   text (`to_list()`) — the path of a tree (see **Tree columns**);
 * each `id` is there and unique — the id is the item;
 * each `name` is there; two items can have the same name (two offices
-  "Mykolaiv", one under North and one under South);
+  "Mykolaiv", one under West and one under South);
 * no `id` or `name` holds the separator of a key (`filters.KEY_SEP`, the
   private-use character U+E000) or of a tree path (U+001F);
 * at most `row_limit:` rows — 100 000 when the mapping leaves it out;

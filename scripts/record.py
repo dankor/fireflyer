@@ -653,17 +653,17 @@ def filter_level(clip: Clip) -> None:
 _SALES = "Sales by unit"
 
 
-# A second office "Mykolaiv", under North — the first (8) is under South: the
+# A second office "Mykolaiv", under West — the first (8) is under South: the
 # same name, two ids (the same-name scene).
 _SAME_NAME_UNITS = b"11,Mykolaiv\n"
-_SAME_NAME_SALES = b"1101,11;2;1,Coffee,520\n1102,11;2;1,Tea,140\n"
+_SAME_NAME_SALES = b"1101,11;4;1,Coffee,520\n1102,11;4;1,Tea,140\n"
 
 
 def _sales(clip: Clip, same_name: bool = False) -> None:
     """Remove the tree scene's data, then make it again: the dictionary
     `units`, `sales` with its tree column `unit` (scenes/sales.mapping.yaml)
     and the dashboard "Sales by unit". `same_name`: with a second office
-    "Mykolaiv", under North."""
+    "Mykolaiv", under West."""
     req, base = clip.page.request, clip.base
     req.post(f"{base}/d/_admin/{quote(_SALES)}/delete")
     req.post(f"{base}/datasets/_admin/sales/delete")
@@ -721,7 +721,7 @@ def filter_tree(clip: Clip) -> None:
 
 
 def same_name(clip: Clip) -> None:
-    """docs/use-cases.md → "Show two items with one name": North and South
+    """docs/use-cases.md → "Show two items with one name": West and South
     each have an office "Mykolaiv". The tree shows both; a click on each
     filters the bar to two bars "Mykolaiv", and each tooltip shows its id."""
     _sales(clip, same_name=True)
@@ -734,10 +734,10 @@ def same_name(clip: Clip) -> None:
     clip.goto(f"/d/_admin/{quote(_SALES)}")
     clip.hold(1.4)
     clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=1.2)
-    clip.click(f"{unit('North')} button.fireflyer-table-toggle", settle=1.2)
+    clip.click(f"{unit('West')} button.fireflyer-table-toggle", settle=1.2)
     clip.click(f"{unit('South')} button.fireflyer-table-toggle", settle=1.8)   # two "Mykolaiv"
-    clip.click(f"{unit('Mykolaiv')} >> nth=0", settle=1.4)  # the bar: Mykolaiv of North
-    clip.click(f"{unit('Mykolaiv')} >> nth=1", settle=1.6)  # and Mykolaiv of South
+    clip.click(f"{unit('Mykolaiv')} >> nth=0", settle=1.4)  # the bar: one Mykolaiv
+    clip.click(f"{unit('Mykolaiv')} >> nth=1", settle=1.6)  # and the other
     clip.move(f'{bars}="0"]')
     clip.hold(2.0)                                          # one id in the tooltip
     clip.move(f'{bars}="1"]')

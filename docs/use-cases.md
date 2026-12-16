@@ -420,7 +420,7 @@ units that are in the data.
 
 ### Show two items with one name
 
-The id is the item, not the name. For example, North and South each have an
+The id is the item, not the name. For example, West and South each have an
 office "Mykolaiv". The charts show two items "Mykolaiv", each with its own
 numbers. To see which is which, put the pointer on the item: the tooltip shows
 its id, for example `#8`. A filter on the column lists both, each with its id as its
