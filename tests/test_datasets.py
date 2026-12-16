@@ -475,3 +475,47 @@ def test_sizes_are_measured_for_datasets_from_before_them(store):
     assert store.get("orders").size == len(CSV) + store._store.size("datasets/orders/data.parquet")
     # Measured once: written back to the document.
     assert "size:" in store._catalog.load("orders")
+
+
+# --- distinct values --------------------------------------------------------------------
+
+
+def test_a_build_counts_the_distinct_values_of_each_column(store):
+    store.create("orders", b"status,tags,amount\npaid,a;b,1\npaid,b,2\nnew,,2\n")
+    store.remap("orders", "columns:\n  status: status\n  tags: to_list(tags, ;)\n  amount: to_number(amount)\n")
+    # No value isn't counted; a list column counts the items of all its lists.
+    assert store.distinct("orders") == {"status": 2, "tags": 2, "amount": 2}
+
+
+def test_a_role_with_filters_gets_the_count_of_its_own_rows(store):
+    store.create("orders", b"status,city\npaid,Kyiv\npaid,Lviv\nnew,Odesa\n")
+    store.remap("orders", store.mapping("orders")
+                + "permissions:\n  viewer:\n    - {column: status, op: in, values: [paid]}\n  admin: full\n")
+    viewer = store.permissions("orders")["viewer"]
+    assert store.distinct("orders", rows=viewer) == {"status": 1, "city": 2}
+    # A full role reads every row: the count of the whole dataset.
+    assert store.distinct("orders", rows=[]) == {"status": 2, "city": 3}
+    # Filters no role has: no count.
+    assert store.distinct("orders", rows=[{"column": "city", "op": "in", "values": ["Kyiv"]}]) == {}
+
+
+def test_the_page_shows_the_count_after_the_examples():
+    from fireflyer.web import portal
+
+    html = portal._examples(["paid", "new"], 1234)
+    assert html.endswith('<span class="col-distinct" title="Distinct values">1,234</span></span>')
+    # A version built before the count: the examples only.
+    assert "col-distinct" not in portal._examples(["paid"])
+
+
+def test_the_page_script_gets_the_counts(store):
+    """dataset-columns.js draws the view from the page's data: the counts are there."""
+    import json
+
+    from fireflyer.web import portal
+
+    store.create("orders", b"status\npaid\nnew\n")
+    html = portal.render_dataset_detail(store.get("orders"), distinct=store.distinct("orders"),
+                                        mapping=store.mapping("orders"), versions=store.versions("orders"))
+    data = json.loads(html.split('id="ds-data">', 1)[1].split("</script>", 1)[0])
+    assert data["distinct"] == {"status": 2}

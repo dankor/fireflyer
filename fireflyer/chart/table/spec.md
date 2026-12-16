@@ -99,8 +99,11 @@ Display the contents of a CSV as a tabular HTML view.
   An empty measure cell stays blank.
 
 A column of a dictionary's ids (`lookup()`, see `architecture.md` →
-Dictionaries) needs no code here: the table reads the names, so it sorts and
-searches by name, and an id the dictionary doesn't have is Unknown.
+Dictionaries) needs no code here: the table reads each item's key (its name
+and its id), so two items with one name are two rows. A cell shows the name,
+with the id as its `title` (`#7`); the table sorts by name, then by id, and
+its search reads the name only. An id the dictionary doesn't have is Unknown.
+A tree row shows its unit's name, with the id as its `title`.
 
 ## Tree
 

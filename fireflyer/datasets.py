@@ -46,6 +46,7 @@ ones in force.
 from __future__ import annotations
 
 import io
+import json
 import re
 import sqlite3
 import threading
@@ -489,6 +490,17 @@ class DatasetStore:
                 pass
         return out
 
+    def distinct(self, name: str, rows: list[dict] | None = None) -> dict[str, int]:
+        """Column -> how many distinct values it has, counted when the version
+        in use was built (none for a version built before the count). `rows`:
+        a role's filters — the count of the rows that role sees, made at the
+        same build (`_distinct_seen`)."""
+        doc = self._require(name)
+        version = _find(doc, doc.get("current")) or {}
+        if not rows:
+            return {c["name"]: c["distinct"] for c in version.get("columns", []) if "distinct" in c}
+        return dict((version.get("distinct_seen") or {}).get(_filters_key(rows), {}))
+
     def _examples_seen(self, name: str, n: int, rows: list[dict]) -> dict[str, list[str]]:
         from fireflyer.scan import NoAccess, narrow
 
@@ -724,10 +736,14 @@ class DatasetStore:
         if mine is None or mine["status"] != "building":
             return None
         self._store.put(_data_key(name), buf.getvalue())
+        counts = _distinct(out)
         mine.update(status="ready", rows=out.height, columns=[
-            {"name": n, "dtype": str(t), **({"service": True} if n in service else {})}
+            {"name": n, "dtype": str(t), **({"service": True} if n in service else {}), "distinct": counts[n]}
             for n, t in out.schema.items()
         ])
+        seen = _distinct_seen(out.drop(service), column_map.permissions(pending["mapping"]))
+        if seen:
+            mine["distinct_seen"] = seen
         doc.update(current=_label(mine), error="", updated_at=_now(), data_size=len(buf.getvalue()))
         self._prune(name, doc)
         self._save(doc)
@@ -985,6 +1001,43 @@ def _stored(doc: dict) -> int:
     Parquet charts read."""
     uploads = {v["major"]: v.get("size", 0) for v in doc.get("versions", [])}
     return sum(uploads.values()) + doc.get("data_size", 0)
+
+
+def _distinct(frame: pl.DataFrame) -> dict[str, int]:
+    """Column -> its number of distinct values, no value not counted. A list
+    column counts the distinct items of all its lists."""
+    out = {}
+    for column, dtype in frame.schema.items():
+        values = frame.get_column(column)
+        if isinstance(dtype, pl.List):
+            values = values.explode()
+        out[column] = values.drop_nulls().n_unique()
+    return out
+
+
+def _distinct_seen(frame: pl.DataFrame, permissions: dict[str, list[dict]]) -> dict[str, dict[str, int]]:
+    """For each role with filters (`permissions`), the count of the rows it
+    sees (`_distinct`), keyed by its filters (`_filters_key`): a reader is
+    known by their grant. Counted at build, so the dataset's page doesn't
+    read the data for it. A role whose filters name a column the data lacks
+    sees nothing: no count."""
+    from fireflyer.scan import NoAccess, narrow
+
+    out = {}
+    for filters in permissions.values():
+        key = _filters_key(filters)
+        if not filters or key in out:
+            continue
+        try:
+            out[key] = _distinct(narrow(frame.lazy(), filters).collect())
+        except NoAccess:
+            continue
+    return out
+
+
+def _filters_key(filters: list[dict]) -> str:
+    """A role's filters as one text, the same for the same filters."""
+    return json.dumps(filters, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _read(data: bytes, delimiter: str, kind: str, rows: int | None = None) -> pl.DataFrame:

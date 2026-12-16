@@ -79,8 +79,11 @@ The rows with no value in `column` make one slice, **Unknown**, shown in italic
 and muted. A click on it selects them: its token holds `∅` (null).
 
 A column of a dictionary's ids (`lookup()`, see `architecture.md` →
-Dictionaries) needs no code here: the chart reads the names, and an id the
-dictionary doesn't have is null, so it is in Unknown.
+Dictionaries) needs no code here: the chart reads each item's key (its name
+and its id), so two items with one name are two slices. A slice shows the
+name; its tooltip adds a muted `#7` after the name, and its legend item has
+the id as a `title`. An id the dictionary doesn't have is null, so it is in
+Unknown.
 
 ## Tree column
 

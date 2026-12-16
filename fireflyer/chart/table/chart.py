@@ -70,10 +70,12 @@ def _format(value, is_num: bool) -> str:
 
     Numeric columns get thousands separators (1,234,567). Booleans look numeric
     to `isinstance(int)` but their column dtype is non-numeric, so `is_num`
-    keeps them out of this branch. No value reads Unknown.
+    keeps them out of this branch. No value reads Unknown, and a dictionary's
+    item its name (`filters.text_of`).
     """
     if value is None:
         return filters_mod.UNKNOWN
+    value = filters_mod.text_of(value)
     if is_num and isinstance(value, (int, float)):
         return f"{value:,}"
     if isinstance(value, list):                 # a list column (`to_list()`): its items
@@ -81,13 +83,18 @@ def _format(value, is_num: bool) -> str:
     return str(value)
 
 
+# The id in a dictionary's key (`filters.KEY_SEP`): up to the next item of a
+# list (`, `), or the end.
+_KEY_ID = f"{filters_mod.KEY_SEP}[^{filters_mod.KEY_SEP},]*"
+
+
 def _search(df: pl.DataFrame, query: str, measures=()) -> pl.DataFrame:
     """Case-insensitive substring match across all columns, stringified — a
     list column's items included. It finds what a cell shows: Unknown for a
-    dimension with no value."""
+    dimension with no value, a dictionary's item by its name (not its id)."""
     needle = query.casefold()
-    columns = [filters_mod.as_text(c, df.schema[c]).fill_null("" if c in measures else filters_mod.UNKNOWN)
-               for c in df.columns]
+    columns = [filters_mod.as_text(c, df.schema[c]).str.replace_all(_KEY_ID, "").fill_null(
+        "" if c in measures else filters_mod.UNKNOWN) for c in df.columns]
     haystack = pl.concat_str(columns, separator="\t").str.to_lowercase()
     return df.filter(haystack.str.contains(needle, literal=True))
 
@@ -228,7 +235,9 @@ class Table:
         for name, col, value in zip(names, columns, row):
             if name not in measures:
                 cells.append({"text": _format(value, col["is_num"]), "is_num": col["is_num"],
-                              "is_unknown": value is None})
+                              "is_unknown": value is None,
+                              # A dictionary's item: its id, in the cell's title.
+                              "id": filters_mod.id_of(value) if isinstance(value, str) else ""})
                 continue
             cells.append({
                 "text": self._calcs.fmt(name, value),

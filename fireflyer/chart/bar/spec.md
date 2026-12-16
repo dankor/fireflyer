@@ -163,8 +163,11 @@ broken by label, and Unknown comes after the others. A click on it selects
 those rows: its token holds `∅` (null), also on a bucketed axis.
 
 A column of a dictionary's ids (`lookup()`, see `architecture.md` →
-Dictionaries) needs no code here: the chart reads the names, and an id the
-dictionary doesn't have is null, so it is in Unknown.
+Dictionaries) needs no code here: the chart reads each item's key (its name
+and its id), so two items with one name are two bars. A bar shows the name;
+its tooltip adds a muted `#7` after the name (of the bucket and of the
+series), and a legend item has the id as a `title`. An id the dictionary
+doesn't have is null, so it is in Unknown.
 
 A tree column as `x` or `y` (see `architecture.md` → Dictionaries → Tree
 columns) gives a bar for each unit of its first level: the root, or each unit

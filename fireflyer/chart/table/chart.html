@@ -81,11 +81,11 @@
                 with units under it. The button's click is its own (`consume`),
                 not the row's crossfilter. -#}
             {%- set t = cell.tree %}
-            <td class="fireflyer-table-tree is-{{ t.kind }}{{ ' is-unknown' if cell.is_unknown }}" style="--ff-depth: {{ t.depth }}">
+            <td class="fireflyer-table-tree is-{{ t.kind }}{{ ' is-unknown' if cell.is_unknown }}" style="--ff-depth: {{ t.depth }}"{% if cell.id %} title="#{{ cell.id }}"{% endif %}>
               {%- if t.toggle %}<button type="button" class="fireflyer-table-toggle"{{ tree_control(t.toggle.vals) }} aria-expanded="{{ 'true' if t.toggle.open else 'false' }}" aria-label="{{ 'Close' if t.toggle.open else 'Open' }}" title="{{ 'Close' if t.toggle.open else 'Open' }}">{{ '−' if t.toggle.open else '+' }}</button>
               {%- else %}<span class="fireflyer-table-toggle-gap"></span>{% endif %}{{ cell.text }}</td>
             {%- else %}
-            <td class="{{ 'num' if cell.is_num else ('is-unknown' if cell.is_unknown else '') }}">{{ cell.text }}</td>
+            <td class="{{ 'num' if cell.is_num else ('is-unknown' if cell.is_unknown else '') }}"{% if cell.id %} title="#{{ cell.id }}"{% endif %}>{{ cell.text }}</td>
             {%- endif %}
             {%- endfor %}
           </tr>
