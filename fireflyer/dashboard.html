@@ -1,3 +1,36 @@
+{#- One layout list. A switch shows its first tab: `to_html()` has no server,
+    so its tabs do nothing. -#}
+{%- macro render_items(items) -%}
+  {%- for item in items %}
+  {%- if item.kind == 'header' %}
+  <h2 class="fireflyer-dashboard-header">{{ item.text }}</h2>
+  {%- elif item.kind == 'separator' %}
+  <hr class="fireflyer-dashboard-separator">
+  {%- elif item.kind == 'switch' %}
+  <div class="fireflyer-switch" data-switch="{{ item.index }}">
+    <div class="fireflyer-switch-bar">
+      <div class="fireflyer-switch-tabs" role="tablist">
+        {%- for t in item.tabs %}
+        <button type="button" role="tab" class="fireflyer-switch-tab{% if t.open %} is-active{% endif %}{% if t.flagged %} is-flagged{% endif %}">{{ t.name }}</button>
+        {%- endfor %}
+      </div>
+    </div>
+    <div class="fireflyer-switch-body">
+      {{- render_items(item["items"]) }}
+    </div>
+  </div>
+  {%- elif item.kind == 'row' %}
+  <div class="fireflyer-dashboard-row" style="grid-template-columns: {{ item.columns_css }}; grid-template-rows: {{ item.rows_css }};">
+    {%- for cell in item.cells %}
+    <div class="fireflyer-dashboard-cell{% if cell.filtering %} is-filtering{% endif %}" style="grid-column: {{ cell.grid_column }}; grid-row: {{ cell.grid_row }};">
+      {{ cell.panel|safe }}
+      {{ cell.html|safe }}
+    </div>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  {%- endfor %}
+{%- endmacro -%}
 <style>{{ css|safe }}</style>
 {#- hx-history="false": the filters write the page URL (HX-Replace-Url), and
     htmx would first snapshot the whole page into localStorage — this
@@ -22,24 +55,10 @@
   <input type="hidden" name="active_tab" value="{{ active_tab }}">
   <div class="fireflyer-tabs" role="tablist">
     {%- for t in tabs %}
-    <button type="button" role="tab" class="fireflyer-tab{% if t.index == active_tab %} is-active{% endif %}" hx-post="/dashboard" hx-vals='{"active_tab": {{ t.index }}}' hx-target="#fireflyer-dashboard" hx-swap="outerHTML" hx-include="#fireflyer-dashboard input[type=hidden]:not([name='active_tab'])">{{ t.name }}</button>
+    <button type="button" role="tab" class="fireflyer-tab{% if t.index == active_tab %} is-active{% endif %}{% if t.flagged %} is-flagged{% endif %}" hx-post="/dashboard" hx-vals='{"active_tab": {{ t.index }}}' hx-target="#fireflyer-dashboard" hx-swap="outerHTML" hx-include="#fireflyer-dashboard input[type=hidden]:not([name='active_tab'])">{{ t.name }}</button>
     {%- endfor %}
   </div>
   {%- endif %}
-  {%- for item in items %}
-  {%- if item.kind == 'header' %}
-  <h2 class="fireflyer-dashboard-header">{{ item.text }}</h2>
-  {%- elif item.kind == 'separator' %}
-  <hr class="fireflyer-dashboard-separator">
-  {%- elif item.kind == 'row' %}
-  <div class="fireflyer-dashboard-row" style="grid-template-columns: {{ item.columns_css }}; grid-template-rows: {{ item.rows_css }};">
-    {%- for cell in item.cells %}
-    <div class="fireflyer-dashboard-cell" style="grid-column: {{ cell.grid_column }}; grid-row: {{ cell.grid_row }};">
-      {{ cell.panel|safe }}
-      {{ cell.html|safe }}
-    </div>
-    {%- endfor %}
-  </div>
-  {%- endif %}
-  {%- endfor %}
+  {{- render_items(items) }}
 </div>
+<script>{{ js|safe }}</script>

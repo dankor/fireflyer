@@ -7,7 +7,7 @@
 #    name / description   the title, and the line under it
 #    calcs                named values and dimensions, per dataset
 #    charts               what to draw
-#    layout               where to draw it: rows, tabs, headers, spans
+#    layout               where to draw it: rows, tabs, switches, headers, spans
 #    datasets             the data itself, inline (or upload it instead)
 # ==========================================================================
 
@@ -199,7 +199,8 @@ charts:
 # SPAN: repeat a chart BARE in the next row and it grows down into it; the
 # other cells of that row share what's left (below: two numbers under the bar,
 # beside the tall pie).
-# Named keys instead of a list make TABS.
+# Named keys instead of a list make TABS. Named keys as an item of a list make
+# a SWITCH: tabs inside the layout, the open one shown (Breakdowns, below).
 layout:
   Overview:
     - "How the business is doing"
@@ -211,8 +212,10 @@ layout:
     - ["@80", "density"]
 
   Breakdowns:
-    - ["@42", "top_channels:55", "channel_pie:45"]
-    - ["@36", "by_status:60", "totals:40"]
+    - Channels:
+        - ["@42", "top_channels:55", "channel_pie:45"]
+      Statuses:
+        - ["@36", "by_status:60", "totals:40"]
     - "Traffic, from a second dataset"
     - ["@30", "sessions"]
 

@@ -215,7 +215,13 @@ html, body { margin: 0; padding: 0; height: 100%;
 .layout:not(.mode-edit) .fireflyer-resize-col-handle,
 .layout:not(.mode-edit) .fireflyer-chart-tools,
 .layout:not(.mode-edit) .fireflyer-add-row,
-.layout:not(.mode-edit) .fireflyer-add-cell { display: none; }
+.layout:not(.mode-edit) .fireflyer-add-cell,
+.layout:not(.mode-edit) .fireflyer-switch-add { display: none; }
+/* Edit mode: a switch's tabs wrap instead of scrolling, so the tools under a
+   tab are not cut off by the scrolling bar. */
+.layout.mode-edit .fireflyer-switch-tabs { overflow: visible; flex-wrap: wrap; }
+.layout.mode-edit .fireflyer-switch-step,
+.layout.mode-edit .fireflyer-switch-more { display: none; }
 .pane { display: flex; flex-direction: column; background: var(--panel); min-height: 0; height: 100%; }
 .pane-body { flex: 1; overflow: auto; min-height: 0; }
 #code {

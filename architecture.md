@@ -311,6 +311,16 @@ What the tree tables have open rides beside it as `t`, encoded the same way:
 the `/dashboard/cell` route writes it (`HX-Replace-Url`) after a + / − or a
 page of a tree, and `/execute` reads it.
 
+The open tabs — of the dashboard and of each switch — ride **after `#`**, by
+name: `#Detail#Orders#Pie`, each name encoded. A first tab is open with no
+name, so a link stays short. Each switch opens the first of its tabs that the
+list names, else its first tab; a name that is in no switch does nothing, and a
+name in two switches opens in both. Names, not numbers: a link still works
+after a tab moves, and opens the first tab after a rename. A browser does not
+send what is after `#`, so the page keeps it in a hidden `open` input too; the
+editor sends `location.hash` to `/execute` on a render, and the routes write it
+back with `HX-Replace-Url` (`_url_with_state(open=)`).
+
 ## One model, two entry points
 
 The Python/YAML `filters` field and the dashboard click path produce the same filter shape and flow through the same single application step before chart logic runs. There is one filter model, used two ways.
@@ -1108,10 +1118,12 @@ to it (each param declares `reads`; no chart reads Parquet but through
 
 New layout items are added the same way: hovering the editor's left gutter
 reveals **"+" buttons**. The per-row one adds a chart to that row (the add
-modal). The insert-strip one opens a small **chart / header / separator** menu —
-chart opens the add modal (a unique id is generated, the block appended, and a
-placement spliced into the layout), while header and separator are inserted
-directly (a header defaults to "New header").
+modal). The insert-strip one opens a small **chart / header / separator / tab /
+switch** menu — chart opens the add modal (a unique id is generated, the block
+appended, and a placement spliced into the layout), while header and separator
+are inserted directly (a header defaults to "New header"); tab and switch, see
+**Tabs** and **Switches**. A new item goes in at the gap's depth — in a switch's
+tab, as deep as the items there.
 
 **Headers and separators also carry the hover toolbar** (a compact badge in their
 top-right corner) with **move**, **edit**, and **delete** — the same buttons as a
@@ -1179,8 +1191,9 @@ The `layout:` section is a **flat YAML list**. Each item is one of:
 * **Row** — a YAML array. First element is the row height (`"@<units>"`), remaining elements are widget placements (`"<chart_id>:<width>"`, where width is a relative proportion).
 * **Header** — a plain string. Rendered as a full-width section title; not part of the layout grid.
 * **Separator** — the string `"-"`. A visual divider between sections; no layout semantics.
+* **Switch** — a mapping of tab name → layout list: tabs inside the layout (see **Switches**). The one item that nests.
 
-There are no other item kinds. There is no nesting.
+There are no other item kinds.
 
 ### Row syntax
 
@@ -1244,7 +1257,12 @@ layout:
 * Only the **active tab** is rendered; switching re-fetches the dashboard so a
   tab's charts load lazily (htmx). Crossfilters are **global** — a click filters
   matching charts in every tab. The active tab rides in hidden state so a
-  crossfilter click or an edit keeps the current tab. The tab bar is sticky.
+  crossfilter click or an edit keeps the current tab, and in the URL after `#`
+  by its name (see **Filter state in the URL**). The tab bar is sticky.
+* A tab that holds a chart whose click filters the page is **coloured a
+  little** while it is not open — the filter has a place to come from. The
+  chart's own cell has a thin accent line at its top. The same is true of a
+  switch's tabs, at every level.
 
 Editor gestures (editor-only, gated by `editing`):
 
@@ -1285,6 +1303,71 @@ Surgical support lives in `config_edit.py` (`add_first_tab`, `insert_tab`,
 `set_tab_text`, `reorder_tab`, `move_tab`, `delete_tab`), each a line edit on the
 mapping re-validated through `Dashboard.from_yaml`.
 
+### Switches
+
+A **switch** is tabs inside the layout: a mapping of tab name → layout list,
+written as one item of a layout list. It is the tabs' syntax one level down,
+at any depth:
+
+```yaml
+layout:
+  - ["@20", "total"]
+  - Revenue:                              # a switch: two tabs
+      - ["@40", "revenue_bar:3", "revenue_table:2"]
+    Orders:
+      - ["@40", "orders_bar"]
+      - Table:                            # a switch in a tab
+          - ["@30", "orders_table"]
+        Pie: []                           # an empty tab
+  - ["@40", "status_pie"]
+```
+
+* A switch is **full width**, as a header is; it cannot sit beside a chart in
+  a row. A tab holds rows, headers, separators and other switches. A tab may
+  be **empty** (`Name: []`): the editor adds a tab that way.
+* **One mapping, a key for each tab.** Two items `- A:` and `- B:` are two
+  switches. A tab name is in its mapping once: a repeated key — of a switch or
+  of the dashboard's tabs — fails, as YAML would keep only the last one
+  (`_check_repeated_tabs`).
+* As with tabs, a chart is in **one place** of the layout, and a span cannot
+  cross into a tab. Rows, switches and items are numbered in **document
+  order** through every tab, the hidden ones too (`_parse_layout`'s `count`,
+  `_SkeletonWalk`), so the editor's numbers match the YAML's lines.
+* **Only the open tab** is read and rendered. The first tab is open at the
+  start. A click on a tab posts `/dashboard/switch` (`switch`, `tab` and the
+  hidden inputs) and swaps **that switch alone** (`render_skeleton(only_switch=)`);
+  the page's open tabs ride back out-of-band (`open_state_html`) and into the
+  URL after `#`.
+* The tab bar is a smaller copy of the dashboard's, not sticky. When the tabs
+  do not fit, `dashboard.js` shows `<` `>` and a "…" menu (a `<details>`) of all
+  the tabs.
+* `to_html()` has no server: it shows the first tab of each switch, and its
+  tabs do nothing.
+
+Editor gestures (editor-only, gated by `editing`), as the dashboard's tabs:
+
+* **Add** — the between-rows **"+"** menu has **Switch**: the items below the
+  gap, in that list, become its first tab (at the end of a list, the tab is
+  empty), then a forced rename — cancel undoes the add (`insert_switch`). The
+  **+** at the end of a switch's tab bar adds an empty tab, with the same
+  forced rename (`add_switch_tab`).
+* **Rename**, **move** (in its own bar only: the tab swaps places, rows and all)
+  and **delete** — each tab's hover tools. A deleted tab's rows go to the tab
+  before it (the first tab's to the tab after it); a switch with one tab left
+  goes, and its rows take its place (`set_switch_tab_text`,
+  `reorder_switch_tab`, `delete_switch_tab`).
+* **A chart moves in and out** in move mode: a click on a switch's tab opens it
+  and the move stays; an empty tab has its own "+" strip (gap `in:<item>:<tab>`).
+  A tab that a move or a delete **emptied** goes, and a switch with one tab left
+  goes too (`_settle_switches`); a tab that was empty before stays.
+* Not yet: moving a tab's boundary between rows, as the dashboard's tabs do.
+
+A switch is named by its **layout item** (its `- Name:` line among the
+layout's `- ` lines), a tab by its place; each edit rebuilds the switch's
+block from its tabs. A gap is `k` (above item k, at its depth), `after:k`
+(below item k's whole block), `in:k:t` (into tab t of the switch at item k)
+or `end`.
+
 ## Complete example
 
 ```yaml
@@ -1320,7 +1403,7 @@ layout:
 ## Implementation guidance
 
 * Parse the YAML once, then validate in three passes: `datasets` → `charts` (resolving dataset refs) → `layout` (resolving chart refs, checking given widths are positive and every repeated id forms one contiguous bare-inherit span). A later pass should never need to look back.
-* Classify each layout item by shape: array → row, `"-"` → separator, other string → header. Reject anything else with the offending index in the error.
+* Classify each layout item by shape: array → row, `"-"` → separator, other string → header, mapping → switch. Reject anything else with the offending index in the error.
 * Build each chart by passing the YAML chart config straight into the chart's Python constructor. No registry; a small `type` → constructor lookup in the loader is enough.
 * Emit one CSS-grid (or equivalent) block per row; widths become column tracks, height becomes the row track.
 * Keep it boring — no plugin system for new item kinds, no templating inside YAML values, no calculated widths, no responsive breakpoints. If the MVP needs more, add it explicitly.
@@ -1352,6 +1435,8 @@ SVG may be used for visual charts.
 ## Server-rendering, htmx-only
 
 Charts are server-rendered. The browser sees HTML, SVG, CSS, and htmx attributes — nothing else. No Alpine, Stimulus, React, Vue, or hand-written JS in chart output. The only `<script>` tag a chart's host page should load is htmx itself.
+
+A dashboard has one script of its own, `fireflyer/dashboard.js`, put inline once in each dashboard as `dashboard.css` is. It does one job: it sees when the tabs of a switch do not fit, and then shows `<` `>` (which scroll the tabs) and the "…" menu. The tabs and the menu are htmx and HTML; with no script, the tabs scroll with the wheel or a touchpad. The editor puts the script in again after each render (a script put in with `innerHTML` does not run). Charts stay with no script.
 
 Interactivity that needs no server roundtrip (hover, tooltips, row highlight) is built with CSS — `:hover`, `:has()`, attribute selectors, transitions. If a chart needs a piece of dynamic CSS (e.g. one rule per data row), the chart's template generates it inline before the markup. Browsers that support `:has()` are Chrome 105+, Firefox 121+, Safari 15.4+; we do not target older browsers.
 

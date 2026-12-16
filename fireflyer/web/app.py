@@ -43,7 +43,9 @@ from fireflyer.dashboard import (
     Dashboard,
     DashboardError,
     filter_add_body,
+    SWITCH_ENDPOINT,
     grain_state_html,
+    open_state_html,
     qualify_refs,
     rename_column_refs,
     rename_dataset_ref,
@@ -2416,12 +2418,14 @@ async def client_activity(request: Request) -> Response:
 
 
 @app.post("/execute")
-async def execute(request: Request, active_tab: int = 0, f: str = "", role: str = "",
-                  user: str = "", t: str = "") -> dict:
+async def execute(request: Request, active_tab: int | None = None, f: str = "", role: str = "",
+                  user: str = "", t: str = "", open: str = "") -> dict:
     """`f` is the page URL's filter state (see `filters.encode_state`): the
     editor passes it on every render, so a reload, a shared link, or a YAML edit
     all keep the filters in play. `t` is, the same way, what each tree table
-    has open."""
+    has open, and `open` the open tabs (the URL after `#`). No `active_tab` —
+    a first render — opens the dashboard's tab that `open` names. The answer's
+    `open` is the state to write back after `#`."""
     posted = (await request.body()).decode("utf-8")
     body = _yaml_for(request, posted)
     # Every render: opening, ↻, an edit applied, a role picked, a tab clicked.
@@ -2444,7 +2448,9 @@ async def execute(request: Request, active_tab: int = 0, f: str = "", role: str 
                 role=role,
                 user=user,
                 tree_tokens=filters_mod.decode_state(t),
+                open=open,
             ),
+            "open": dashboard.open_state(active_tab, open)[1],
             # For the toolbar's ⓘ, which follows the YAML like the name does.
             "description": dashboard.description,
         }
@@ -2655,17 +2661,21 @@ def chart_table(
     return chart.to_html(page=page, query=q)
 
 
-def _url_with_state(url: str, tokens: list[str], name: str = "f") -> str:
+def _url_with_state(url: str, tokens: list[str] | None, name: str = "f", open: str | None = None) -> str:
     """`url`'s path and query with `name` (`f`: the filters; `t`: what the tree
     tables have open) set to `tokens`, or dropped when there are none; every
-    other parameter is kept. Path-relative, since htmx only replaces within the
-    page's own origin."""
+    other parameter is kept — `tokens` None changes none. After `#`, the open
+    tabs: `open`, or as they were. Path-relative, since htmx only replaces
+    within the page's own origin."""
     parts = urlsplit(url)
-    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != name]
-    state = filters_mod.encode_state(tokens)
-    if state:
-        query.append((name, state))
-    return urlunsplit(("", "", parts.path or "/", urlencode(query), ""))
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    if tokens is not None:
+        query = [(k, v) for k, v in query if k != name]
+        state = filters_mod.encode_state(tokens)
+        if state:
+            query.append((name, state))
+    fragment = parts.fragment if open is None else open.lstrip("#")
+    return urlunsplit(("", "", parts.path or "/", urlencode(query), fragment))
 
 
 def _log_dashboard(request: Request, yaml_text: str, cf: list[str], toggle: str, remove: list[str],
@@ -2703,6 +2713,7 @@ async def dashboard_render(
     set_grain: str = Form(""),
     editing: str = Form(""),
     active_tab: int = Form(0),
+    open: str = Form(""),
     open_filter: str = Form(""),
     role: str = Form(""),
     user: str = Form(""),
@@ -2759,8 +2770,9 @@ async def dashboard_render(
     # the history entry rather than pushing one, so Back leaves the dashboard
     # instead of stepping through every click.
     current = request.headers.get("HX-Current-URL")
+    _, opened = dashboard.open_state(active_tab, open)
     if current:
-        response.headers["HX-Replace-Url"] = _url_with_state(current, new_tokens)
+        response.headers["HX-Replace-Url"] = _url_with_state(current, new_tokens, open=opened)
     # Returning a skeleton means every cell re-fetches with the new cf state.
     # The dashboard div is swapped (outerHTML) and the fresh placeholders fire
     # hx-trigger="load" — same async path as the initial /execute response.
@@ -2777,7 +2789,45 @@ async def dashboard_render(
         # A tree table stays as it was opened: a click on its row filters,
         # it doesn't close the tree.
         tree_tokens=list(tree),
+        open=opened,
     )
+
+
+@app.post(SWITCH_ENDPOINT, response_class=HTMLResponse)
+async def dashboard_switch(
+    request: Request,
+    response: Response,
+    yaml_text: str = Form(""),
+    cf: list[str] = Form(default=[]),
+    grain: list[str] = Form(default=[]),
+    tree: list[str] = Form(default=[]),
+    editing: str = Form(""),
+    active_tab: int = Form(0),
+    open: str = Form(""),
+    switch: int = Form(0),
+    tab: int = Form(0),
+    role: str = Form(""),
+    user: str = Form(""),
+) -> str:
+    """A click on tab `tab` of switch `switch`: that switch alone comes back,
+    its cells to load. The page's open tabs ride back out-of-band, and into
+    the URL after `#`."""
+    yaml_text = _yaml_for(request, yaml_text)
+    _log(request, "switch", "dashboard", _dash_of(request, yaml_text), switch=switch, tab=tab,
+         role=role, user=user)
+    try:
+        dashboard, role, user = _dashboard_for(request, yaml_text, role, user)
+    except DashboardError as exc:
+        return f'<pre class="error">{escape(str(exc))}</pre>'
+    opened = dashboard.switch_tab(open, switch, tab)
+    current = request.headers.get("HX-Current-URL")
+    if current:
+        response.headers["HX-Replace-Url"] = _url_with_state(current, None, open=opened)
+    html = dashboard.render_skeleton(
+        cf_tokens=list(cf), editing=bool(editing), active_tab=active_tab, grain_tokens=list(grain),
+        role=role, user=user, tree_tokens=list(tree), open=opened, only_switch=switch,
+    )
+    return html + open_state_html(opened)
 
 
 @app.post("/dashboard/cell", response_class=HTMLResponse)
@@ -3163,6 +3213,53 @@ async def chart_config_tab_delete(
 ) -> dict:
     """Delete the `index`-th tab (first tab dissolves all). Returns {ok, yaml}."""
     return _edited(request, "tab_delete", yaml_text, lambda: config_edit.delete_tab(yaml_text, index), index=index)
+
+
+# --- switches ----------------------------------------------------------------
+# A switch's editor gestures: as the dashboard's tabs', for the switch at
+# layout item `item` (its `- Name:` line among the layout's items).
+
+
+@app.post("/chart/config/switch-insert")
+async def chart_config_switch_insert(
+    request: Request, yaml_text: str = Form(""), before: str = Form("end")
+) -> dict:
+    """Add a switch at gap `before`; the items below it are its first tab."""
+    return _edited(request, "switch_insert", yaml_text, lambda: config_edit.insert_switch(yaml_text, before), before=before)
+
+
+@app.post("/chart/config/switch-tab-add")
+async def chart_config_switch_tab_add(request: Request, yaml_text: str = Form(""), item: int = Form(0)) -> dict:
+    """A new, empty tab at the end of the switch."""
+    return _edited(request, "switch_tab_add", yaml_text, lambda: config_edit.add_switch_tab(yaml_text, item), item=item)
+
+
+@app.post("/chart/config/switch-tab-rename")
+async def chart_config_switch_tab_rename(
+    request: Request, yaml_text: str = Form(""), item: int = Form(0), index: int = Form(0), name: str = Form("")
+) -> dict:
+    return _edited(request, "switch_tab_rename", yaml_text,
+                   lambda: config_edit.set_switch_tab_text(yaml_text, item, index, name),
+                   item=item, index=index, name=name)
+
+
+@app.post("/chart/config/switch-tab-reorder")
+async def chart_config_switch_tab_reorder(
+    request: Request, yaml_text: str = Form(""), item: int = Form(0), index: int = Form(0), to: int = Form(0)
+) -> dict:
+    return _edited(request, "switch_tab_reorder", yaml_text,
+                   lambda: config_edit.reorder_switch_tab(yaml_text, item, index, to),
+                   item=item, index=index, to=to)
+
+
+@app.post("/chart/config/switch-tab-delete")
+async def chart_config_switch_tab_delete(
+    request: Request, yaml_text: str = Form(""), item: int = Form(0), index: int = Form(0)
+) -> dict:
+    """Its rows go to the tab before it; a switch with one tab left goes."""
+    return _edited(request, "switch_tab_delete", yaml_text,
+                   lambda: config_edit.delete_switch_tab(yaml_text, item, index),
+                   item=item, index=index)
 
 
 @app.post("/chart/config/save")

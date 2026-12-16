@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-16
+
+### Added
+
+- **Switches: tabs inside the layout.** A mapping item of a layout list —
+  tab name → layout list — shows one of its tabs in one place. A tab holds
+  rows, headers, separators and other switches, at any depth. Only the open
+  tab is read and drawn, and a click on a tab draws that switch alone. See
+  [Switch between charts](docs/use-cases.md#switch-between-charts).
+- **The open tabs are in the link**, after `#`, by name: `#Detail#Statuses`.
+  The dashboard's own tab is there too, so a link opens the same tabs.
+- **A tab is coloured** while a chart in it, not on the screen, filters the
+  page with a click — a dashboard's tab and a switch's tab. The chart that a
+  kept click came from has a thin accent line at its top.
+- **Too many tabs:** when a switch's tabs do not fit, `<` and `>` scroll them
+  and "…" opens a menu of all of them. This is the dashboard's one script,
+  `fireflyer/dashboard.js`, inline in each dashboard. Charts have no script.
+- **Editor:** **Switch** in the **+** menu between rows (the rows below become
+  its first tab), a **+** at the end of a switch's tabs, and the tools of a tab:
+  rename, move in its bar, delete. A chart moves in and out of a tab in move
+  mode: a click on a tab opens it and the move stays. A tab that a move or a
+  delete empties goes; a switch with one tab left goes, and its rows take its
+  place.
+- The demo dashboard has a switch on its Breakdowns tab. The assistant knows
+  switches.
+
+### Changed
+
+- **A tab name twice in one mapping of `layout:` fails** — of the dashboard's
+  tabs or of a switch. YAML kept the last one and dropped the rows of the
+  first one with no word.
+
 ## [0.36.0] - 2026-12-16
 
 ### Changed
@@ -1763,7 +1795,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/dankor/fireflyer/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/dankor/fireflyer/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/dankor/fireflyer/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/dankor/fireflyer/compare/v0.33.0...v0.34.0

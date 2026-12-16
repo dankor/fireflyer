@@ -839,30 +839,86 @@ def _item_line_indices(lines: list[str], dash_i: int) -> list[int]:
     return out
 
 
-def _insert_at(lines: list[str], dash_i: int, before) -> int:
-    """Line index to insert a new layout item at. `before` is an index into the
-    full item list (rows + headers + separators) to insert above, "after:<k>" to
-    insert right below item k, or "end" to append."""
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _is_switch_line(line: str) -> bool:
+    """`- Name:` — a mapping item of a layout list: a switch, its first tab's
+    key on the item's own line. Not a row (`- [`), a separator or a header (a
+    header with a colon is quoted, so it is no key)."""
+    body = _strip_comment(line).strip()
+    if not body.startswith("- ") or body[2:].lstrip().startswith(("[", '"-"', "'-'")):
+        return False
+    m = _KEY_LINE.match(_strip_comment(line))
+    return bool(m and m.group(2))
+
+
+def _block_end(lines: list[str], i: int, stop: int) -> int:
+    """One past the last line of the item at line `i`: the lines below it that
+    sit deeper (a switch's tabs, a block-style row). Blank lines at its end
+    are not its."""
+    base = _indent(lines[i])
+    last = i
+    for j in range(i + 1, stop):
+        if not lines[j].strip():
+            continue
+        if _indent(lines[j]) <= base:
+            break
+        last = j
+    return last + 1
+
+
+def _open_empty(lines: list[str], i: int) -> None:
+    """A tab's key line `Name: []` made `Name:`, so items can go under it."""
+    body = _strip_comment(lines[i]).rstrip()
+    if body.endswith("[]"):
+        lines[i] = _with_comment(lines[i], body[:-2].rstrip())
+
+
+def _gap(lines: list[str], dash_i: int, before) -> tuple[int, str]:
+    """(the line a new layout item goes in at, its indent) for a `before` gap.
+
+    `k` is above item k, in k's list; `after:k` below item k (below its whole
+    block, a switch's too), still in k's list; `in:k:t` in tab t of the switch
+    at item k — the gap an empty tab has, as it has no item to name; "end"
+    appends to the layout. Two forms for "between", because in a **tabbed**
+    layout the gap below tab A's last item and the gap above tab B's first
+    item are the same place in the item list, but not in the file — tab B's key
+    sits between them. `lines` may change: an empty tab's `[]` goes."""
     items = _item_line_indices(lines, dash_i)
-    return _gap_line(items, before, (items[-1] + 1) if items else (dash_i + 1))
-
-
-def _gap_line(items: list[int], before, end: int) -> int:
-    """Where a `before` gap is, given the item line indices.
-
-    Two forms, because in a **tabbed** layout one number can't name every gap:
-    the gap below tab A's last item and the gap above tab B's first item are
-    the same place in the item list, but not in the file — tab B's key sits
-    between them. `k` means above item k (so in k's tab: the top of tab B);
-    `after:k` means below item k (still in k's tab: the end of tab A)."""
-    if before in ("end", None, ""):
-        return end
-    text = str(before)
+    stop = _section_end(lines, dash_i)
+    text = str(before or "end")
+    if text.startswith("in:"):
+        k, tab = (int(n) for n in text[3:].split(":"))
+        switch = _switch_at(lines, items[k], stop) if 0 <= k < len(items) else None
+        if switch is None or not 0 <= tab < len(switch["tabs"]):
+            raise ConfigEditError("no such tab")
+        found = switch["tabs"][tab]
+        _open_empty(lines, found["key"])
+        content = [j for j in range(found["key"] + 1, found["stop"]) if lines[j].strip()]
+        return (content[-1] + 1 if content else found["key"] + 1), " " * (switch["kcol"] + 2)
     if text.startswith("after:"):
         k = int(text[len("after:"):])
-        return items[k] + 1 if 0 <= k < len(items) else end
-    k = int(text)
-    return items[k] if 0 <= k < len(items) else end
+        if 0 <= k < len(items):
+            return _block_end(lines, items[k], stop), " " * _indent(lines[items[k]])
+    elif text != "end":
+        k = int(text)
+        if 0 <= k < len(items):
+            return items[k], " " * _indent(lines[items[k]])
+    # The end: below the layout's last item, as deep as its shallowest items.
+    if not items:
+        return dash_i + 1, "  "
+    top = min(_indent(lines[i]) for i in items)
+    last = [i for i in items if _indent(lines[i]) == top][-1]
+    return _block_end(lines, last, stop), " " * top
+
+
+def _top_gap(lines: list[str], dash_i: int, at_indent: str) -> None:
+    """A dashboard tab's key goes between the layout's own items, not in a switch."""
+    items = _item_line_indices(lines, dash_i)
+    if items and len(at_indent) > min(_indent(lines[i]) for i in items):
+        raise ConfigEditError("A tab of the dashboard goes between its rows, not in a switch.")
 
 
 def _insert_layout_row(text: str, cid: str, before) -> str:
@@ -870,14 +926,8 @@ def _insert_layout_row(text: str, cid: str, before) -> str:
     above, or "end" to append after the last item."""
     lines = text.split("\n")
     di = _section_i(lines, "layout")
-    rows = _row_line_indices(lines, di)
-    indent = "  "
-    if rows:
-        ln = lines[rows[0]]
-        indent = ln[:len(ln) - len(ln.lstrip())]
-    new_line = f'{indent}- ["@30", "{cid}:1"]'
-    insert_at = _insert_at(lines, di, before)
-    spliced = lines[:insert_at] + [new_line] + lines[insert_at:]
+    insert_at, indent = _gap(lines, di, before)
+    spliced = lines[:insert_at] + [f'{indent}- ["@30", "{cid}:1"]'] + lines[insert_at:]
     return "\n".join(spliced)
 
 
@@ -904,7 +954,7 @@ def _header_line_indices(lines: list[str], dash_i: int) -> list[int]:
         if not s.startswith("- "):
             continue
         rest = s[2:].strip()
-        if rest.startswith("[") or rest in ('"-"', "'-'", "-"):
+        if rest.startswith("[") or rest in ('"-"', "'-'", "-") or _is_switch_line(ln):
             continue
         out.append(i)
     return out
@@ -937,18 +987,10 @@ def insert_layout_item(text: str, kind: str, before) -> str:
     `before` is a layout-item index to insert above, or "end" to append."""
     lines = _open_section(text, "layout").split("\n")
     di = _section_i(lines, "layout")
-    rows = _row_line_indices(lines, di)
-    indent = "  "
-    if rows:
-        ln = lines[rows[0]]
-        indent = ln[:len(ln) - len(ln.lstrip())]
-    if kind == "header":
-        new_line = f"{indent}- New header"
-    elif kind == "separator":
-        new_line = f'{indent}- "-"'
-    else:
+    if kind not in ("header", "separator"):
         raise ConfigEditError(f"unknown layout item {kind!r}")
-    insert_at = _insert_at(lines, di, before)
+    insert_at, indent = _gap(lines, di, before)
+    new_line = f"{indent}- New header" if kind == "header" else f'{indent}- "-"'
     new_text = "\n".join(lines[:insert_at] + [new_line] + lines[insert_at:])
 
     from fireflyer.dashboard import Dashboard
@@ -964,7 +1006,7 @@ def _item_line(lines: list[str], dash_i: int, index: int) -> int:
     if not (0 <= index < len(items)):
         raise ConfigEditError(f"layout item {index} not found")
     li = items[index]
-    if lines[li].lstrip()[2:].lstrip().startswith("["):
+    if lines[li].lstrip()[2:].lstrip().startswith("[") or _is_switch_line(lines[li]):
         raise ConfigEditError("only headers and separators move or delete this way")
     return li
 
@@ -976,11 +1018,11 @@ def move_layout_item(text: str, index: int, before) -> str:
     lines = text.split("\n")
     di = _section_i(lines, "layout")
     src = _item_line(lines, di, index)
-    insert_at = _insert_at(lines, di, before)
+    insert_at, indent = _gap(lines, di, before)
     line = lines.pop(src)
     if insert_at > src:            # removing the source shifted everything below up
         insert_at -= 1
-    lines.insert(insert_at, line)
+    lines.insert(insert_at, indent + line.lstrip())
     result = "\n".join(lines)
 
     from fireflyer.dashboard import Dashboard
@@ -1091,7 +1133,8 @@ def insert_tab(text: str, before, name: str = "New tab") -> str:
         raise ConfigEditError("dashboard is not tabbed yet; add the first tab first")
     base = _dashboard_indent(lines, di)
     key_line = f"{' ' * base}{_yaml_inline_str(name)}:"
-    insert_at = _insert_at(lines, di, before)
+    insert_at, indent = _gap(lines, di, before)
+    _top_gap(lines, di, indent)
     result = "\n".join(lines[:insert_at] + [key_line] + lines[insert_at:])
 
     from fireflyer.dashboard import Dashboard
@@ -1180,7 +1223,8 @@ def move_tab(text: str, index: int, before) -> str:
         # no tab owning them. The editor hides its move button; guard anyway.
         raise ConfigEditError("the first tab can't be moved")
     src = keys[index]
-    insert_at = _insert_at(lines, di, before)
+    insert_at, indent = _gap(lines, di, before)
+    _top_gap(lines, di, indent)
     line = lines.pop(src)
     if insert_at > src:            # removing the source shifted everything below up
         insert_at -= 1
@@ -1232,6 +1276,214 @@ def delete_tab(text: str, index: int) -> str:
 
     Dashboard.from_yaml(result)
     return result
+
+
+# --- switches -----------------------------------------------------------------
+#
+# A switch is a mapping item of a layout list — tab name -> layout list — at
+# any depth: `- Revenue:` holds its first tab's key, the other keys sit under
+# it, one column right of the `-`. The editor names a switch by its item index
+# (its `- Name:` line among the layout's `- ` lines) and a tab by its place.
+# Each edit rebuilds the switch's block from its tabs, re-validated through
+# `Dashboard.from_yaml`.
+
+
+def _switch_at(lines: list[str], i: int, stop: int) -> dict | None:
+    """The switch whose `- Name:` line is `i`: its indent, the column of its
+    keys, where its block ends, and each tab — its key line, key, comment and
+    where its rows stop. None when line `i` is no switch."""
+    if not _is_switch_line(lines[i]):
+        return None
+    m = _KEY_LINE.match(_strip_comment(lines[i]))
+    kcol = len(m.group(1)) + len(m.group(2))
+    end = _block_end(lines, i, stop)
+    keys = [i] + [
+        j for j in range(i + 1, end)
+        if lines[j].strip() and not lines[j].lstrip().startswith(("#", "- "))
+        and _indent(lines[j]) == kcol
+    ]
+    tabs = []
+    for n, k in enumerate(keys):
+        body = _strip_comment(lines[k])
+        key = _KEY_LINE.match(body)
+        at = _comment_at(lines[k])
+        tab_stop = keys[n + 1] if n + 1 < len(keys) else end
+        tabs.append({
+            "key": k, "text": key.group(3), "value": body[key.end():].strip(),
+            "comment": "" if at is None else lines[k][at:].strip(),
+            "stop": tab_stop, "rows": lines[k + 1:tab_stop],
+        })
+    return {"line": i, "indent": len(m.group(1)), "kcol": kcol, "end": end, "tabs": tabs}
+
+
+def _empty(tab: dict) -> bool:
+    """No item: no row under the key, and none written after it (`Pie: []`)."""
+    rows = tab["rows"]
+    return tab.get("value", "") in ("", "[]") and not any(
+        ln.strip() and not ln.lstrip().startswith("#") for ln in rows
+    )
+
+
+def _tab_name(key: str) -> str:
+    return str(yaml.safe_load(key)) if key[:1] in "'\"" else key.strip()
+
+
+def _switch_lines(switch: dict, tabs: list[dict]) -> list[str]:
+    """The block of `switch` with these `tabs`: one tab left, the switch goes and
+    its rows take its place; none, the block goes."""
+    if not tabs:
+        return []
+    if len(tabs) == 1 and switch.get("dissolve"):
+        rows = tabs[0]["rows"]
+        content = [ln for ln in rows if ln.strip()]
+        shift = min(_indent(ln) for ln in content) - switch["indent"] if content else 0
+        return [ln[shift:] if ln.strip() and _indent(ln) >= shift else ln for ln in rows]
+    out = []
+    for n, tab in enumerate(tabs):
+        head = " " * switch["indent"] + "- " if n == 0 else " " * (switch["indent"] + 2)
+        # A tab written on its key's line (`Pie: [["@30", "pie"]]`) keeps it.
+        value = tab.get("value") if tab.get("value") not in (None, "", "[]") else ("[]" if _empty(tab) else "")
+        line = f"{head}{tab['text']}:" + (f" {value}" if value else "")
+        out.append(line + (f"  {tab['comment']}" if tab["comment"] else ""))
+        out += tab["rows"]
+    while out and not out[-1].strip():
+        out.pop()                                  # the gap below stays the list's
+    return out
+
+
+def _edit_switch(text: str, item: int, change) -> str:
+    """Rebuild the switch at layout item `item` with `change(switch, tabs)`'s
+    tabs, and validate."""
+    from fireflyer.dashboard import Dashboard
+
+    lines = text.split("\n")
+    di = _section_i(lines, "layout")
+    items = _item_line_indices(lines, di)
+    switch = _switch_at(lines, items[item], _section_end(lines, di)) if 0 <= item < len(items) else None
+    if switch is None:
+        raise ConfigEditError("no such switch")
+    tabs = change(switch, [dict(tab) for tab in switch["tabs"]])
+    lines[switch["line"]:switch["end"]] = _switch_lines(switch, tabs)
+    result = "\n".join(lines)
+    Dashboard.from_yaml(result)
+    return result
+
+
+def _tab_of(tabs: list[dict], index: int) -> dict:
+    if not 0 <= index < len(tabs):
+        raise ConfigEditError(f"tab {index} not found")
+    return tabs[index]
+
+
+def insert_switch(text: str, before, name: str = "New tab") -> str:
+    """Add a switch at the `before` gap: the items below it, in that list, are
+    its first tab (named `name`; the editor then asks for a real name). At the
+    end of a list the tab is empty."""
+    from fireflyer.dashboard import Dashboard
+
+    lines = _open_section(text, "layout").split("\n")
+    di = _section_i(lines, "layout")
+    at, indent = _gap(lines, di, before)
+    stop = _section_end(lines, di)
+    end = at
+    for j in range(at, stop):
+        if lines[j].strip() and _indent(lines[j]) < len(indent):
+            break                                  # the list ends: a key, or a shallower item
+        if lines[j].strip() and _indent(lines[j]) == len(indent) and not lines[j].lstrip().startswith(("- ", "#")):
+            break                                  # a tab key at the items' column
+        end = j + 1
+    while end > at and not lines[end - 1].strip():
+        end -= 1
+    moved = lines[at:end]
+    head = f"{indent}- {_yaml_inline_str(name)}:" + ("" if moved else " []")
+    block = [head] + ["    " + ln if ln.strip() else ln for ln in moved]
+    result = "\n".join(lines[:at] + block + lines[end:])
+    Dashboard.from_yaml(result)
+    return result
+
+
+def add_switch_tab(text: str, item: int, name: str = "New tab") -> str:
+    """A new, empty tab at the end of the switch at layout item `item`."""
+    def change(switch, tabs):
+        return tabs + [{"text": _yaml_inline_str(name), "comment": "", "rows": []}]
+    return _edit_switch(text, item, change)
+
+
+def set_switch_tab_text(text: str, item: int, index: int, new_name: str) -> str:
+    """Rename tab `index` of the switch at layout item `item`."""
+    new_name = new_name.strip()
+    if not new_name:
+        raise ConfigEditError("tab name cannot be empty")
+
+    def change(switch, tabs):
+        _tab_of(tabs, index)["text"] = _yaml_inline_str(new_name)
+        return tabs
+    return _edit_switch(text, item, change)
+
+
+def reorder_switch_tab(text: str, item: int, index: int, to: int) -> str:
+    """Move tab `index` of a switch, rows and all, to before tab `to` (after the
+    last one when `to` is the tab count)."""
+    def change(switch, tabs):
+        moving = _tab_of(tabs, index)
+        if not 0 <= to <= len(tabs):
+            raise ConfigEditError(f"no tab {to}")
+        order = tabs[:index] + tabs[index + 1:]
+        order.insert(to if to < index else to - 1, moving)
+        for tab in order:                          # blank lines are a gap, not a tab's
+            while tab["rows"] and not tab["rows"][-1].strip():
+                tab["rows"] = tab["rows"][:-1]
+        return order
+    return _edit_switch(text, item, change)
+
+
+def delete_switch_tab(text: str, item: int, index: int) -> str:
+    """Remove tab `index` of a switch: its rows go to the tab before it (the
+    first tab's to the tab after it). A switch with one tab left goes, and its
+    rows take its place."""
+    def change(switch, tabs):
+        _tab_of(tabs, index)
+        switch["dissolve"] = True
+        if len(tabs) > 1:
+            into = tabs[index - 1] if index > 0 else tabs[1]
+            gone = tabs[index]
+            into["rows"] = into["rows"] + gone["rows"] if index > 0 else gone["rows"] + into["rows"]
+            if not _empty({"rows": gone["rows"]}):
+                into["value"] = ""
+        return [tab for n, tab in enumerate(tabs) if n != index] if len(tabs) > 1 else tabs
+    return _edit_switch(text, item, change)
+
+
+def _settle_switches(before: str, after: str) -> str:
+    """After a chart moved or went: a switch's tab that it emptied goes, and a
+    switch left with one tab goes too, its rows in its place. A tab that was
+    empty before (just added) stays."""
+    def shape(text):
+        lines = text.split("\n")
+        try:
+            di = _section_i(lines, "layout")
+        except ConfigEditError:
+            return lines, -1, []
+        stop = _section_end(lines, di)
+        found = [_switch_at(lines, i, stop) for i in range(di + 1, stop)]
+        return lines, di, [s for s in found if s is not None]
+
+    _, _, old = shape(before)
+    lines, di, switches = shape(after)
+    if len(old) != len(switches):
+        return after
+    was_empty = [{_tab_name(t["text"]): _empty(t) for t in s["tabs"]} for s in old]
+    for n in reversed(range(len(switches))):
+        switch = shape("\n".join(lines))[2][n]
+        tabs = [
+            t for t in switch["tabs"]
+            if not (_empty(t) and was_empty[n].get(_tab_name(t["text"])) is False)
+        ]
+        if len(tabs) == len(switch["tabs"]):
+            continue
+        switch["dissolve"] = len(tabs) == 1
+        lines[switch["line"]:switch["end"]] = _switch_lines(switch, tabs)
+    return "\n".join(lines)
 
 
 def _add_to_layout_row(text: str, cid: str, ordinal: int) -> str:
@@ -1286,8 +1538,10 @@ def delete_chart(text: str, cid: str) -> str:
     config = _load(text)
     if cid not in (config.get("charts") or {}):
         raise ConfigEditError(f"unknown chart {cid!r}")
+    before = text
     text = _remove_from_layout(text, cid)
     text = _drop_empty_tabs(text)   # a tab emptied by the delete dissolves
+    text = _settle_switches(before, text)
     text = _remove_chart_block(text, cid)
 
     from fireflyer.dashboard import Dashboard
@@ -1396,19 +1650,19 @@ def _drop_empty_tabs(text: str) -> str:
     return "\n".join(ln for i, ln in enumerate(lines) if i not in drop)
 
 
-def _finalize(text: str) -> str:
-    """Validate the moved layout; drop tabs a move emptied, and if a span was
-    broken, dissolve it and re-check."""
+def _finalize(text: str, before: str) -> str:
+    """Validate the moved layout; drop tabs a move emptied (`before` is the
+    text before it), and if a span was broken, dissolve it and re-check."""
     from fireflyer.dashboard import Dashboard
 
-    text = _drop_empty_tabs(text)
+    text = _settle_switches(before, _drop_empty_tabs(text))
     try:
         Dashboard.from_yaml(text)
         return text
     except DashboardError:
         lines, metas = _dashboard_rows(text)
         _repair(metas)
-        repaired = _drop_empty_tabs(_emit(lines, metas))
+        repaired = _settle_switches(before, _drop_empty_tabs(_emit(lines, metas)))
         Dashboard.from_yaml(repaired)   # re-raise if still invalid
         return repaired
 
@@ -1448,61 +1702,35 @@ def move_placement(text: str, src_cid: str, dst_cid: str, position: str) -> str:
         mi, idx = dst_hits[0]
         metas[mi]["tokens"].insert(idx + off, f"{src_cid}:1")
 
-    return _finalize(_emit(lines, metas))
+    return _finalize(_emit(lines, metas), text)
 
 
 def move_to_new_row(text: str, cid: str, before) -> str:
     """Move `cid` out of its current row(s) into a **new** single-chart row.
-    `before` is a layout-item index to insert the new row above (so it can land
-    around a header/separator), or "end". Removes every occurrence (covers a
-    merged source); an emptied row is dropped."""
+    `before` is a gap (`_gap`: above, below or into an empty tab, so it can land
+    around a header, a separator or in a switch), or "end". Removes every
+    occurrence (covers a merged source); an emptied row is dropped."""
     if not cid:
         return text
     lines = text.split("\n")
     di = _section_i(lines, "layout")
-    start = di + 1
-    end = len(lines)
-    for i in range(start, len(lines)):
-        ln = lines[i]
-        if ln.strip() == "" or ln.lstrip().startswith("#"):
-            continue
-        if len(ln) - len(ln.lstrip()) == 0:   # next top-level key ends the section
-            end = i
-            break
-    body = lines[start:end]
-    row_pos = [j for j, ln in enumerate(body) if _ROW_LINE.match(ln)]
-    # All items (rows, headers, separators), so `before` can target any gap.
-    item_pos = [j for j, ln in enumerate(body) if ln.lstrip().startswith("- ")]
-    indent = "  "
-    if row_pos:
-        ln0 = body[row_pos[0]]
-        indent = ln0[:len(ln0) - len(ln0.lstrip())]
-
-    if not any(_tid(w) == cid for j in row_pos for w in _row_tokens(body[j])[1:]):
+    rows = _row_line_indices(lines, di)
+    if not any(_tid(w) == cid for i in rows for w in _row_tokens(lines[i])[1:]):
         raise ConfigEditError(f"chart {cid!r} not in the layout")
-
     # A lone chart fills its new row, so the width is irrelevant — emit `:1`.
-    new_row = f'{indent}- ["@30", "{cid}:1"]'
-    anchor_j = _gap_line(item_pos, before, len(body))
-
-    new_body = []
-    for j, ln in enumerate(body):
-        if j == anchor_j:
-            new_body.append(new_row)
-        if j in row_pos:
-            toks = _row_tokens(ln)
-            kept = [w for w in toks[1:] if _tid(w) != cid]
-            if kept:
-                r_indent = ln[:len(ln) - len(ln.lstrip())]
-                new_body.append(_rebuild_row(r_indent, toks[0], kept))
-            # else: emptied row -> drop
-        else:
-            new_body.append(ln)
-    if anchor_j >= len(body):
-        new_body.append(new_row)
-
-    result = "\n".join(lines[:start] + new_body + lines[end:])
-    return _finalize(result)
+    at, indent = _gap(lines, di, before)
+    lines.insert(at, f'{indent}- ["@30", "{cid}:1"]')
+    rows = set(_row_line_indices(lines, di)) - {at}
+    out = []
+    for i, ln in enumerate(lines):
+        toks = _row_tokens(ln) if i in rows else []
+        kept = [w for w in toks[1:] if _tid(w) != cid]
+        if len(kept) == len(toks[1:]):
+            out.append(ln)                            # not a row, or cid not in it
+        elif kept:
+            out.append(_with_comment(ln, _rebuild_row(ln[:_indent(ln)], toks[0], kept)))
+        # else: emptied row -> drop
+    return _finalize("\n".join(out), text)
 
 
 def _adjacent_below(lines: list[str], metas: list[dict], mi: int) -> int | None:
@@ -1554,7 +1782,7 @@ def move_span(text: str, src_cid: str, dst_cid: str, position: str) -> str:
         toks = metas[below]["tokens"]
         toks.insert(min(place_at, len(toks)), src_cid)   # bare -> inherits -> spans
 
-    return _finalize(_emit(lines, metas))
+    return _finalize(_emit(lines, metas), text)
 
 
 def merge_down(text: str, cid: str) -> str:
@@ -1576,7 +1804,7 @@ def merge_down(text: str, cid: str) -> str:
     idx = next(i for i, t in enumerate(last) if _tid(t) == cid)
     toks = metas[below]["tokens"]
     toks.insert(min(idx, len(toks)), cid)   # bare -> inherits -> span grows down
-    return _finalize(_emit(lines, metas))
+    return _finalize(_emit(lines, metas), text)
 
 
 def resize_columns(text: str, ordinals: list[int], widths: list[float]) -> str:
@@ -1595,16 +1823,11 @@ def resize_columns(text: str, ordinals: list[int], widths: list[float]) -> str:
     widths = [float(w) for w in widths]
     if not ordinals or not widths:
         return text
-    # Row ordinals are global across tabs, so search flat items *and* every tab's
-    # items — otherwise a column drag on a tabbed dashboard finds no group and
-    # silently no-ops (the widths snap back).
-    dash = Dashboard.from_yaml(text)
-    layout_items = (
-        dash.items if dash.tabs is None else [it for t in dash.tabs for it in t.items]
-    )
+    # Row ordinals are global across tabs and switches, so search every group —
+    # otherwise a column drag in a tab finds no group and silently no-ops (the
+    # widths snap back).
     group = next(
-        (it for it in layout_items
-         if hasattr(it, "placements") and [o for o, _ in it.tracks] == ordinals),
+        (g for g in Dashboard.from_yaml(text).row_groups() if [o for o, _ in g.tracks] == ordinals),
         None,
     )
     if group is None:
@@ -1628,7 +1851,7 @@ def resize_columns(text: str, ordinals: list[int], widths: list[float]) -> str:
                 new_tokens.append(cid)
         metas[ordinal]["tokens"] = new_tokens
 
-    return _finalize(_emit(lines, metas))
+    return _finalize(_emit(lines, metas), text)
 
 
 def add_chart(text: str, form) -> str:
