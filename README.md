@@ -80,6 +80,7 @@ For anyone in a hurry. *"Add a table of orders."* *"Put the pie next to it."* *"
 ## What's inside
 
 - **Five chart types** — table, pie, bar, map (a hex heatmap over OpenStreetMap) and number, each [edited in a form beside a live preview](docs/use-cases.md#edit-a-chart-with-ui).
+- **Layout** — rows, spans, tabs, and [switches](docs/use-cases.md#switch-between-charts): tabs inside the layout that show one of a few charts in one place.
 - **Calcs** — sums, counts, averages and ratios, defined once and shared by every chart. [How →](docs/use-cases.md#create-a-dashboard-with-code)
 - **Filters** — fixed per chart, [click-to-filter across charts](docs/use-cases.md#filter-with-a-cross-filter), [global](docs/use-cases.md#filter-with-a-global-filter), and [per role](docs/use-cases.md#filter-with-a-role) — and by [text](docs/use-cases.md#filter-text), [number](docs/use-cases.md#filter-numbers), [date](docs/use-cases.md#filter-dates), [yes / no](docs/use-cases.md#filter-yes--no) and [list](docs/use-cases.md#filter-a-list) columns.
 - **Datasets** — [upload a CSV](docs/use-cases.md#upload-a-dataset) or [read one from a database](docs/use-cases.md#read-a-dataset-from-a-database), shape its columns with formulas, keep every version and [compare them](docs/use-cases.md#compare-dataset-versions).

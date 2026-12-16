@@ -38,10 +38,26 @@ applyTheme();
 // Which dashboard tab is showing. Threaded to /execute so an edit re-renders
 // the same tab, and re-synced from the rendered hidden input after every swap
 // (the server clamps it, and a dissolve drops back to a flat, tab-less render).
-let activeTab = 0;
+// Null until the first render: then the URL after `#` (the open tabs, by name)
+// chooses it.
+let activeTab = null;
 function syncActiveTab() {
   const inp = outEl.querySelector('#fireflyer-dashboard input[name="active_tab"]');
   activeTab = inp ? (parseInt(inp.value, 10) || 0) : 0;
+}
+// The open tabs, of the dashboard and each switch: the URL after `#`.
+function setOpenTabs(open) {
+  if (location.hash === open || (!open && !location.hash)) return;
+  history.replaceState(history.state, '', location.pathname + location.search + open);
+}
+// The dashboard's one script (`fireflyer/dashboard.js`) comes inline with it,
+// and a script put in with innerHTML does not run: put it in again.
+function runScripts(el) {
+  el.querySelectorAll('script').forEach(old => {
+    const s = document.createElement('script');
+    s.textContent = old.textContent;
+    old.replaceWith(s);
+  });
 }
 
 async function run() {
@@ -55,8 +71,10 @@ async function run() {
     // What the tree tables have open (`t`, written as you open them) likewise.
     const trees = new URLSearchParams(location.search).get('t') || '';
     const asView = currentMode === 'view';
-    const res = await fetch('/execute?active_tab=' + activeTab + '&f=' + encodeURIComponent(state)
+    const tab = activeTab === null ? '' : 'active_tab=' + activeTab + '&';
+    const res = await fetch('/execute?' + tab + 'f=' + encodeURIComponent(state)
       + '&t=' + encodeURIComponent(trees)
+      + '&open=' + encodeURIComponent(location.hash)
       + '&role=' + encodeURIComponent(asView ? viewRole : '')
       + '&user=' + encodeURIComponent(asView ? viewUser : ''), {
       method: 'POST',
@@ -65,7 +83,9 @@ async function run() {
     });
     const data = await res.json();
     outEl.innerHTML = data.html;
+    runScripts(outEl);
     if ('description' in data) setDashDescription(data.description);
+    if ('open' in data) setOpenTabs(data.open);
     // htmx doesn't auto-wire nodes inserted via innerHTML; wire them now.
     if (window.htmx) window.htmx.process(outEl);
     syncActiveTab();
@@ -1178,23 +1198,28 @@ outEl.addEventListener('click', e => {
   // Charts carry data-cid; headers/separators carry data-item-index; tabs carry
   // data-tab-index. The move, edit and delete buttons are shared markup, so
   // branch on which identifier is present.
+  const addSwitchTab = e.target.closest('.fireflyer-switch-add');
+  if (addSwitchTab) { addTabToSwitch(addSwitchTab.dataset.switchItem); return; }
   const move = e.target.closest('.fireflyer-move-btn');
   if (move) {
-    if (move.dataset.cid) enterMove(move.dataset.cid);
+    if (move.dataset.switchTab !== undefined) enterSwitchTabMove(move.dataset.switchItem, move.dataset.switchTab, move.closest('.fireflyer-switch-tab-wrap'));
+    else if (move.dataset.cid) enterMove(move.dataset.cid);
     else if (move.dataset.tabIndex !== undefined) enterTabMove(move.dataset.tabIndex, move.closest('.fireflyer-tab-wrap'));
     else enterItemMove(move.dataset.itemIndex, move.closest('.fireflyer-dashboard-item'));
     return;
   }
   const edit = e.target.closest('.fireflyer-edit-btn');
   if (edit) {
-    if (edit.dataset.cid) openChartEditor(edit.dataset.cid);
+    if (edit.dataset.switchTab !== undefined) startSwitchTabEdit(edit.closest('.fireflyer-switch-tab-wrap').querySelector('.fireflyer-switch-tab'));
+    else if (edit.dataset.cid) openChartEditor(edit.dataset.cid);
     else if (edit.dataset.tabIndex !== undefined) startTabEdit(edit.closest('.fireflyer-tab-wrap').querySelector('.fireflyer-tab-switch'));
     else startHeaderEdit(edit.closest('.fireflyer-dashboard-item').querySelector('.fireflyer-dashboard-header'));
     return;
   }
   const del = e.target.closest('.fireflyer-delete-btn');
   if (del) {
-    if (del.dataset.cid) openDeleteConfirm(del.dataset.cid);
+    if (del.dataset.switchTab !== undefined) openSwitchTabDeleteConfirm(del.dataset.switchItem, del.dataset.switchTab);
+    else if (del.dataset.cid) openDeleteConfirm(del.dataset.cid);
     else if (del.dataset.tabIndex !== undefined) openTabDeleteConfirm(del.dataset.tabIndex);
     else openItemDeleteConfirm(del.dataset.itemIndex, del.closest('.fireflyer-dashboard-item').dataset.kind);
     return;
@@ -1238,6 +1263,7 @@ addMenu.addEventListener('click', e => {
   hideAddMenu();
   if (kind === 'chart') openAddChart('row', before);
   else if (kind === 'tab') insertTab(before);
+  else if (kind === 'switch') insertSwitch(before);
   else insertLayoutItem(kind, before);
 });
 
@@ -1416,6 +1442,92 @@ function openTabDeleteConfirm(index) {
   modalOverlay.classList.add('open');
 }
 
+// --- Switches ---------------------------------------------------------------
+// A switch's gestures, as the dashboard's tabs': its tabs switch by themselves
+// (htmx, that switch only); add, rename, reorder and delete post to the switch
+// config routes and re-run. A switch is named by its layout item
+// (`data-switch-item`), a tab by its place.
+const switchTabEl = (item, index) =>
+  outEl.querySelector('.fireflyer-switch-tab[data-switch-item="' + item + '"][data-switch-tab="' + index + '"]');
+
+// A tab being renamed is text to type in, not a tab to click.
+document.addEventListener('htmx:confirm', e => {
+  if (e.detail.elt.classList && e.detail.elt.classList.contains('editing')) e.preventDefault();
+});
+
+// "Switch" in the between-rows "+" menu: the items below the gap become its
+// first tab, named at once — cancelling undoes the add.
+async function insertSwitch(before) {
+  const prevYaml = codeEl.value;
+  if (!await postTab('/chart/config/switch-insert', { before })) return;
+  await run();
+  startSwitchTabEditForNew(outEl.querySelector('.fireflyer-switch-tab[data-tab-name="New tab"]'), prevYaml);
+}
+async function addTabToSwitch(item) {
+  const prevYaml = codeEl.value;
+  if (!await postTab('/chart/config/switch-tab-add', { item })) return;
+  await run();
+  const tabs = outEl.querySelectorAll('.fireflyer-switch-tab[data-switch-item="' + item + '"]');
+  startSwitchTabEditForNew(tabs[tabs.length - 1], prevYaml);
+}
+function startSwitchTabEdit(el) {
+  if (!el) return;
+  beginInlineEdit(el, el.closest('.fireflyer-switch-tab-wrap'), text => saveSwitchTab(el, text));
+}
+function startSwitchTabEditForNew(el, revertYaml) {
+  if (!el) return;
+  beginInlineEdit(el, el.closest('.fireflyer-switch-tab-wrap'), text => saveSwitchTab(el, text),
+    () => { codeEl.value = revertYaml; run(); });
+}
+function saveSwitchTab(el, name) {
+  postTab('/chart/config/switch-tab-rename', {
+    item: el.dataset.switchItem, index: el.dataset.switchTab, name,
+  }).then(d => { if (d) run(); });
+}
+function openSwitchTabDeleteConfirm(item, index) {
+  editingCid = null;
+  addTarget = null;
+  const el = switchTabEl(item, index);
+  const count = outEl.querySelectorAll('.fireflyer-switch-tab[data-switch-item="' + item + '"]').length;
+  const msg = count <= 2
+    ? 'Delete tab "' + (el ? el.textContent : '') + '"? The switch goes, and its rows stay in its place.'
+    : 'Delete tab "' + (el ? el.textContent : '') + '"? Its charts go to the tab ' + (String(index) === '0' ? 'after' : 'before') + ' it.';
+  modalBox.innerHTML =
+    '<div class="ff-modal-head"><span class="ff-modal-title">Delete tab</span></div>' +
+    '<div class="ff-modal-body"><p class="ff-confirm-text"></p></div>' +
+    '<div class="ff-modal-error" hidden></div>' +
+    '<div class="ff-modal-foot">' +
+    '<button type="button" class="ff-btn ff-cancel">Cancel</button>' +
+    '<button type="button" class="ff-btn ff-danger" data-delete-switch-tab>Delete</button>' +
+    '</div>';
+  modalBox.querySelector('.ff-confirm-text').textContent = msg;
+  const btn = modalBox.querySelector('[data-delete-switch-tab]');
+  btn.dataset.item = item;
+  btn.dataset.index = index;
+  modalOverlay.classList.add('open');
+}
+// During a move, a click on a switch's tab opens it (the move stays, its drop
+// zones drawn again), so a chart can go into another tab.
+async function openSwitchTabInMove(el) {
+  const chart = moveCid;
+  if (chart === null || !window.htmx) return;
+  exitMove();
+  // The zones are drawn from where things are: wait until the tab is in.
+  const settled = new Promise(resolve => {
+    const done = e => {
+      if (!e.target.closest || !e.target.closest('.fireflyer-switch')) return;
+      document.removeEventListener('htmx:afterSettle', done);
+      resolve();
+    };
+    document.addEventListener('htmx:afterSettle', done);
+  });
+  window.htmx.ajax('POST', '/dashboard/switch', {
+    source: el, target: el.closest('.fireflyer-switch'), swap: 'outerHTML',
+  });
+  await settled;
+  enterMove(chart);
+}
+
 // --- Move mode --------------------------------------------------------------
 // Click a chart's "move" button to enter move mode: the picked chart stays lit,
 // every other interaction (resize, edit, add, crossfilter) is turned off, and
@@ -1429,7 +1541,8 @@ function openTabDeleteConfirm(index) {
 let moveCid = null;
 let moveItemIndex = null;
 let moveTabIndex = null;
-const inMove = () => moveCid !== null || moveItemIndex !== null || moveTabIndex !== null;
+let moveSwitchTab = null;         // {item, index}: a switch's tab, to reorder
+const inMove = () => moveCid !== null || moveItemIndex !== null || moveTabIndex !== null || moveSwitchTab !== null;
 const dashboardEl = () => outEl.querySelector('.fireflyer-dashboard');
 const moveDiscard = document.getElementById('ff-move-cancel');
 const outputPane = outEl.closest('.pane');
@@ -1643,6 +1756,22 @@ function addTabZones(dash, index) {
   });
   if (wraps.length !== index + 1) bar.append(tabZone(wraps.length));
 }
+// A switch's tab moves in its own bar only: a zone between its tabs swaps it
+// there, rows and all (/chart/config/switch-tab-reorder).
+function enterSwitchTabMove(item, index, wrapEl) {
+  moveSwitchTab = { item, index: parseInt(index, 10) };
+  const dash = dashboardEl();
+  if (dash) dash.classList.add('ff-move-mode');
+  if (wrapEl) {
+    wrapEl.classList.add('ff-move-source');
+    const wraps = [...wrapEl.parentElement.querySelectorAll(':scope > .fireflyer-switch-tab-wrap')];
+    const at = moveSwitchTab.index;
+    wraps.forEach((wrap, to) => { if (to !== at && to !== at + 1) wrap.before(tabZone(to)); });
+    if (wraps.length !== at + 1) wraps[wraps.length - 1].after(tabZone(wraps.length));
+  }
+  positionMoveDiscard();
+  moveDiscard.hidden = false;
+}
 function tabZone(to) {
   const zone = document.createElement('div');
   zone.className = 'ff-tab-zone';
@@ -1664,6 +1793,7 @@ function exitMove() {
   moveCid = null;
   moveItemIndex = null;
   moveTabIndex = null;
+  moveSwitchTab = null;
 }
 
 // While moving, capture clicks: a blue box commits, anything else cancels — and
@@ -1681,6 +1811,17 @@ outEl.addEventListener('click', e => {
     if (moveCid !== null || moveTabIndex !== null) switchTab(parseInt(tabSwitch.dataset.tabIndex, 10));
     return;
   }
+  if (moveSwitchTab !== null) {
+    const zoneEl = e.target.closest('.ff-tab-zone');
+    if (zoneEl) {
+      const { item, index } = moveSwitchTab;
+      exitMove();
+      postMove('/chart/config/switch-tab-reorder', { item, index, to: zoneEl.dataset.to });
+    }
+    return;
+  }
+  const switchTabNav = e.target.closest('.fireflyer-switch-tab');
+  if (switchTabNav) { openSwitchTabInMove(switchTabNav); return; }
   const strip = e.target.closest('.fireflyer-add-row');
   // Tab move: only a between-row strip is valid — it repositions the tab's
   // boundary there (reordering the tab and reassigning the rows below it).
@@ -1749,11 +1890,17 @@ modalBox.addEventListener('click', async e => {
   const chartBtn = e.target.closest('[data-delete-cid]');
   const itemBtn = e.target.closest('[data-delete-item]');
   const tabBtn = e.target.closest('[data-delete-tab]');
-  if (!chartBtn && !itemBtn && !tabBtn) return;
+  const switchTabBtn = e.target.closest('[data-delete-switch-tab]');
+  if (!chartBtn && !itemBtn && !tabBtn && !switchTabBtn) return;
   const fd = new FormData();
   fd.append('yaml_text', codeEl.value);
   let url;
-  if (chartBtn) { fd.append('cid', chartBtn.dataset.deleteCid); url = '/chart/config/delete'; }
+  if (switchTabBtn) {
+    fd.append('item', switchTabBtn.dataset.item);
+    fd.append('index', switchTabBtn.dataset.index);
+    url = '/chart/config/switch-tab-delete';
+  }
+  else if (chartBtn) { fd.append('cid', chartBtn.dataset.deleteCid); url = '/chart/config/delete'; }
   else if (itemBtn) { fd.append('index', itemBtn.dataset.deleteItem); url = '/chart/config/delete-item'; }
   else { fd.append('index', tabBtn.dataset.deleteTab); url = '/chart/config/tab-delete'; }
   const res = await fetch(url, { method: 'POST', body: fd });

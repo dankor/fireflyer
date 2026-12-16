@@ -1,5 +1,6 @@
 import re
 from html import escape
+from urllib.parse import quote, unquote
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,48 @@ def tree_state_html(tokens: list[str]) -> str:
     return f'<span id="{TREE_STATE_ID}" hx-swap-oob="true">{inputs}</span>'
 
 
+# The open tabs — the dashboard's and each switch's — as the page keeps them:
+# a hidden input, and the URL after `#` (`#Detail#Orders#Pie`, each name
+# encoded). Wrapped so a switch's own response can rewrite it out-of-band.
+OPEN_STATE_ID = "ff-open-state"
+SWITCH_ENDPOINT = "/dashboard/switch"
+
+
+def parse_open(text: str) -> list[str]:
+    """The tab names of an open state, `#Detail#Orders` -> ["Detail", "Orders"]."""
+    return [unquote(part) for part in (text or "").split("#") if part]
+
+
+def open_text(names: list[str]) -> str:
+    return "".join("#" + quote(name, safe="") for name in names)
+
+
+def open_state_html(text: str) -> str:
+    """The page's open tabs as an out-of-band swap, as `tree_state_html`: a
+    click on a switch's tab re-renders that switch only."""
+    value = escape(text, quote=True)
+    return f'<span id="{OPEN_STATE_ID}" hx-swap-oob="true"><input type="hidden" name="open" value="{value}"></span>'
+
+
+def _open_index(names: list[str], tabs: list) -> int:
+    """The tab of `tabs` that `names` opens — the first one it names — else the
+    first tab. A name of another switch's tab does nothing here."""
+    return next((i for i, tab in enumerate(tabs) if tab.name in names), 0)
+
+
+def _with_open(names: list[str], tabs: list, index: int) -> list[str]:
+    """`names` with tab `index` of `tabs` open: the other names of these tabs go;
+    the first tab is open with no name, so a link stays short."""
+    own = {tab.name for tab in tabs}
+    kept = [name for name in names if name not in own]
+    return kept + [tabs[index].name] if index > 0 else kept
+
+
+def _emitters(cf_tokens: list[str]) -> set[str]:
+    """The charts whose clicks filter the page."""
+    return {e for e, _ in filters_mod.by_emitter(cf_tokens) if e != filters_mod.GLOBAL}
+
+
 def set_chart_token(tokens: list[str], token: str) -> list[str]:
     """Apply one `"<chart id>|<view>"` to the token list, replacing any
     previous one for that chart. A bare `"by_day|"` drops the entry. A bar's
@@ -124,6 +167,9 @@ _SKELETON_TEMPLATE = jinja2.Template(
     (_DIR / "skeleton.html").read_text(),
     autoescape=True,
 )
+# The dashboard's one script, inline once in a page as `_CSS` is: it sees when
+# a switch's tabs do not fit, and scrolls them. Charts have no script.
+_JS = (_DIR / "dashboard.js").read_text()
 _CELL_TEMPLATE = jinja2.Template(
     (_DIR / "cell.html").read_text(),
     autoescape=True,
@@ -209,6 +255,16 @@ class _Tab:
     items; its `items` are already grouped `_RowGroup`/`_Header`/`_Separator`."""
     name: str
     items: list
+
+
+@dataclass
+class _Switch:
+    """Tabs inside the layout: a mapping of tab name -> layout list, written as
+    one item of a layout list. Only the open tab shows. `index` is the switch's
+    place among the dashboard's switches, in document order — what the editor
+    and the page's state address it by."""
+    tabs: list[_Tab]
+    index: int = -1
 
 
 @dataclass
@@ -317,6 +373,7 @@ class Dashboard:
         calc_sets = _normal_refs(chart_configs, calc_sets, datasets, inline)
         _validate_calc_refs(chart_configs, calc_sets)
 
+        _check_repeated_tabs(text)
         raw_layout = config["layout"]
         if isinstance(raw_layout, dict):
             tabs = _parse_tabs(raw_layout, chart_configs)
@@ -328,7 +385,6 @@ class Dashboard:
                        tabs=tabs, yaml_source=text, name=name, description=description)
         else:
             items = _parse_layout(raw_layout, chart_configs)
-            items = _group_layout(items)
             _validate_unique_placements(items)
             dash = cls(chart_configs=chart_configs, calc_sets=calc_sets,
                        items=items, yaml_source=text, name=name, description=description)
@@ -425,17 +481,54 @@ class Dashboard:
             return []
         return self._access.get(dataset)
 
-    def _tab_context(self, active_tab: int):
+    def _tab_context(self, active_tab: int, emitters: set[str] = frozenset()):
         """(tabs_meta | None, clamped_active, active_items).
 
-        `tabs_meta` is a list of `{name, index}` for the tab bar, or None for a
-        flat dashboard. `active_items` are the grouped items to render — the
-        active tab's, or the whole flat list."""
+        `tabs_meta` is a list of `{name, index, flagged}` for the tab bar, or
+        None for a flat dashboard; a tab is `flagged` when a chart in it, not
+        on the screen, filters the page. `active_items` are the grouped items to
+        render — the active tab's, or the whole flat list."""
         if self.tabs is None:
             return None, 0, self.items
         active = active_tab if 0 <= active_tab < len(self.tabs) else 0
-        meta = [{"name": t.name, "index": i} for i, t in enumerate(self.tabs)]
+        meta = [
+            {"name": t.name, "index": i, "flagged": i != active and bool(_chart_ids(t.items) & emitters)}
+            for i, t in enumerate(self.tabs)
+        ]
         return meta, active, self.tabs[active].items
+
+    def open_state(self, active_tab: int | None, open: str = "") -> tuple[int, str]:
+        """(the dashboard's open tab, the page's open state). A click on a tab
+        of the dashboard gives `active_tab`; a first render — a link — gives
+        None, and the state's names choose it."""
+        names = parse_open(open)
+        if self.tabs is None:
+            return 0, open_text(names)
+        active = _open_index(names, self.tabs) if active_tab is None else active_tab
+        active = active if 0 <= active < len(self.tabs) else 0
+        return active, open_text(_with_open(names, self.tabs, active))
+
+    def switch_tab(self, open: str, switch: int, tab: int) -> str:
+        """The page's open state after a click on tab `tab` of switch `switch`."""
+        found = self._switch(switch)
+        if found is None or not 0 <= tab < len(found.tabs):
+            return open
+        return open_text(_with_open(parse_open(open), found.tabs, tab))
+
+    def _switch(self, index: int) -> "_Switch | None":
+        stack = list(self.items) if self.tabs is None else [i for t in self.tabs for i in t.items]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, _Switch):
+                if item.index == index:
+                    return item
+                stack += [i for t in item.tabs for i in t.items]
+        return None
+
+    def row_groups(self) -> list:
+        """Every row group, in every tab and switch, in document order."""
+        tabs = [self.items] if self.tabs is None else [t.items for t in self.tabs]
+        return [group for items in tabs for group in _row_groups(items)]
 
     def to_html(
         self,
@@ -445,13 +538,19 @@ class Dashboard:
         grain_tokens: list[str] | None = None,
         tree_tokens: list[str] | None = None,
     ) -> str:
+        """The whole dashboard in one page, every chart drawn — no server, so
+        a switch shows its first tab and its tabs do nothing."""
         cf_tokens = list(cf_tokens or [])
         grain_tokens = list(grain_tokens or [])
         tree_tokens = list(tree_tokens or [])
-        tabs_meta, active_tab, items = self._tab_context(active_tab)
-        rendered = [self._render_item(item, cf_tokens, grain_tokens, tree_tokens) for item in items]
+        emitters = _emitters(cf_tokens)
+        tabs_meta, active_tab, items = self._tab_context(active_tab, emitters)
+        rendered = [
+            self._render_item(item, cf_tokens, grain_tokens, tree_tokens, emitters) for item in items
+        ]
         return _TEMPLATE.render(
             css=_CSS,
+            js=_JS,
             items=rendered,
             tabs=tabs_meta,
             active_tab=active_tab,
@@ -466,13 +565,15 @@ class Dashboard:
         self,
         cf_tokens: list[str] | None = None,
         editing: bool = False,
-        active_tab: int = 0,
+        active_tab: int | None = 0,
         theme: str | None = None,
         grain_tokens: list[str] | None = None,
         open_filter: str = "",
         role: str = "",
         user: str = "",
         tree_tokens: list[str] | None = None,
+        open: str = "",
+        only_switch: int | None = None,
     ) -> str:
         """Layout-only render: cells are placeholders that hx-trigger on load.
 
@@ -485,10 +586,13 @@ class Dashboard:
         of every row track so the user can resize rows; the deployable render
         leaves it off, so handles never ship outside the editor.
 
-        When the dashboard is tabbed only the active tab's items are emitted
-        (htmx lazy-loads a tab's charts on switch), but the header/item counters
-        advance across **all** tabs so the emitted `before`/`index` values stay
-        document-global — matching how `config_edit` scans the YAML.
+        Only the open tab is emitted — of the dashboard and of each switch
+        (htmx lazy-loads a tab's charts on switch) — but the header/item
+        counters advance across **all** tabs so the emitted `before`/`index`
+        values stay document-global, matching how `config_edit` scans the YAML.
+        `active_tab` None (a first render, a link) opens the dashboard's tab
+        that `open` names. `only_switch` renders that one switch alone: a click
+        on one of its tabs.
 
         `open_filter` names the chart whose filter panel was just used (its +
         or a row's ✕). The whole dashboard re-renders on a filter change, which
@@ -502,48 +606,34 @@ class Dashboard:
         """
         cf_tokens = list(cf_tokens or [])
         grain_tokens = list(grain_tokens or [])
-        tabs_meta, active_tab, _ = self._tab_context(active_tab)
-        # Number headers in document order so the editor can double-click one to
-        # rename it and the server can find the matching header line. `before` is
-        # each item's index in the full layout-item list (rows + headers +
-        # separators), so the add-row strips can target any gap — including around
-        # a header/separator. A row group spans several yaml rows, so it advances
-        # the counter by its track count.
-        items = []
-        header_i = 0
-        item_i = 0
-        end_before = "end"
-        tab_iter = (
-            [(0, self.items)] if self.tabs is None
-            else [(i, t.items) for i, t in enumerate(self.tabs)]
-        )
-        for ti, tab_items in tab_iter:
-            for item in tab_items:
-                rendered = self._render_skeleton_item(item)
-                rendered["before"] = item_i
-                if rendered["kind"] == "header":
-                    rendered["index"] = header_i
-                    header_i += 1
-                    item_i += 1
-                elif rendered["kind"] == "separator":
-                    item_i += 1
-                else:  # row group — one yaml item per track
-                    item_i += len(item.tracks)
-                if self.tabs is None or ti == active_tab:
-                    items.append(rendered)
-            if self.tabs is not None and ti == active_tab:
-                # The active tab's trailing "+" strip appends below its last
-                # item — `after:<that item>`, not the next item's index: that
-                # names the top of the *next* tab, below its key, and the new
-                # row would land there (see config_edit._gap_line). The last
-                # tab just appends ("end").
-                end_before = f"after:{item_i - 1}" if ti < len(self.tabs) - 1 else "end"
+        emitters = _emitters(cf_tokens)
+        active_tab, open = self.open_state(active_tab, open)
+        tabs_meta, active_tab, _ = self._tab_context(active_tab, emitters)
+        walk = _SkeletonWalk(self, parse_open(open), emitters)
+        if self.tabs is None:
+            items, _ = walk.items(self.items, show=True)
+            end_before = "end"
+        else:
+            for ti, tab in enumerate(self.tabs):
+                shown, last = walk.items(tab.items, show=ti == active_tab)
+                if ti == active_tab:
+                    items = shown
+                    # The active tab's trailing "+" strip appends below its last
+                    # item — `after:<that item>`, not the next item's index:
+                    # that names the top of the *next* tab, below its key, and
+                    # the new row would land there (see config_edit._gap_line).
+                    # The last tab just appends ("end").
+                    end_before = f"after:{last}" if ti < len(self.tabs) - 1 else "end"
+        switch = None if only_switch is None else _find_switch(items, only_switch)
         return _SKELETON_TEMPLATE.render(
             css=_CSS,
+            js=_JS,
             items=items,
+            only_switch=switch,
             tabs=tabs_meta,
             active_tab=active_tab,
             end_before=end_before,
+            open=open,
             yaml_source=self.yaml_source,
             cf_tokens=cf_tokens,
             grain_tokens=grain_tokens,
@@ -552,6 +642,7 @@ class Dashboard:
             open_filter=open_filter,
             role=role,
             user=user,
+            switch_endpoint=SWITCH_ENDPOINT,
             ff_theme=_normalize_theme(theme),
         )
 
@@ -591,6 +682,7 @@ class Dashboard:
             row=row,
             editing=editing,
             cid=cid,
+            filtering=cid in _emitters(cf_tokens),
         )
 
     def _repr_html_(self) -> str:
@@ -599,11 +691,26 @@ class Dashboard:
     def __str__(self) -> str:
         return self.to_html()
 
-    def _render_item(self, item, cf_tokens: list[str], grain_tokens: list[str], tree_tokens=()) -> dict:
+    def _render_item(self, item, cf_tokens: list[str], grain_tokens: list[str], tree_tokens=(),
+                     emitters: set[str] = frozenset()) -> dict:
         if isinstance(item, _Header):
             return {"kind": "header", "text": item.text}
         if isinstance(item, _Separator):
             return {"kind": "separator"}
+        if isinstance(item, _Switch):
+            return {
+                "kind": "switch",
+                "index": item.index,
+                "tabs": [
+                    {"name": tab.name, "index": i, "open": i == 0,
+                     "flagged": i > 0 and bool(_chart_ids(tab.items) & emitters)}
+                    for i, tab in enumerate(item.tabs)
+                ],
+                "items": [
+                    self._render_item(sub, cf_tokens, grain_tokens, tree_tokens, emitters)
+                    for sub in item.tabs[0].items
+                ],
+            }
         # _RowGroup
         return {
             "kind": "row",
@@ -613,6 +720,7 @@ class Dashboard:
                 {
                     "grid_column": p.grid_column,
                     "grid_row": p.grid_row,
+                    "filtering": p.chart_id in emitters,
                     **self._render_chart(
                         p.chart_id, cf_tokens, grain_tokens,
                         col=p.grid_column, row=p.grid_row,
@@ -623,7 +731,7 @@ class Dashboard:
             ],
         }
 
-    def _render_skeleton_item(self, item) -> dict:
+    def _render_skeleton_item(self, item, emitters: set[str] = frozenset()) -> dict:
         if isinstance(item, _Header):
             return {"kind": "header", "text": item.text}
         if isinstance(item, _Separator):
@@ -637,6 +745,7 @@ class Dashboard:
                     "cid": p.chart_id,
                     "grid_column": p.grid_column,
                     "grid_row": p.grid_row,
+                    "filtering": p.chart_id in emitters,
                 }
                 for p in item.placements
             ],
@@ -1046,6 +1155,69 @@ def _column_types_of(dataset: str, resolve, calcs) -> dict[str, str] | None:
     return {name: column_type(dtype) for name, dtype in schema.items()}
 
 
+class _SkeletonWalk:
+    """The skeleton's items, numbered as `config_edit` counts the YAML's lines:
+    every item (a header, a separator, each row of a group, a switch) is one in
+    document order, the hidden tabs too, so a "+" strip's `before` names the
+    right gap. Only what `show` asks for is emitted."""
+
+    def __init__(self, dash: "Dashboard", open_names: list[str], emitters: set[str]):
+        self.dash = dash
+        self.open_names = open_names
+        self.emitters = emitters
+        self.item = 0
+        self.header = 0
+
+    def items(self, items: list, show: bool) -> tuple[list[dict], int | None]:
+        """(the rendered items, the number of the last one — None for none)."""
+        out, last = [], None
+        for item in items:
+            before = self.item
+            if isinstance(item, _Switch):
+                self.item += 1
+                rendered = self._switch(item, before, show)
+                last = before                  # `after:` a switch: below its whole block
+            else:
+                rendered = self.dash._render_skeleton_item(item, self.emitters)
+                if rendered["kind"] == "header":
+                    rendered["index"] = self.header
+                    self.header += 1
+                self.item += len(item.tracks) if rendered["kind"] == "row" else 1
+                last = self.item - 1           # a group's last row
+            rendered["before"] = before
+            if show:
+                out.append(rendered)
+        return out, last
+
+    def _switch(self, switch: _Switch, before: int, show: bool) -> dict:
+        opened = _open_index(self.open_names, switch.tabs)
+        tabs, body, end_before = [], [], ""
+        for ti, tab in enumerate(switch.tabs):
+            shown, last = self.items(tab.items, show and ti == opened)
+            if ti == opened:
+                body = shown
+                # Below the tab's last item; an empty tab is named by its place.
+                end_before = f"after:{last}" if last is not None else f"in:{before}:{ti}"
+            tabs.append({
+                "name": tab.name, "index": ti, "open": ti == opened,
+                "flagged": ti != opened and bool(_chart_ids(tab.items) & self.emitters),
+            })
+        return {"kind": "switch", "index": switch.index, "tabs": tabs, "items": body,
+                "end_before": end_before}
+
+
+def _find_switch(items: list[dict], index: int) -> dict | None:
+    """The rendered switch `index` among `items`, at any depth."""
+    for item in items:
+        if item["kind"] == "switch":
+            if item["index"] == index:
+                return item
+            found = _find_switch(item["items"], index)
+            if found is not None:
+                return found
+    return None
+
+
 def _group_layout(items: list) -> list:
     """Group consecutive rows linked by a bare-inherit span into `_RowGroup`s.
 
@@ -1168,15 +1340,29 @@ def _finish_group(rows: list, placements: list[dict], total: float) -> _RowGroup
     )
 
 
+def _row_groups(items: list):
+    """Every `_RowGroup` in `items`, in document order — in every tab of every
+    switch too."""
+    for item in items:
+        if isinstance(item, _RowGroup):
+            yield item
+        elif isinstance(item, _Switch):
+            for tab in item.tabs:
+                yield from _row_groups(tab.items)
+
+
+def _chart_ids(items: list) -> set[str]:
+    return {p.chart_id for group in _row_groups(items) for p in group.placements}
+
+
 def _validate_unique_placements(items: list) -> None:
     """A chart id must resolve to exactly one placement (a span is one
     placement). Any other repeat — an explicit-width repeat, or a non-contiguous
-    one — leaves two placements and errors here."""
+    one, or in two tabs — leaves two placements and errors here."""
     counts: dict[str, int] = {}
-    for item in items:
-        if isinstance(item, _RowGroup):
-            for p in item.placements:
-                counts[p.chart_id] = counts.get(p.chart_id, 0) + 1
+    for item in _row_groups(items):
+        for p in item.placements:
+            counts[p.chart_id] = counts.get(p.chart_id, 0) + 1
     dups = sorted(cid for cid, n in counts.items() if n > 1)
     if dups:
         raise DashboardError(
@@ -1474,34 +1660,75 @@ def _parse_tabs(raw: dict, chart_configs: dict[str, _ChartConfig]) -> list[_Tab]
     if not raw:
         raise DashboardError("`dashboard` mapping must have at least one tab")
     tabs: list[_Tab] = []
-    ordinal = 0
+    count = {"row": 0, "switch": 0}
     for name, layout in raw.items():
         if not isinstance(layout, list) or not layout:
             raise DashboardError(
                 f"tab {str(name)!r}: must contain at least one layout item"
             )
-        items = _parse_layout(layout, chart_configs, start_ordinal=ordinal)
-        ordinal += sum(1 for it in items if isinstance(it, _Row))
-        tabs.append(_Tab(name=str(name), items=_group_layout(items)))
+        tabs.append(_Tab(name=str(name), items=_parse_layout(layout, chart_configs, count)))
     return tabs
 
 
-def _parse_layout(
-    raw, chart_configs: dict[str, _ChartConfig], start_ordinal: int = 0
-) -> list:
+def _parse_layout(raw, chart_configs: dict[str, _ChartConfig], count: dict | None = None) -> list:
+    """A layout list, its rows grouped (`_group_layout`). Rows and switches are
+    numbered in document order — through every tab and switch, `count` carries
+    the numbers on — so the editor can find the matching line in the YAML: the
+    Nth `@<height>` token is row N, the Nth mapping item is switch N."""
     if not isinstance(raw, list):
         raise DashboardError("`dashboard` must be a list of layout items")
-    items = [_parse_item(item, i, chart_configs) for i, item in enumerate(raw)]
-    # Number rows by document order so the editor can map a resize handle back
-    # to the matching `@<height>` token (the Nth height token in the YAML).
-    # `start_ordinal` continues the count across tabs so a lower tab's rows keep
-    # unique, document-order ordinals.
-    ordinal = start_ordinal
-    for item in items:
+    count = count if count is not None else {"row": 0, "switch": 0}
+    items = []
+    for i, entry in enumerate(raw):
+        if isinstance(entry, dict):
+            items.append(_parse_switch(entry, i, chart_configs, count))
+            continue
+        item = _parse_item(entry, i, chart_configs)
         if isinstance(item, _Row):
-            item.ordinal = ordinal
-            ordinal += 1
-    return items
+            item.ordinal = count["row"]
+            count["row"] += 1
+        items.append(item)
+    return _group_layout(items)
+
+
+def _parse_switch(raw: dict, index: int, chart_configs: dict[str, _ChartConfig], count: dict) -> _Switch:
+    """A mapping item of a layout list: tab name -> layout list. A tab may be
+    empty (`Pie: []`): the editor adds a tab that way, then a chart into it."""
+    if not raw:
+        raise DashboardError(f"layout item #{index}: a switch needs at least one tab")
+    switch = _Switch(tabs=[], index=count["switch"])
+    count["switch"] += 1
+    for name, layout in raw.items():
+        layout = [] if layout is None else layout
+        if not isinstance(layout, list):
+            raise DashboardError(f"tab {str(name)!r}: must be a list of layout items")
+        switch.tabs.append(_Tab(name=str(name), items=_parse_layout(layout, chart_configs, count)))
+    return switch
+
+
+def _check_repeated_tabs(text: str) -> None:
+    """A tab name twice in one mapping of `layout:` — the dashboard's tabs or a
+    switch's — fails. YAML would keep the last one and drop the first one's
+    rows with no word."""
+    try:
+        root = yaml.compose(text)
+    except yaml.YAMLError:
+        return                                 # `safe_load` has already said why
+    layout = next(
+        (value for key, value in getattr(root, "value", []) if getattr(key, "value", None) == "layout"),
+        None,
+    )
+    stack = [layout] if layout is not None else []
+    while stack:
+        node = stack.pop()
+        if isinstance(node, yaml.MappingNode):
+            names = [key.value for key, _ in node.value]
+            repeated = next((n for n in names if names.count(n) > 1), None)
+            if repeated is not None:
+                raise DashboardError(f"layout: the tab {repeated!r} is there more than once")
+            stack += [value for _, value in node.value]
+        elif isinstance(node, yaml.SequenceNode):
+            stack += node.value
 
 
 def _parse_item(raw, index: int, chart_configs: dict[str, _ChartConfig]):

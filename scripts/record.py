@@ -744,6 +744,45 @@ def same_name(clip: Clip) -> None:
     clip.hold(2.6)                                          # the other
 
 
+def switch(clip: Clip) -> None:
+    """docs/use-cases.md → "Switch between charts" (local paths mode, the `demo`
+    path's "Orders overview", its Breakdowns tab): the switch's tabs, a click
+    on the pie that colours its tab once another tab is open, then in edit mode
+    a new tab and a chart moved into it, and the YAML. Nothing is saved, so the
+    file in git is untouched."""
+    page = clip.page
+    clip.goto("/d/demo/orders-overview#Breakdowns")
+    clip.hold(1.0)
+    clip.click(".fireflyer-switch-tab[data-tab-name=Statuses]", settle=1.2)
+    clip.click(".fireflyer-switch-tab[data-tab-name=Channels]", settle=1.0)
+    clip.click(".fireflyer-pie path[data-i='1']", settle=1.4)         # a cross-filter
+    clip.click(".fireflyer-switch-tab[data-tab-name=Statuses]", settle=1.6)  # Channels is coloured
+
+    clip.click("#ff-modes button[data-mode=edit]", settle=0.4)
+    clip.click(".fireflyer-switch-add", settle=0.6)                   # a new tab, named at once
+    clip.type("Traffic")
+    clip.press("Enter", settle=1.0)
+    cell = ".fireflyer-dashboard-cell[data-cid=sessions]"
+    page.evaluate("document.querySelector('.pane-body').scrollTo({top: 400, behavior: 'smooth'})")
+    clip.hold(0.6)                                                    # down to the sessions chart
+    clip.move(cell)
+    clip.hold(0.2)
+    clip.move(f"{cell} .fireflyer-move-btn")
+    page.mouse.click(*clip.at)
+    clip.hold(0.4)
+    page.evaluate("document.querySelector('.pane-body').scrollTo({top: 0, behavior: 'smooth'})")
+    clip.hold(0.6)                                                    # up to the tabs
+    clip.tap(".fireflyer-switch-tab[data-tab-name=Traffic]", settle=1.0)   # the move stays
+    clip.click(".fireflyer-switch-body .fireflyer-add-row", settle=1.6)
+    clip.click("#ff-modes button[data-mode=code]", settle=0.4)
+    page.evaluate("""() => {
+        const view = document.getElementById('code').cmView;
+        const at = view.state.doc.toString().indexOf('  Breakdowns:');
+        view.scrollDOM.scrollTop = view.lineBlockAt(at).top - 8;
+    }""")
+    clip.hold(2.6)
+
+
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
@@ -751,7 +790,7 @@ SCENES = {
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
     "filter-level": filter_level, "tree": tree, "filter-tree": filter_tree,
-    "same-name": same_name,
+    "same-name": same_name, "switch": switch,
 }
 
 

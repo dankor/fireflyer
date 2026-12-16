@@ -310,6 +310,171 @@
    the specificity of the 90px rule above and wins on source order. */
 .fireflyer-tab-wrap .fireflyer-tab-tools-first { width: 60px; }
 
+/* A tab — of the dashboard or of a switch — that holds a chart, not on the
+   screen, whose click filters the page: a light tint, so the filter has a
+   place to come from. */
+.fireflyer-tab.is-flagged,
+.fireflyer-switch-tab.is-flagged,
+.fireflyer-switch-pick.is-flagged {
+  background: color-mix(in srgb, var(--ff-accent) 12%, transparent);
+}
+.fireflyer-switch-tab.is-flagged:hover,
+.fireflyer-tab.is-flagged:hover {
+  background: color-mix(in srgb, var(--ff-accent) 20%, transparent);
+}
+/* The chart a kept click came from: a thin accent line along its top. */
+.fireflyer-dashboard-cell.is-filtering::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--ff-accent);
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* A switch: tabs inside the layout (a mapping item of a layout list). A
+   smaller copy of the dashboard's tab bar, not sticky; only the open tab's
+   items render, and a click on a tab re-renders that switch alone. */
+.fireflyer-switch { margin: 0 0 12px 0; }
+.fireflyer-switch-bar {
+  position: relative;
+  z-index: 7;                  /* a tab's tools, under it, above the "+" strips */
+  display: flex;
+  align-items: flex-end;
+  margin: 0 0 10px 0;
+  border-bottom: 1px solid var(--ff-border);
+}
+.fireflyer-switch-tabs {
+  position: relative;          /* the open tab's offsetLeft, for dashboard.js */
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;       /* scrolled by < >, the wheel or a touchpad */
+}
+.fireflyer-switch-tabs::-webkit-scrollbar { display: none; }
+.fireflyer-switch-tab {
+  appearance: none;
+  flex: 0 0 auto;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ff-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 10px 5px;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+.fireflyer-switch-tab:hover { color: var(--ff-ink); background: var(--ff-subtle); }
+.fireflyer-switch-tab.is-active {
+  color: var(--ff-accent);
+  border-bottom-color: var(--ff-accent);
+}
+/* < > and "…" show only when the tabs do not fit (dashboard.js marks the bar). */
+.fireflyer-switch-step,
+.fireflyer-switch-more { display: none; }
+.fireflyer-switch-bar.is-overflow .fireflyer-switch-step,
+.fireflyer-switch-bar.is-overflow .fireflyer-switch-more { display: block; }
+.fireflyer-switch-step,
+.fireflyer-switch-more > summary {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ff-muted);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  padding: 5px 7px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+.fireflyer-switch-more > summary::-webkit-details-marker { display: none; }
+.fireflyer-switch-step:hover,
+.fireflyer-switch-more > summary:hover { color: var(--ff-ink); background: var(--ff-subtle); }
+.fireflyer-switch-more { position: relative; }
+.fireflyer-switch-menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--ff-panel);
+  border: 1px solid var(--ff-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px var(--ff-shadow-strong);
+}
+.fireflyer-switch-pick {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ff-ink);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fireflyer-switch-pick:hover { background: var(--ff-subtle); }
+.fireflyer-switch-pick.is-active { color: var(--ff-accent); }
+/* Editor-only: a switch's tab tools (move / rename / delete), its + for a new
+   tab, and the inline rename — as the dashboard's tabs have. */
+.fireflyer-switch-tab-wrap { position: relative; flex: 0 0 auto; }
+.fireflyer-switch-tab-wrap .fireflyer-tab-tools {
+  left: 50%;
+  right: auto;
+  top: 100%;
+  bottom: auto;
+  width: 90px;
+  height: 26px;
+  transform: translate(-50%, -2px);
+}
+.fireflyer-switch-tab-wrap:hover .fireflyer-tab-tools,
+.fireflyer-switch-tab-wrap .fireflyer-tab-tools:focus-within {
+  opacity: 1;
+  transform: translate(-50%, 2px);
+  pointer-events: auto;
+}
+.fireflyer-switch-tab.editing {
+  outline: 2px solid var(--ff-accent);
+  outline-offset: 2px;
+  cursor: text;
+}
+.fireflyer-switch-tab-wrap.ff-move-source .fireflyer-switch-tab {
+  outline: 2px solid var(--ff-accent);
+  outline-offset: -2px;
+}
+.fireflyer-switch-add {
+  appearance: none;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--ff-faint);
+  font: inherit;
+  font-size: 15px;
+  padding: 4px 8px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.fireflyer-switch-add:hover { color: var(--ff-accent); background: var(--ff-subtle); }
+
 .fireflyer-dashboard-row {
   display: grid;
   gap: 12px;

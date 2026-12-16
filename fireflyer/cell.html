@@ -1,4 +1,4 @@
-<div class="fireflyer-dashboard-cell" style="grid-column: {{ col }}; grid-row: {{ row }};"{% if editing %} data-cid="{{ cid }}"{% endif %}>
+<div class="fireflyer-dashboard-cell{% if filtering %} is-filtering{% endif %}" style="grid-column: {{ col }}; grid-row: {{ row }};"{% if editing %} data-cid="{{ cid }}"{% endif %}>
   {%- if editing %}
   <div class="fireflyer-chart-tools">
     <button type="button" class="fireflyer-move-btn" data-cid="{{ cid }}" title="Move chart" aria-label="Move {{ cid }}">

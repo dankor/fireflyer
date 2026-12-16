@@ -217,6 +217,7 @@ Each item is one of:
 - Row: a YAML array like `["@40", "orders:3", "status:2"]`. The first element is the row height `"@<units>"` (1 unit = 8px). The rest are widget tokens `"<chart_id>"` or `"<chart_id>:<width>"` — the width is optional.
 - Header: a plain string, e.g. `Overview` — a full-width section title.
 - Separator: the string `"-"` — a horizontal divider.
+- Switch: a MAPPING of tab name → layout list — tabs inside the layout (see **Switches**).
 
 Rules (these are validated; broken layouts are rejected):
 - Widths are proportions and OPTIONAL — a bare `orders` means `orders:1`. `a:1 b:4` is the same 20/80 split as `a:20 b:80`; `a b c` makes three equal columns. Any positive numbers work — there is no sum-to-100 requirement.
@@ -237,6 +238,21 @@ layout:
 ```
 
 Use this whenever the user asks for tabs or pages; a header (a plain string item) is a title inside one page, NOT a tab. Each tab needs at least one item; a chart id may appear in only one tab, and a span can't cross from one tab into the next. A flat list means no tabs.
+
+## Switches
+
+An item of a layout list may be a MAPPING of tab name → layout list: a **switch**, tabs inside the layout. It is full width; only its open tab shows (the first, at the start). A tab holds rows, headers, separators and other switches; it may be empty (`Name: []`). Write one mapping with a key for each tab — two items `- A:` and `- B:` are two switches:
+
+```yaml
+layout:
+  - ["@20", "total"]
+  - Revenue:
+      - ["@40", "revenue_bar:3", "revenue_table:2"]
+    Orders:
+      - ["@40", "orders_bar"]
+```
+
+Use a switch when the user wants to switch between charts in one place (two views of one value, or related values). A tab name is there once in its switch; a chart id is in one place only, and a span can't cross into a tab.
 
 # Editing rules
 

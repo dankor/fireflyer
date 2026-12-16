@@ -23,6 +23,7 @@ column of every type to filter.
   - [Arrange the layout with UI](#arrange-the-layout-with-ui)
   - [Arrange the layout with code](#arrange-the-layout-with-code)
   - [Arrange the layout with AI](#arrange-the-layout-with-ai)
+  - [Switch between charts](#switch-between-charts)
   - [Compare versions](#compare-versions)
 - [Filters](#filters)
   - [Filter with a built-in filter](#filter-with-a-built-in-filter)
@@ -147,6 +148,35 @@ Say how it should look in **chat** mode — which charts go together, which is
 wider, what goes in which tab — and the assistant rewrites the layout.
 
 ![Asking the assistant to rearrange the layout](../media/layout-ai.webp)
+
+### Switch between charts
+
+A **switch** shows one of a few charts in one place: two views of one value,
+or related values. It is tabs inside the layout. Only the open tab shows, and
+the open tabs stay in the link after `#`.
+
+In **edit** mode, pick **Switch** in the **+** menu between rows. The rows
+below the **+** become its first tab. The **+** at the end of its tabs adds a
+tab, and the tools under a tab rename, move or delete it. To move a chart into
+a tab, click the chart's move button, click the tab, and then click a blue
+zone in it.
+
+In **code** mode, write the tabs as a mapping item of the layout list:
+
+```yaml
+layout:
+  - ["@20", "total"]
+  - Channels:
+      - ["@42", "top_channels:55", "channel_pie:45"]
+    Statuses:
+      - ["@36", "by_status:60", "totals:40"]
+```
+
+A tab can hold rows, headers and other switches. If a click in a chart that
+you cannot see filters the page, its tab is coloured. The chart has a thin
+line at its top.
+
+![Switching tabs, a filtered tab, and a chart moved into a new tab](../media/switch.webp)
 
 ### Compare versions
 
