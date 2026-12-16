@@ -20,6 +20,10 @@ column of a dictionary's ids, an id the dictionary doesn't have is one of them
 (see `dictionaries.py`). In a form or a click token, where everything is text,
 null travels as `NULL` (`key_of`).
 
+A chart reads a dictionary's item as its **key**: the name, `KEY_SEP`, the id
+(`Sales\ue0007`), so two items with one name are two groups. `label_of` shows
+the name only, and `id_of` gives the id for a tooltip.
+
 On a **list** column (text read by `to_list()`) `in` means the list **contains**
 one of the values, `ni` that it contains none of them — an empty list contains
 none, and so does a missing one; `between` means nothing there. A `null` value
@@ -41,6 +45,11 @@ OPS = ("in", "ni", "between")
 # How a null value travels where everything is text: a form's checkbox, a click
 # token. `normalize` and the token reader turn it back into None.
 NULL = "\u2205"
+# Between the name and the id of a dictionary's item, in the key a chart
+# reads (`dictionaries.py`): no name or id holds it (`dictionaries.check`). A
+# private-use character, not a control one: a click carries the key in JSON
+# (`hx-vals`), which refuses control characters.
+KEY_SEP = "\ue000"
 # What a chart shows for the group of rows with no value.
 UNKNOWN = "Unknown"
 # `between` is a range, so it needs exactly a low and a high bound.
@@ -54,8 +63,25 @@ def key_of(value) -> str:
 
 
 def label_of(key: str) -> tuple[str, bool]:
-    """`(text, is_unknown)` a chart shows for the group `key`."""
-    return (UNKNOWN, True) if key == NULL else (key, False)
+    """`(text, is_unknown)` a chart shows for the group `key` — a
+    dictionary's item by its name only."""
+    return (UNKNOWN, True) if key == NULL else (str(key).partition(KEY_SEP)[0], False)
+
+
+def id_of(key) -> str:
+    """The id of a dictionary's item in the group `key`, for a tooltip; ""
+    for any other value."""
+    return "" if key is None else str(key).partition(KEY_SEP)[2]
+
+
+def text_of(value):
+    """`value` as a person reads it: a dictionary's item by its name — a
+    list of them too. Any other value as it is."""
+    if isinstance(value, str):
+        return value.partition(KEY_SEP)[0]
+    if isinstance(value, list):
+        return [text_of(v) for v in value]
+    return value
 
 
 class FilterError(ValueError):

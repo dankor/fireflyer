@@ -122,8 +122,9 @@ text. It is listed with `(dictionary)` after its name. A column of another
 dataset can hold a dictionary's ids: it is listed as `dict(<dictionary>)`.
 
 - A chart on such a column (a pie's `column`, a bar's `x`/`y`, a table's
-  `columns`) shows the dictionary's **names**, not the ids, sorted by name. An
-  id the dictionary doesn't have shows as one item, **Unknown**.
+  `columns`) shows the dictionary's **names**, not the ids, sorted by name.
+  Two items can have the same name: they are two items, each with its id in
+  a tooltip. An id the dictionary doesn't have shows as one item, **Unknown**.
 - A filter on it keeps **ids**: `{column: city, op: in, values: ['1', '7']}`.
   The value `null` selects Unknown. A filter can also choose a **level**:
   `{column: city.region, op: in, values: [West]}` keeps the rows whose city is
@@ -153,7 +154,8 @@ datasets:
 ```
 
 An inline dataset that a `lookup()` names is a dictionary: it must have an `id`
-column and a `name` column, each value of both once.
+column and a `name` column, each with a value in every row; each `id` once
+(a `name` can repeat).
 
 **Tree columns.** A column `tree(<dictionary>)` holds, for each row, a list of
 ids from the row's own unit to the root (`5;2;1`: Kyiv, under North, under

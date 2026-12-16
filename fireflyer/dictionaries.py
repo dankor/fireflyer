@@ -1,7 +1,8 @@
 """Dictionaries — datasets that give each item an id, a name and its levels.
 
 A dictionary is a dataset with `type: dictionary` in its mapping
-(`column_map.py`): an `id` column, unique, a `name` column, and other columns —
+(`column_map.py`): an `id` column, unique, a `name` column — two items can
+have one name — and other columns —
 the **levels** a filter can choose (`region`, `country`). Every column is text,
 or a list of text.
 
@@ -19,15 +20,16 @@ the list contains, and a chart that groups by it shows each row under the
 units of its **first level** (`first_level`) — the root, or each unit a
 filter picked. The table shows the tree itself (`chart/table/spec.md`).
 
-**Ids where they're kept, names where a chart reads.** When a chart reads a
-fact, its column holds the names (`with_names`), so a chart has no code for
-dictionaries: it groups, sorts, searches and shows names, as on any text
-column. Each name is unique, so a name stands for one id. What a dashboard
-keeps — a filter, a click — holds ids, and the dashboard translates at the
-edge of the chart:
+**Ids where they're kept, keys where a chart reads.** When a chart reads a
+fact, its column holds each item's **key** (`with_names`): the name, a
+separator no name holds (`filters.KEY_SEP`), the id — `Kyiv\ue0005`. So a chart
+has no code for dictionaries: it groups and sorts the keys as any text, two
+items with one name stay two, and `filters.label_of` shows the name only (its
+id in a tooltip: `filters.id_of`). What a dashboard keeps — a filter, a click
+— holds ids, and the dashboard translates at the edge of the chart:
 
-    filter "city in [<id>]"          ─▶ the chart's filter: city in [<name>]  (`to_names`)
-    filter "city.region in [Europe]" ─▶ city in [the names of the items in Europe]
+    filter "city in [<id>]"          ─▶ the chart's filter: city in [<key>]   (`to_names`)
+    filter "city.region in [Europe]" ─▶ city in [the keys of the items in Europe]
     a click on a slice "Kyiv"        ─▶ the token keeps its id                (`token_ids`)
 
 An id that the dictionary doesn't have is **Unknown**: in the chart it is null,
@@ -48,8 +50,14 @@ import polars as pl
 from fireflyer import filters as filters_mod
 from fireflyer import groups
 from fireflyer.column_map import DEFAULT_ROW_LIMIT, REQUIRED
+from fireflyer.filters import KEY_SEP
 # `city.region`: the level `region` of the dictionary behind `city`.
 LEVEL_SEPARATOR = "."
+
+
+# A tree path's items as one text (`with_names`): ids and names hold no such
+# character (`check`).
+_PATH_SEP = "\x1f"
 
 
 class DictionaryError(ValueError):
@@ -58,7 +66,7 @@ class DictionaryError(ValueError):
 
 def check(frame: pl.DataFrame, row_limit: int | None = DEFAULT_ROW_LIMIT) -> None:
     """Refuse a built dictionary that breaks a rule: an `id` and a `name`
-    column, every column text, each id and each name there and unique, at
+    column, every column text, each id and each name there, each id unique, at
     most `row_limit` rows (None: no limit to check). The message names the
     first problem."""
     missing = [c for c in REQUIRED if c not in frame.columns]
@@ -73,20 +81,21 @@ def check(frame: pl.DataFrame, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Non
         raise DictionaryError(
             f"a dictionary may have {row_limit:,} rows; this one has {frame.height:,} (set `row_limit:` to allow more)"
         )
-    # A chart shows an item by its name, so two items may not share one.
     for column in REQUIRED:
         values = frame.get_column(column)
         if values.null_count() or (values.str.strip_chars() == "").any():
             article = "an" if column == "id" else "a"
             raise DictionaryError(f"every item of a dictionary needs {article} `{column}`")
-        repeated = values.filter(values.is_duplicated())
-        if repeated.len():
-            raise DictionaryError(f"the {column} {repeated[0]!r} is in the dictionary more than once")
-
-
-# A tree path's items as one text (`with_names`): ids and names hold no such
-# character.
-_PATH_SEP = "\x1f"
+        # A chart reads an item as one text, `name KEY_SEP id`, and a tree's
+        # items joined by `_PATH_SEP`: no name or id may hold either.
+        marked = values.filter(values.str.contains(f"[{KEY_SEP}{_PATH_SEP}]"))
+        if marked.len():
+            raise DictionaryError(f"the {column} {marked[0]!r} holds a character that is not allowed")
+    # Only the id is unique: two items may have one name.
+    ids = frame.get_column("id")
+    repeated = ids.filter(ids.is_duplicated())
+    if repeated.len():
+        raise DictionaryError(f"the id {repeated[0]!r} is in the dictionary more than once")
 
 
 @dataclass
@@ -100,7 +109,7 @@ class Dictionary:
     path: str | None = None
     tree: bool = False
     _names: dict = field(default=None, repr=False)
-    _ids: dict = field(default=None, repr=False)
+    _keys: dict = field(default=None, repr=False)
 
     @property
     def names(self) -> dict[str, str]:
@@ -110,11 +119,11 @@ class Dictionary:
         return self._names
 
     @property
-    def ids_by_name(self) -> dict[str, str]:
-        """name -> id: one each, as `check` makes sure."""
-        if self._ids is None:
-            self._ids = {name: id_ for id_, name in self.names.items()}
-        return self._ids
+    def keys(self) -> dict[str, str]:
+        """id -> the key a chart reads: `name KEY_SEP id`."""
+        if self._keys is None:
+            self._keys = {id_: f"{name}{KEY_SEP}{id_}" for id_, name in self.names.items()}
+        return self._keys
 
     @property
     def ids(self) -> list[str]:
@@ -145,11 +154,11 @@ class Dictionary:
         if repeated.len():
             raise DictionaryError(f"dictionary {self.ref!r}: the id {repeated[0]!r} is in one {self.path} more than once")
 
-    def name_paths(self) -> list[str]:
-        """Each item's `path` as its names, one text (`_PATH_SEP` between) —
-        an id with no item as "", which no name is (`check`)."""
-        names = self.names
-        return [_PATH_SEP.join(names.get(i, "") for i in (p or ())) for p in self.frame[self.path].to_list()]
+    def key_paths(self) -> list[str]:
+        """Each item's `path` as its keys, one text (`_PATH_SEP` between) —
+        an id with no item as "", which no key is."""
+        keys = self.keys
+        return [_PATH_SEP.join(keys.get(i, "") for i in (p or ())) for p in self.frame[self.path].to_list()]
 
     def label(self, value) -> str:
         """The name of id `value`; Unknown for no id, or one with no item."""
@@ -307,20 +316,21 @@ def split_level(column: str) -> tuple[str, str | None]:
 
 
 def with_names(lf: pl.LazyFrame, dicts: dict[str, Dictionary]) -> pl.LazyFrame:
-    """Each column of `lf` that holds a dictionary's ids, as their names — an
-    id with no item, or none, is null: the Unknown group. A tree column as the
-    list of the names, from the row's own unit to the root."""
+    """Each column of `lf` that holds a dictionary's ids, as their keys
+    (`Dictionary.keys`) — an id with no item, or none, is null: the Unknown
+    group. A tree column as the list of the keys, from the row's own unit to
+    the root."""
     schema = lf.collect_schema()
     changes = [_names_expr(c, d, schema[c]).alias(c) for c, d in dicts.items() if c in schema]
     return lf.with_columns(changes) if changes else lf
 
 
 def _names_expr(column: str, d: Dictionary, dtype) -> pl.Expr:
-    names = [d.names[i] for i in d.ids]
+    names = [d.keys[i] for i in d.ids]
     if d.path:
-        # The item's path from the dictionary, as its names in one text, then
+        # The item's path from the dictionary, as its keys in one text, then
         # split: no join for each read. An id with no item has no list.
-        joined = pl.col(column).cast(pl.String).replace_strict(d.ids, d.name_paths(), default=None,
+        joined = pl.col(column).cast(pl.String).replace_strict(d.ids, d.key_paths(), default=None,
                                                                return_dtype=pl.String)
         return joined.str.split(_PATH_SEP).list.eval(
             pl.when(pl.element() == "").then(None).otherwise(pl.element()))
@@ -331,7 +341,7 @@ def _names_expr(column: str, d: Dictionary, dtype) -> pl.Expr:
 
 
 def first_level(lf: pl.LazyFrame, column: str, filters) -> pl.LazyFrame:
-    """`lf` with the tree column `column` (names, from `with_names`) as the
+    """`lf` with the tree column `column` (keys, from `with_names`) as the
     units of its first level: the root of each row's list, or — when a filter
     picks units (`in`) — each of them that the row's list contains. A row
     under two of them is in both. The filters on the column apply first, to
@@ -349,10 +359,10 @@ def first_level(lf: pl.LazyFrame, column: str, filters) -> pl.LazyFrame:
 
 
 def to_names(filters: list, dicts: dict[str, Dictionary]) -> list:
-    """`filters`, which keep ids, as a chart that reads names applies them:
-    each id as its name, and one on a level (`city.region`) as the names of
-    the items in those values. A filter on a column with no dictionary is
-    kept as it is."""
+    """`filters`, which keep ids, as a chart that reads keys applies them:
+    each id as its key, and one on a level (`city.region`) as the keys of the
+    items in those values. A filter on a column with no dictionary is kept as
+    it is."""
     from fireflyer.filters import Filter
 
     out = []
@@ -368,10 +378,10 @@ def to_names(filters: list, dicts: dict[str, Dictionary]) -> list:
             raise DictionaryError(f"filter on {f.column!r}: a tree column has no levels")
         if level is None:
             # An id with no item is null in the chart, so it matches nothing:
-            # "" is no name (`check`).
-            names = [None if v is None else d.names.get(str(v), "") for v in f.values]
+            # "" is no key.
+            names = [None if v is None else d.keys.get(str(v), "") for v in f.values]
         else:
-            names = [d.names[i] for i in d.ids_where(level, f.values)] or [""]
+            names = [d.keys[i] for i in d.ids_where(level, f.values)] or [""]
         out.append(Filter(base, f.op, tuple(names)))
     return out
 
@@ -387,22 +397,23 @@ def calcs_with_names(calcs, dicts: dict[str, Dictionary]):
 
 
 def names_of(values, d: Dictionary | None) -> set:
-    """Values from tokens (ids, null as None) as the chart's values: names."""
+    """Values from tokens (ids, null as None) as the chart's values: keys."""
     if d is None:
         return set(values or ())
-    return {None if v is None else d.names.get(str(v), "") for v in values or ()}
+    return {None if v is None else d.keys.get(str(v), "") for v in values or ()}
 
 
 def token_names(token: str, dicts: dict[str, Dictionary]) -> str:
-    """A kept token (ids) as the chart that emitted it writes it (names)."""
+    """A kept token (ids) as the chart that emitted it writes it (keys)."""
     return filters_mod.map_values(
-        token, lambda c, v: v if v is None or c not in dicts else dicts[c].names.get(v, ""))
+        token, lambda c, v: v if v is None or c not in dicts else dicts[c].keys.get(v, ""))
 
 
 def token_ids(token: str, dicts: dict[str, Dictionary]) -> str:
-    """A clicked token (names) as the dashboard keeps it (ids)."""
+    """A clicked token (keys) as the dashboard keeps it (ids): the id is in
+    the key."""
     return filters_mod.map_values(
-        token, lambda c, v: v if v is None or c not in dicts else dicts[c].ids_by_name.get(v, v))
+        token, lambda c, v: v if v is None or c not in dicts or KEY_SEP not in v else v.partition(KEY_SEP)[2])
 
 
 def values_text(f, dicts: dict[str, Dictionary]) -> str:

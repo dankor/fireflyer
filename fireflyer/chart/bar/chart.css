@@ -450,6 +450,8 @@
   font-variant-numeric: tabular-nums;
 }
 .fireflyer-bar-tooltip-name { opacity: 0.75; }
+/* A dictionary's item: its id, after its name. */
+.fireflyer-bar-tooltip-id { font-weight: 400; opacity: 0.6; }
 .fireflyer-bar-tooltip-val { font-weight: 600; margin-left: auto; }
 .fireflyer-bar-tooltip-pct { opacity: 0.75; }
 .fireflyer-bar-tooltip-desc {

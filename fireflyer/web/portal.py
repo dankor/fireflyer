@@ -2306,6 +2306,7 @@ def render_dataset_detail(
     refresh: bool = False,
     sources: list[str] | None = None,
     facts: list[tuple[str, str]] | None = None,
+    distinct: dict[str, int] | None = None,
 ) -> str:
     """Group `group`'s dataset `ds`. `used_by`: (href, label) of the dashboards
     in its own group that read it — while there are any it can't be removed;
@@ -2315,9 +2316,10 @@ def render_dataset_detail(
     `readonly`: someone else's — its columns and examples only, nothing to
     change, no service column, version history or permissions. `sources`:
     the connections its query may read from — for one who may change it; None
-    shows a query dataset's SQL read-only."""
+    shows a query dataset's SQL read-only. `distinct`: column -> its number
+    of distinct values (`DatasetStore.distinct`), shown after the examples."""
     if readonly:
-        return _dataset_read_only(ds, title, user_menu, group_label, mapping, versions or [],
+        return _dataset_read_only(ds, title, user_menu, group_label, mapping, versions or [], distinct or {},
                                   examples or {}, used_in or {}, group)
     url = groups.dataset_url(group, ds.name)
     # The trash button: when the dataset is in use in its group it shows a count
@@ -2410,9 +2412,9 @@ def render_dataset_detail(
               if unreadable else _build_status(ds))
     body = f"""
   {status}
-  <section class="ds-columns" id="ds-columns" data-mode="view">{_columns_view(ds, mapping, versions, examples or {}, used_in or {}, group=group)}</section>
+  <section class="ds-columns" id="ds-columns" data-mode="view">{_columns_view(ds, mapping, versions, examples or {}, used_in or {}, group=group, distinct=distinct or {})}</section>
   <div class="ds-toast" id="ds-toast" role="status" hidden></div>
-  <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources)}</script>"""
+  <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources, distinct)}</script>"""
     replace = _upload_dialog(f"{url}/replace", "Upload a new version", "Upload", "replace-dialog", False)
     page_head = (
         assets.stylesheets("code.css", "filters.css")
@@ -2431,7 +2433,7 @@ def render_dataset_detail(
 
 
 def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str, mapping: str,
-                       versions: list[Version], examples: dict[str, list[str]],
+                       versions: list[Version], distinct: dict[str, int], examples: dict[str, list[str]],
                        used_in: dict[str, list[tuple[str, str]]], group: str) -> str:
     """Someone else's dataset: back, its name and description, and its columns
     — no service column — with the examples the viewer's role lets them see."""
@@ -2447,7 +2449,7 @@ def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str
     )
     seen = Dataset(**{**ds.__dict__, "service": []})
     body = (f'<section class="ds-columns" id="ds-columns" data-mode="view">'
-            f"{_columns_view(seen, mapping, versions, examples, used_in, service=False, group=group)}</section>")
+            f"{_columns_view(seen, mapping, versions, examples, used_in, service=False, group=group, distinct=distinct)}</section>")
     return _shell(title, user_menu, "datasets", body, topbar_left=topbar_left, picker=group_label, detail=True)
 
 
@@ -2537,7 +2539,7 @@ def _type_mark(ds: Dataset, button: bool = False) -> str:
 
 def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: dict[str, list[str]],
                   used_in: dict[str, list[tuple[str, str]]], service: bool = True,
-                  group: str = groups.LOCAL_GROUP) -> str:
+                  group: str = groups.LOCAL_GROUP, distinct: dict[str, int] | None = None) -> str:
     """`used_in`: column -> (href, label) of the dashboards reading it.
     `service`: whether service columns are shown (to its group, not others)."""
     kinds = _kinds(ds, group)
@@ -2546,7 +2548,7 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
         f"<td>{kinds.get(r.name, ('', ''))[0]}<span class=\"col-name\">{escape(r.name)}</span>"
         + (_service_mark() if r.service else "") + "</td>"
         f'<td class="muted mono">{escape(r.formula)}</td>'
-        f'<td class="ex">{_examples(examples.get(r.name, []))}</td>'
+        f'<td class="ex">{_examples(examples.get(r.name, []), (distinct or {}).get(r.name))}</td>'
         f"<td>{_ref_links(used_in.get(r.name, []))}</td></tr>"
         for r in _mapping_rules(ds, mapping, versions) if service or not r.service
     )
@@ -2558,13 +2560,19 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
     )
 
 
-def _examples(values: list[str]) -> str:
-    """A column's first distinct values as it was uploaded, each in a label."""
-    return '<span class="col-examples">' + "".join(
+def _examples(values: list[str], distinct: int | None = None) -> str:
+    """A column's first distinct values as it was uploaded, each in a label,
+    then how many distinct values it has (`distinct`; none for a version
+    built before the count)."""
+    labels = '<span class="col-examples">' + "".join(
         f'<span class="col-example" style="--n:{len(v)}" title="{escape(v, quote=True)}"'
         f' data-value="{escape(v, quote=True)}">{escape(v)}</span>'
         for v in values
     ) + "</span>"
+    if distinct is None:
+        return labels
+    return (f'<span class="col-ex">{labels}'
+            f'<span class="col-distinct" title="Distinct values">{distinct:,}</span></span>')
 
 
 def _history_menu(ds: Dataset, versions: list[Version], authors: bool = True,
@@ -2632,7 +2640,7 @@ def _build_status(ds: Dataset) -> str:
 
 def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dict[str, list[str]],
                used_in: dict[str, list[tuple[str, str]]], group: str = groups.LOCAL_GROUP,
-               ref: str = "", sources: list[str] | None = None) -> str:
+               ref: str = "", sources: list[str] | None = None, distinct: dict[str, int] | None = None) -> str:
     """What dataset-columns.js works from. `</` is escaped so no value can end
     the <script> it sits in."""
     rules = _mapping_rules(ds, mapping, versions)
@@ -2660,6 +2668,7 @@ def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dic
         "history": column_map.history(mapping),     # uploads to keep before the one in use
         "connections": sources,
         "examples": examples,
+        "distinct": distinct or {},                 # column -> its distinct values, after the examples
         "usedIn": used_in,
         # Column name -> [icon, kind] from the built data (a column not built
         # yet — an unsaved edit — has none).

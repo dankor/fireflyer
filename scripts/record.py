@@ -653,16 +653,26 @@ def filter_level(clip: Clip) -> None:
 _SALES = "Sales by unit"
 
 
-def _sales(clip: Clip) -> None:
+# Two offices "Sales", one under North and one under South: the same name,
+# two ids (the same-name scene).
+_SAME_NAME_UNITS = b"11,Sales\n12,Sales\n"
+_SAME_NAME_SALES = b"1101,11;2;1,Coffee,520\n1102,11;2;1,Tea,140\n1201,12;3;1,Coffee,310\n"
+
+
+def _sales(clip: Clip, same_name: bool = False) -> None:
     """Remove the tree scene's data, then make it again: the dictionary
     `units`, `sales` with its tree column `unit` (scenes/sales.mapping.yaml)
-    and the dashboard "Sales by unit"."""
+    and the dashboard "Sales by unit". `same_name`: with two offices
+    "Sales" too."""
     req, base = clip.page.request, clip.base
     req.post(f"{base}/d/_admin/{quote(_SALES)}/delete")
     req.post(f"{base}/datasets/_admin/sales/delete")
     req.post(f"{base}/datasets/_admin/units/delete")
-    _upload(clip, "units", (SEEDS / "units.csv").read_bytes(), "The units of the company", "dictionary")
-    _upload(clip, "sales", (SEEDS / "sales.csv").read_bytes(), "One row per sale, with its unit and the units over it")
+    units, sales = (SEEDS / "units.csv").read_bytes(), (SEEDS / "sales.csv").read_bytes()
+    if same_name:
+        units, sales = units + _SAME_NAME_UNITS, sales + _SAME_NAME_SALES
+    _upload(clip, "units", units, "The units of the company", "dictionary")
+    _upload(clip, "sales", sales, "One row per sale, with its unit and the units over it")
     req.post(f"{base}/datasets/_admin/sales/mapping", form={"mapping": (SEEDS / "sales.mapping.yaml").read_text()})
     req.post(f"{base}/d/_admin/new", form={"name": _SALES})
     req.post(f"{base}/d/_admin/{quote(_SALES)}/save", form={"yaml_text": (SEEDS / "sales-by-unit.yaml").read_text()})
@@ -710,6 +720,30 @@ def filter_tree(clip: Clip) -> None:
     _edit_to_not_in(clip, badge)                         # every unit but South
 
 
+def same_name(clip: Clip) -> None:
+    """docs/use-cases.md → "Show two items with one name": North and South
+    each have an office "Sales". The tree shows both; a click on each filters
+    the bar to two bars "Sales", and each tooltip shows its id."""
+    _sales(clip, same_name=True)
+    table = ".fireflyer-dashboard-cell[data-cid=tree]"
+    bars = ".fireflyer-dashboard-cell[data-cid=by_unit] svg rect[data-i"
+
+    def unit(name: str) -> str:
+        return f"{table} tr:has(td.fireflyer-table-tree:text-matches('^[+−]?\\s*{name}$'))"
+
+    clip.goto(f"/d/_admin/{quote(_SALES)}")
+    clip.hold(1.4)
+    clip.click(f"{unit('Company')} button.fireflyer-table-toggle", settle=1.2)
+    clip.click(f"{unit('North')} button.fireflyer-table-toggle", settle=1.2)
+    clip.click(f"{unit('South')} button.fireflyer-table-toggle", settle=1.8)   # two "Sales"
+    clip.click(f"{unit('Sales')} >> nth=0", settle=1.4)    # the bar: Sales of North
+    clip.click(f"{unit('Sales')} >> nth=1", settle=1.6)    # and Sales of South
+    clip.move(f'{bars}="0"]')
+    clip.hold(2.0)                                          # Sales #11
+    clip.move(f'{bars}="1"]')
+    clip.hold(2.6)                                          # Sales #12
+
+
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
@@ -717,6 +751,7 @@ SCENES = {
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
     "filter-level": filter_level, "tree": tree, "filter-tree": filter_tree,
+    "same-name": same_name,
 }
 
 

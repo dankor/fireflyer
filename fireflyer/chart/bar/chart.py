@@ -159,9 +159,12 @@ def _relabel(bars: list[dict], legend: list[dict]) -> None:
     for b in bars:
         b["label"], b["is_unknown"] = filters_mod.label_of(b["label"])
         for s in b["segments"]:
+            # A dictionary's item reads its name; its id goes in the tooltip.
+            s["x_id"], s["id"] = filters_mod.id_of(s["x_label"]), filters_mod.id_of(s["label"])
             s["x_label"], s["x_unknown"] = filters_mod.label_of(s["x_label"])
             s["label"], s["is_unknown"] = filters_mod.label_of(s["label"])
     for row in legend:
+        row["id"] = filters_mod.id_of(row["label"])
         row["label"], row["is_unknown"] = filters_mod.label_of(row["label"])
 
 

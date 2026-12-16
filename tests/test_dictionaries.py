@@ -179,7 +179,7 @@ def test_a_new_dataset_can_be_a_dictionary(store):
 @pytest.mark.parametrize("csv, message", [
     (b"city_id,city\n1,Kyiv\n", "needs an `id` column"),
     (b"id,name\n1,Kyiv\n1,Lviv\n", "the id '1' is in the dictionary more than once"),
-    (b"id,name\n1,Kyiv\n2,Kyiv\n", "the name 'Kyiv' is in the dictionary more than once"),
+    ("id,name\n1,Kyiv\n2,Ky\ue000iv\n".encode(), "the name 'Ky\\ue000iv' holds a character that is not allowed"),
     (b"id,name\n1,Kyiv\n2,\n", "every item of a dictionary needs a `name`"),
     (b"id,name\n1,Kyiv\n2,Lviv\n", "may have 1 rows; this one has 2"),
 ])
@@ -200,7 +200,7 @@ def test_charts_on_a_managed_fact_show_its_dictionarys_names(store):
                  "layout:\n  - ['@40', p]\n")
     html = Dashboard.from_yaml(yaml_text, datasets=store).render_cell("p")
     assert "Kyiv" in html and "Lviv" in html and "Unknown" in html
-    assert {"p|city=Kyiv", "p|city=Lviv", f"p|city={NULL}"} <= set(_tokens(html))
+    assert {"p|city=Kyiv\ue0001", "p|city=Lviv\ue0002", f"p|city={NULL}"} <= set(_tokens(html))
     # A lookup of a dataset that isn't a dictionary is the chart's error.
     store.create("plain", b"a\n1\n")
     store.remap("orders", "columns:\n  city: lookup(city_id, plain)\n  amount: to_number(amount)\n")
@@ -220,18 +220,18 @@ def test_every_chart_shows_names_with_one_unknown_item():
         html = dash.render_cell(cid)
         assert "Kyiv" in html and "is-unknown" in html
         # The chart reads names, so its clicks carry them; the dashboard keeps ids.
-        assert f"{cid}|city={NULL}" in _tokens(html) and f"{cid}|city=Kyiv" in _tokens(html)
+        assert f"{cid}|city={NULL}" in _tokens(html) and f"{cid}|city=Kyiv\ue0001" in _tokens(html)
 
 
 def test_a_click_keeps_the_id_and_lights_its_item():
     dash = Dashboard.from_yaml(INLINE)
-    assert dash.kept_token("p|city=Springfield") == "p|city=3"
+    assert dash.kept_token("p|city=Springfield\ue0003") == "p|city=3"
     assert dash.kept_token(f"p|city={NULL}") == f"p|city={NULL}"
-    assert dash.kept_token("p|city=Kyiv|other=Kyiv") == "p|city=1|other=Kyiv"
-    assert dash.kept_token("nope|city=Kyiv") == "nope|city=Kyiv"      # no such chart
+    assert dash.kept_token("p|city=Kyiv\ue0001|other=Kyiv") == "p|city=1|other=Kyiv"
+    assert dash.kept_token("nope|city=Kyiv\ue0001") == "nope|city=Kyiv\ue0001"      # no such chart
     # The kept id lights its item again, in the chart that was clicked.
     html = dash.render_cell("p", cf_tokens=["p|city=3"])
-    assert re.search(r'data-active="1"[^>]*"toggle": "p\|city=Springfield"', html)
+    assert re.search(r'data-active="1"[^>]*"toggle": "p\|city=Springfield\ue0003"', html)
     rows = re.findall(r'<tr class="[^"]*active[^"]*"[^>]*>.*?<td[^>]*>([^<]*)',
                       dash.render_cell("t", cf_tokens=["t|city=3"]), re.S)
     assert rows == ["Springfield"]
@@ -240,11 +240,11 @@ def test_a_click_keeps_the_id_and_lights_its_item():
 def test_the_dashboard_route_keeps_the_id_of_a_click(monkeypatch):
     monkeypatch.delenv("FIREFLYER_PORTAL", raising=False)
     client = TestClient(app_mod.app)
-    page = client.post("/dashboard", data={"yaml_text": INLINE, "toggle": "p|city=Springfield"}).text
+    page = client.post("/dashboard", data={"yaml_text": INLINE, "toggle": "p|city=Springfield\ue0003"}).text
     kept = re.findall(r'name="cf" value="([^"]*)"', page)
     assert kept == ["p|city=3"]
     # A second click on it removes it.
-    page = client.post("/dashboard", data={"yaml_text": INLINE, "cf": kept, "toggle": "p|city=Springfield"}).text
+    page = client.post("/dashboard", data={"yaml_text": INLINE, "cf": kept, "toggle": "p|city=Springfield\ue0003"}).text
     assert re.findall(r'name="cf" value="([^"]*)"', page) == []
 
 
@@ -260,7 +260,7 @@ def test_unknown_sorts_last_in_either_direction(sort):
 def test_a_bar_puts_unknown_after_the_names_of_the_same_value():
     text = INLINE.replace("9,1\n", "9,7\n").replace(",2\n", ",0\n").replace("4,7\n", "4,7\n")
     html = Dashboard.from_yaml(text.replace("4,Odesa,East", "4,Житомир,East")).render_cell("b")
-    labels = [t.split("=", 1)[1] for t in _tokens(html)]
+    labels = [filters_mod.label_of(t.split("=", 1)[1])[0].replace("Unknown", NULL) for t in _tokens(html)]
     assert labels.index("Житомир") < labels.index(NULL)  # Житомир 7, Unknown 7
 
 
@@ -284,9 +284,24 @@ def test_a_saved_null_filters_on_unknown():
     assert [r[0] for r in _rows(dash.render_cell("t"))] == ["Kyiv", "Lviv", "Odesa", "Springfield"]
 
 
-def test_an_inline_dictionary_with_a_repeated_name_is_the_charts_error():
-    html = Dashboard.from_yaml(INLINE.replace("4,Odesa,East", "4,Kyiv,East")).render_cell("p")
-    assert "fireflyer-chart-error" in html and "the name &#x27;Kyiv&#x27; is in the dictionary more than once" in html
+def test_two_items_with_one_name_are_two_items():
+    dash = Dashboard.from_yaml(INLINE.replace("4,Odesa,East", "4,Kyiv,East"))
+    # Two rows "Kyiv", each with its id in the cell's title.
+    html = dash.render_cell("t")
+    assert _rows(html)[:2] == [["Kyiv", "10"], ["Kyiv", "7"]]
+    assert 'title="#1">Kyiv<' in html and 'title="#4">Kyiv<' in html
+    # Two slices, the id in each tooltip; a click keeps the id of its own.
+    pie = dash.render_cell("p")
+    assert {"p|city=Kyiv\ue0001", "p|city=Kyiv\ue0004"} <= set(_tokens(pie))
+    assert '<span class="fireflyer-pie-tooltip-id">#4</span>' in pie
+    assert dash.kept_token("p|city=Kyiv\ue0004") == "p|city=4"
+    # A filter on one of them keeps its rows only.
+    assert _rows(dash.render_cell("t", cf_tokens=["p|city=4"])) == [["Kyiv", "7"]]
+    # The bar's tooltip and legend show the id too.
+    bar = dash.render_cell("b")
+    assert '<span class="fireflyer-bar-tooltip-id">#4</span>' in bar
+    # The table's search reads the name, not the id.
+    assert dash.render_cell("t", table_query="4").count('title="#') == 0
 
 
 def test_a_lookup_of_no_dataset_is_the_charts_error():

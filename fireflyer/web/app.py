@@ -2041,11 +2041,12 @@ def dataset_detail(group: str, ds: str, request: Request):
     writer = _can_write(request, group)
     grants = _grants_of(request)
     if writer or grants is None:
-        examples = datasets.examples(name)
+        examples, distinct = datasets.examples(name), datasets.distinct(name)
     else:
         # Someone else's: the values their role lets them see — none, unshared.
         seen = grants.get((group, name))
         examples = {} if seen is None else datasets.examples(name, rows=seen)
+        distinct = {} if seen is None else datasets.distinct(name, rows=seen)
     return HTMLResponse(
         portal_mod.render_dataset_detail(
             found, _page_title(), _user_menu(request),
@@ -2054,6 +2055,7 @@ def dataset_detail(group: str, ds: str, request: Request):
             mapping=datasets.mapping(name),
             versions=datasets.versions(name),
             examples=examples,
+            distinct=distinct,
             used_in=_columns_used_in(group, name, [c.name for c in found.columns]),
             group_label=_group_label(group),
             authors=_authors(), group=group, readonly=not writer,

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-16
+
+### Changed
+
+- **Two items of a dictionary can have the same name.** Only the `id` must be
+  unique: the id is the item. For example, North and South can each have an
+  office "Sales". The charts show two items "Sales", each with its own
+  numbers, and a filter keeps only the one it picks. See
+  [Show two items with one name](docs/use-cases.md#show-two-items-with-one-name).
+- **The id is in a tooltip**: a muted `#8` after the name in the bar and pie
+  tooltips, and the tooltip of a legend item, a table cell, a row of a tree
+  and a value of a filter. The search of a table reads the name only.
+- A chart reads a dictionary's item as its name and its id, with a separator
+  between them that no id or name can hold. A dictionary whose `id` or `name`
+  holds the character U+E000 or U+001F does not build.
+
+### Added
+
+- **The number of distinct values** of each column, after its examples on
+  the page of a dataset. The build counts them on all the rows, and keeps
+  them with the version. A list column counts the distinct items of all its
+  lists. A reader through a role with filters sees the count of the rows of
+  that role, which the same build counts. A version built before this
+  release shows no count until it builds again.
+
+### Fixed
+
+- In a tree, a filter on one of two units with the same name started the
+  table at both of them.
+
 ## [0.35.0] - 2026-12-02
 
 ### Added
@@ -1733,7 +1763,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/dankor/fireflyer/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/dankor/fireflyer/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/dankor/fireflyer/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/dankor/fireflyer/compare/v0.32.2...v0.33.0

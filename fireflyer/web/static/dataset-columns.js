@@ -237,11 +237,16 @@ function dashboardHeading(draw) {
 }
 
 // A column's first distinct values as uploaded, each in a label — what makes
-// its type obvious at a glance.
+// its type obvious at a glance — then how many distinct values it has
+// (`portal._examples` draws the same; none for a version built before the count).
 function examples(source) {
-  return el('span', {class: 'col-examples'},
+  const labels = el('span', {class: 'col-examples'},
     ...(data.examples[source] || []).map(v => el('span', {class: 'col-example', style: `--n:${v.length}`,
       title: v, 'data-value': v}, v)));
+  const count = (data.distinct || {})[source];
+  if (count == null) return labels;
+  return el('span', {class: 'col-ex'}, labels,
+    el('span', {class: 'col-distinct', title: 'Distinct values'}, count.toLocaleString('en-US')));
 }
 
 // A click on an example shows its whole value — the label may cut it short —

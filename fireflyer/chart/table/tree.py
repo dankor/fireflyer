@@ -172,7 +172,7 @@ class View:
             child_key = key(group, child)
             is_open = node.deeper and child_key in self.state.open
             kind = "own" if node.unit == OWN else "unknown" if node.unit is None else "unit"
-            text = f"({path[-1]})" if kind == "own" else filters_mod.UNKNOWN if kind == "unknown" else node.unit
+            text = f"({filters_mod.text_of(path[-1])})" if kind == "own" else filters_mod.UNKNOWN if kind == "unknown" else node.unit
             for i, values in enumerate(node.rows):
                 rows.append(self._row((None,) * len(self.prefix), text, values[1:], depth, kind,
                                       toggle=(child_key, is_open) if i == 0 and node.deeper else None,

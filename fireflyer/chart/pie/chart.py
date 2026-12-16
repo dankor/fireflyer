@@ -202,6 +202,7 @@ def _build_segments(
             "path": path,
             "label": text,
             "is_unknown": unknown,
+            "id": filters_mod.id_of(label),         # a dictionary's item: its id
             "display": fmt(value),
             # The unrounded, thousands-separated figure for the tooltip. Every
             # chart's tooltip shows this rather than the formatted value: a

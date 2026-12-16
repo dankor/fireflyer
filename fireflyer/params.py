@@ -792,6 +792,14 @@ def value_picker(selected, choices: ValueChoices, search="") -> str:
     return f'<div class="ff-filter-picker">{box}{value_list(selected, choices)}</div>'
 
 
+def _id_title(value: str, labels: dict) -> str:
+    """A dictionary's item shows its name; its id is the tooltip — two items
+    can have one name."""
+    if value == filters_mod.NULL or labels.get(value, value) == value:
+        return ""
+    return f' title="#{escape(value, quote=True)}"'
+
+
 def value_list(selected, choices: ValueChoices, query="") -> str:
     """The checkboxes alone — what a search re-renders. Ticked values come
     first, matching or not: searching narrows what you can add, never what you
@@ -801,7 +809,7 @@ def value_list(selected, choices: ValueChoices, query="") -> str:
     listed = selected + [v for v in choices.values if v not in selected]
     labels = choices.labels or {}
     boxes = "".join(
-        '<label class="ff-filter-choice">'
+        f'<label class="ff-filter-choice"{_id_title(v, labels)}>'
         f'<input type="checkbox" name="filter_value" value="{escape(v, quote=True)}"'
         f'{" checked" if v in selected else ""}>'
         f'<span{" class=\"is-unknown\"" if v == filters_mod.NULL else ""}>{escape(labels.get(v, v))}</span></label>'

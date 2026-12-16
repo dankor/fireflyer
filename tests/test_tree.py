@@ -74,9 +74,18 @@ def _rows(html: str) -> list[list[str]]:
     return out
 
 
+# The ids of the units, for the keys a chart reads (`dictionaries.py`).
+IDS = {"Company": "1", "North": "2", "South": "3", "Kyiv": "5", "Lviv": "6", "Odesa": "7"}
+
+
+def _k(name: str) -> str:
+    """The key a chart reads for unit `name`: its name, then its id."""
+    return f"{name}{filters_mod.KEY_SEP}{IDS[name]}"
+
+
 def _state(*paths, pages=None) -> str:
     """A tree table's state: these rows open (each a path of names)."""
-    return json.dumps({"open": [tree_mod.key((), p) for p in paths], "pages": pages or {}})
+    return json.dumps({"open": [tree_mod.key((), tuple(map(_k, p))) for p in paths], "pages": pages or {}})
 
 
 def _vals(html: str) -> list[dict]:
@@ -116,17 +125,17 @@ def test_a_chart_shows_the_roots_and_unknown():
     dash = Dashboard.from_yaml(TREE)
     for cid in "pb":
         html = dash.render_cell(cid)
-        assert set(_tokens(html)) == {f"{cid}|unit=Company", f"{cid}|unit={NULL}"}
+        assert set(_tokens(html)) == {f"{cid}|unit=Company\ue0001", f"{cid}|unit={NULL}"}
         assert "North" not in html and "Kyiv" not in html
 
 
 def test_a_chart_shows_each_unit_a_filter_picks():
     dash = Dashboard.from_yaml(TREE)
     html = dash.render_cell("b", cf_tokens=["x|unit=2|unit=3"])
-    assert set(_tokens(html)) == {"b|unit=North", "b|unit=South"}
+    assert set(_tokens(html)) == {"b|unit=North\ue0002", "b|unit=South\ue0003"}
     # A pick and a unit under it: a row is in both, so the pie shows no %.
     pie = dash.render_cell("p", cf_tokens=["x|unit=1|unit=2"])
-    assert set(_tokens(pie)) == {"p|unit=Company", "p|unit=North"}
+    assert set(_tokens(pie)) == {"p|unit=Company\ue0001", "p|unit=North\ue0002"}
     assert 'class="fireflyer-pie-pct"' not in pie and 'class="fireflyer-pie-tooltip-pct"' not in pie
     assert 'class="fireflyer-pie-pct"' in dash.render_cell("p", cf_tokens=["x|unit=2|unit=3"])
 
@@ -151,10 +160,10 @@ def test_a_filter_asks_what_the_list_contains():
 
 def test_a_click_keeps_the_id():
     dash = Dashboard.from_yaml(TREE)
-    assert dash.kept_token("b|unit=North") == "b|unit=2"
+    assert dash.kept_token("b|unit=North\ue0002") == "b|unit=2"
     html = dash.render_cell("b", cf_tokens=["b|unit=2"])
-    assert re.search(r'data-active="1"[^>]*"toggle": "b\|unit=Company"', html) is None
-    assert "b|unit=Company" in _tokens(html)
+    assert re.search(r'data-active="1"[^>]*"toggle": "b\|unit=Company\ue0001"', html) is None
+    assert "b|unit=Company\ue0001" in _tokens(html)
 
 
 # --- the table --------------------------------------------------------------------------
@@ -179,12 +188,12 @@ def test_a_plus_opens_the_units_one_level_down():
         ["Unknown", "1"],
     ]
     # Each unit is a click; All and a unit's own rows aren't.
-    assert _tokens(html) == ["t|unit=Company", "t|unit=North", "t|unit=Kyiv", "t|unit=Lviv",
-                             "t|unit=South", f"t|unit={NULL}", f"t|unit={NULL}"]
+    assert _tokens(html) == ["t|unit=Company\ue0001", "t|unit=North\ue0002", "t|unit=Kyiv\ue0005", "t|unit=Lviv\ue0006",
+                             "t|unit=South\ue0003", f"t|unit={NULL}", f"t|unit={NULL}"]
     # The + of South posts the state with South open too.
     states = [json.loads(v["set_tree"].partition("|")[2]) for v in _vals(html) if "set_tree" in v]
-    south = next(s for s in states if tree_mod.key((), ("Company", "South")) in s["open"])
-    assert tree_mod.key((), ("Company", "North")) in south["open"]
+    south = next(s for s in states if tree_mod.key((), (_k("Company"), _k("South"))) in s["open"])
+    assert tree_mod.key((), (_k("Company"), _k("North"))) in south["open"]
 
 
 def test_the_table_starts_at_the_units_a_filter_picks():
@@ -201,7 +210,7 @@ def test_an_open_unit_pages_its_units():
     text = TREE.replace("sort: [-total]", "sort: [-total], pagination: 1")
     html = Dashboard.from_yaml(text).render_cell("t", tree_tokens=["t|" + _state((), ("Company",))])
     assert _rows(html) == [["−All", "224"], ["−Company", "223"], ["+North", "150"], ["‹1/3›"], ["‹1/2›"]]
-    key = tree_mod.key((), ("Company",))
+    key = tree_mod.key((), (_k("Company"),))
     html = Dashboard.from_yaml(text).render_cell("t", tree_tokens=["t|" + _state((), ("Company",), pages={key: 2})])
     assert _rows(html)[2] == ["+South", "70"]
 
@@ -221,7 +230,7 @@ def test_columns_before_the_tree_each_have_an_all():
     html = dash.render_cell("t", tree_tokens=["t|" + state])
     assert _rows(html) == [["Apples", "+All", "113"], ["Pears", "−All", "111"],
                            ["", "+Company", "110"], ["", "Unknown", "1"]]
-    assert "t|product=Pears|unit=Company" in _tokens(html)
+    assert "t|product=Pears|unit=Company\ue0001" in _tokens(html)
 
 
 def test_a_table_has_one_tree_column_and_no_tree_without_measures():
@@ -251,7 +260,7 @@ def test_a_click_that_filters_keeps_the_tree_open(monkeypatch):
     monkeypatch.setattr(app_mod, "PORTAL_ENABLED", False, raising=False)
     client = TestClient(app_mod.app)
     tree = "t|" + _state((), ("Company",), ("Company", "North"))
-    r = client.post("/dashboard", data={"yaml_text": TREE, "toggle": "t|unit=Kyiv", "tree": tree})
+    r = client.post("/dashboard", data={"yaml_text": TREE, "toggle": "t|unit=Kyiv\ue0005", "tree": tree})
     assert 'name="tree"' in r.text and "North" in html_mod.unescape(r.text)
     html = Dashboard.from_yaml(TREE).render_cell("t", cf_tokens=["t|unit=5"], tree_tokens=[tree])
     assert [r[0] for r in _rows(html)][:4] == ["−All", "−Company", "−North", "Kyiv"]

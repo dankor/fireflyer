@@ -260,6 +260,10 @@ table.ds-cols { border-collapse:collapse; width:100%; font-size:13px; }
 .ds-columns[data-mode="view"] .ds-cols td:last-child .refs { flex-wrap:nowrap; }
 /* …which must never push a column's name under its icon. */
 .ds-columns[data-mode="view"] .ds-cols td:first-child { white-space:nowrap; }
+.col-ex { display:flex; align-items:center; gap:8px; min-width:0; }
+.col-ex .col-examples { flex:0 1 auto; min-width:0; }
+/* How many distinct values the column has: after its examples, never faded. */
+.col-distinct { flex:none; color:var(--muted); font:11.5px ui-monospace, Menlo, monospace; font-variant-numeric:tabular-nums; }
 .col-examples { display:flex; flex-wrap:nowrap; gap:4px; overflow:hidden;
   /* When they don't all fit, the line fades out instead of stopping dead. */
   -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent);

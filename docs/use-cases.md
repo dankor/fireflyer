@@ -46,6 +46,7 @@ column of every type to filter.
   - [Make a dictionary](#make-a-dictionary)
   - [Show names from a dictionary](#show-names-from-a-dictionary)
   - [Show a tree of units](#show-a-tree-of-units)
+  - [Show two items with one name](#show-two-items-with-one-name)
 - [Access](#access)
   - [Add users and their roles](#add-users-and-their-roles)
   - [Sign in with single sign-on](#sign-in-with-single-sign-on)
@@ -280,7 +281,8 @@ at South, and the bar shows South. `≠` keeps every row that is not under it.
 ### Upload a dataset
 
 Upload a CSV under **Datasets** with a name and a description; its page opens
-on the columns it has, with example values.
+on the columns it has, with example values. The number after the examples is
+how many distinct values the column has.
 
 ![Uploading a dataset](../media/dataset-upload.webp)
 
@@ -368,7 +370,7 @@ charts show the names. A new name in the dictionary changes no other dataset.
 
 On **Datasets**, click **+** and set **Type** to the dictionary (the book).
 The file must have an `id` and a `name` column. Every column stays text, and
-each `id` must be there once. If the file breaks a rule, Fireflyer refuses it
+each `id` must be there once. Two items can have the same name. If the file breaks a rule, Fireflyer refuses it
 and tells you why. To make an older dataset a dictionary, click the icon before
 its name in **edit** mode. A dictionary has at most 100 000 rows. To change
 this, use the **limit** field in **edit** mode: its arrows multiply or divide
@@ -415,6 +417,16 @@ picks, or the root when no filter picks one. The values of a filter are the
 units that are in the data.
 
 ![Opening the tree of units, then filtering the bar to Kyiv and West](../media/tree.webp)
+
+### Show two items with one name
+
+The id is the item, not the name. For example, North and South each have an
+office "Sales". The charts show two items "Sales", each with its own numbers.
+To see which is which, put the pointer on the item: the tooltip shows its id,
+for example `#8`. A filter on the column lists both, each with its id as its
+tooltip, and keeps only the one you pick.
+
+![Two offices "Sales" in the tree, each with its own id](../media/same-name.webp)
 
 ## Access
 

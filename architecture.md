@@ -536,7 +536,7 @@ A column's key is its name (any script, written as it is); `formula` defaults to
 the column of that name, and `name: formula` is the short form. Columns appear
 in the order written; an uploaded column that isn't mentioned isn't in the
 dataset. The dataset page shows each column's type — read from the built data —
-with its first five values; its edit form is a name and a formula per column (✕
+with its first five values and its number of distinct values; its edit form is a name and a formula per column (✕
 drops one, ＋ adds one). A **rename** is the same formula under a new key. A new
 upload **carries the mapping forward**: columns whose formulas still find what
 they read are kept, columns new in the upload arrive as they are, and one
@@ -670,8 +670,11 @@ dictionary is refused at once (`datasets._check_dictionary`). The build checks i
 * an `id` column and a `name` column;
 * every column is text (no `to_number()` or other typed formula), or a list of
   text (`to_list()`) — the path of a tree (see **Tree columns**);
-* each `id` is there and unique;
-* each `name` is there and unique — a chart shows an item by its name;
+* each `id` is there and unique — the id is the item;
+* each `name` is there; two items can have the same name (two offices
+  "Sales", one under North and one under South);
+* no `id` or `name` holds the separator of a key (`filters.KEY_SEP`, the
+  private-use character U+E000) or of a tree path (U+001F);
 * at most `row_limit:` rows — 100 000 when the mapping leaves it out;
 * no `lookup()` and no service columns (`column_map.parse`);
 * permissions are `full` or nothing: no role sees only some items.
@@ -707,18 +710,26 @@ then the calcs') and reads each dictionary through the dashboard's resolver
 (`dictionaries.load_all`), so the reader's access applies. Then:
 
 * the chart gets `chart._dicts` (column → `Dictionary`), and `scan_chart`
-  reads each such column as the **names** (`dictionaries.with_names`). An id
-  the dictionary doesn't have, or none, is null: the chart's **Unknown** (see
-  Filters → Unknown). So a chart has **no code for dictionaries**: it groups,
-  sorts, searches and shows names as on any text column. Each name is unique
-  in its dictionary, so a name stands for one id;
+  reads each such column as the **keys** (`dictionaries.with_names`): the
+  name, the separator `filters.KEY_SEP`, the id — `Sales<U+E000>7`
+  (`Dictionary.keys`). An id the dictionary doesn't have, or none, is null:
+  the chart's **Unknown** (see Filters → Unknown). So a chart has **no code
+  for dictionaries**: it groups and sorts the keys as any text — by name,
+  then by id — so two items with one name are two groups. What a chart shows
+  comes from `filters.label_of`, which shows the name only; `filters.id_of`
+  gives the id for a tooltip (below). The separator is a private-use
+  character and not a control character, because a click carries the key in
+  JSON (`hx-vals`), and JSON refuses control characters;
 * what the dashboard keeps holds **ids**, and it translates at the edge of the
   chart. Into the chart: its filters and the `filters` of its calcs, with each
-  id as its name and a level as the names of its items (`to_names`,
+  id as its key and a level as the keys of its items (`to_names`,
   `calcs_with_names`), and the chart's own tokens, to light what was clicked
-  (`token_names`). Out of the chart: a click carries a name, and the
-  `/dashboard` route keeps its id (`Dashboard.kept_token` → `token_ids`).
-  A role's filters are applied first, on the ids (`scan.narrow`);
+  (`token_names`). Out of the chart: a click carries a key, and the
+  `/dashboard` route keeps the id in it (`Dashboard.kept_token` →
+  `token_ids`). A role's filters are applied first, on the ids (`scan.narrow`);
+* **the id shows in a tooltip**: a muted `#7` after the name in the bar and
+  pie tooltips, and a `title` on a pie or bar legend item, a table cell and a
+  tree row. A table's search reads the name only, never the id;
 * the filter panel shows names for ids (`dictionaries.values_text`).
 
 A dictionary the reader can't read locks the chart (`NoAccess`). A missing
@@ -726,7 +737,8 @@ dictionary, or a managed dataset that isn't one, is the chart's error.
 
 **Filters.** A saved filter keeps **ids** (the YAML, the URL state, click
 tokens); Unknown is `null`. The value list shows names, sorted by name, then
-Unknown (`config_edit._dictionary_choices`). A filter on a dashboard can choose
+Unknown (`config_edit._dictionary_choices`); each item has its id as a
+tooltip (`params._id_title`), so two items with one name are two lines. A filter on a dashboard can choose
 a **level** — every column of the dictionary but `id` — written
 `city.region`; the column list folds the levels under their column behind a
 +/− (`params.with_levels`, `_column_picker`). A chart's own column fields
@@ -1619,7 +1631,8 @@ checks access on its own.
   (`data-view-only`), `/execute` and the cells render the stored dashboard the
   header names (`_yaml_for`), and the skeleton's hidden `yaml_text` is empty.
   Its versions are a 404. Someone else's **dataset** shows its columns and
-  types and the example values its grant lets through — no service columns,
+  types and the example values its grant lets through, with the distinct
+  count of its role (made at build) — no service columns,
   versions, permissions or editing; none at all if it isn't shared.
 * **View-as** (a role or a user) is an **admin's** preview; anyone else's
   `role` / `user` is dropped.
@@ -1789,7 +1802,14 @@ links each dashboard's datasets; one that isn't uploaded shows dashed). A
 dataset's page leads with the **columns**, in five modes as the dashboard editor
 has its own — **view** (each column's name, type and its first five distinct
 uploaded values as small labels — enough to see what a column holds, so the page
-carries no separate data preview — and, per column, the dashboards whose charts
+carries no separate data preview — then the number of distinct values: no value
+is not counted, a list column counts the distinct items of all its lists. The
+build counts them on all the rows (the examples read the first 1000 only) and
+keeps them with the version (`columns[].distinct`; `DatasetStore.distinct`); a
+version built before the count shows none. For each role with filters in
+`permissions:` the build counts the rows that role sees too, kept by its
+filters (`distinct_seen`), so a reader through a role gets their count with no
+read of the data. And, per column, the dashboards whose charts
 read it: a **Dashboards** column, from the index in **What each dashboard reads**;
 the header filters them — a type checkbox list, a name search, a dashboards
 checkbox list — and a click on a value shows it whole, selectable, with a copy
