@@ -15,6 +15,8 @@ Display the contents of a CSV as a tabular HTML view.
     dashboard's `calcs:` block, computed by the same engine the other charts
     use — so per-calc `filters` and derived ratios behave identically here.
     `measures` with no `columns` gives a single row of grand totals.
+- **A time** shows in the viewer's zone, to the minute (`2026-06-01 09:30`), and
+  a time of 00:00 as the date alone; the filter panel names the zone.
 - A measure column is headed by the calc's **`name`** and formatted with the
   calc's own **`format`** token, so a figure reads the same as it would in a
   number KPI on that calc. Measure columns are always right-aligned.

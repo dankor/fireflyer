@@ -5,13 +5,12 @@ A filter is a small declarative shape: `{column, op, values}` where `op` is
 every row. The same shape powers the Python `filters=...` argument, the YAML
 `filters:` block, and dashboard crossfilters — see architecture.md, "Filters".
 
-`between` takes exactly two values. On dates (and other text) it is
-**half-open** — `lo <= v < hi` — because it exists for a bucketed axis: a bar
-labelled `2026-06` covers every date in June, which no list of exact values can
-express, and half-open is what makes adjacent buckets tile without overlap. On
-**numbers** it is **inclusive** — `lo <= v <= hi` — because nothing tiles
-numbers here: a number range is picked by a person (a price from 10 to 20), who
-means 20 too.
+`between` takes exactly two values, and **both ends are in**: a price from 10
+to 20 takes 20; June 1 00:00 to June 30 23:59 takes all of June 30. On a date
+column it works **to the minute** (a row's seconds are cut), and its bounds are
+instants: a fixed value with a time and an offset (`2026-06-01 00:00+02:00`),
+or a relative one (`day-6d`, `now`) — see `when.py`. A filter's optional
+`zone` is where its relative values count; without one, the viewer's zone.
 
 A value `null` (None) matches a row with no value: `in [a, null]` keeps the
 rows that are `a` or empty, `ni [null]` the rows that have one. A chart shows
@@ -32,14 +31,14 @@ there selects a list that is empty, or has an item with no value.
 
 import base64
 import json
-import re
 import zlib
 from dataclasses import dataclass
-from datetime import date, timedelta
 from collections.abc import Mapping
 from typing import Any, Iterable
 
 import polars as pl
+
+from fireflyer import when
 
 OPS = ("in", "ni", "between")
 # How a null value travels where everything is text: a form's checkbox, a click
@@ -93,73 +92,40 @@ class Filter:
     column: str
     op: str
     values: tuple[Any, ...]
+    # Where a relative value counts (`Europe/Kyiv`); "" = the viewer's zone.
+    zone: str = ""
 
     def as_dict(self) -> dict:
-        return {"column": self.column, "op": self.op, "values": list(self.values)}
+        out = {"column": self.column, "op": self.op, "values": list(self.values)}
+        if self.zone:
+            out["zone"] = self.zone
+        return out
+
+    @property
+    def is_dates(self) -> bool:
+        """A range of instants: both bounds fixed or relative values."""
+        return self.op == "between" and all(
+            when.is_fixed(v) or when.is_relative(v) for v in map(str, self.values))
+
+    @property
+    def shown_zone(self) -> str:
+        """The zone a date range shows in: its own, else the viewer's."""
+        return self.zone or when.zone()
 
     @property
     def values_text(self) -> str:
-        """The values as the filter indicator shows them. A `between` reads as
-        `low–high` with a midnight time trimmed off each bound: a bucket edge is
-        midnight by construction, so `2026-02-01 00:00:00+00:00` says nothing the
-        date doesn't, and two of them overflowed the tooltip.
-
-        Whole days read as the days they cover — `2026-02-01–2026-02-28`, not
-        the exclusive `…–2026-03-01` the model stores — matching the inclusive
-        "to" of the date picker that sets them; a single day reads as itself.
-        Display only — the stored values still round-trip exactly."""
+        """The values as the filter panel shows them. A date range reads in
+        `shown_zone`, as days when it runs from 00:00 to 23:59
+        (`2026-12-12 – 2026-12-18`), else with its times."""
         if self.op != "between":
             return ", ".join(NULL if v is None else str(v) for v in self.values)
-        days = day_range(self.values)
-        if days is None:
-            return "–".join(_drop_midnight(v) for v in self.values)
-        first, last = days
-        return first if first == last else f"{first}–{last}"
-
-
-# A time of exactly midnight, optionally UTC. A non-UTC offset is left alone:
-# `2026-02-01 00:00:00+03:00` is not the same instant as `2026-02-01`.
-_MIDNIGHT_RE = re.compile(r"[ T]00:00:00(\.0+)?(\+00:00|Z)?$")
-
-
-def _drop_midnight(value) -> str:
-    return _MIDNIGHT_RE.sub("", str(value))
-
-
-# --- whole-day ranges ---------------------------------------------------------
-#
-# `between` is half-open, which is right for the model (adjacent ranges tile)
-# and wrong for a person: "June" is 1–30 June, not 1 June up to 1 July. A date
-# picker therefore takes an inclusive last day, and these convert at the edge.
-
-_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def day_range(values) -> tuple[str, str] | None:
-    """Inclusive `(first_day, last_day)` for a half-open `between` whose bounds
-    are whole days (a midnight time is allowed), or None when they aren't — a
-    range with a real time in it has no day-picker form."""
-    if len(values) != 2:
-        return None
-    low, high = (_drop_midnight(v) for v in values)
-    if not (_DAY_RE.match(low) and _DAY_RE.match(high)):
-        return None
-    try:
-        last = date.fromisoformat(high) - timedelta(days=1)
-    except ValueError:
-        return None
-    return low, last.isoformat()
-
-
-def day_bounds(first: str, last: str) -> list[str] | None:
-    """The half-open `[first, last + 1 day)` bounds for an inclusive pair of
-    picked days, or None when either isn't a date."""
-    try:
-        date.fromisoformat(first)
-        end = date.fromisoformat(last) + timedelta(days=1)
-    except ValueError:
-        return None
-    return [first, end.isoformat()]
+        if not self.is_dates:
+            return "–".join(str(v) for v in self.values)
+        zone = self.shown_zone
+        low, high = (when.text(when.resolve(v, self.zone), zone) for v in self.values)
+        whole = low[11:16] == "00:00" and high[11:16] == "23:59"
+        low, high = (low[:10], high[:10]) if whole else (low[:16], high[:16])
+        return low if low == high else f"{low} – {high}"
 
 
 def normalize(raw) -> list[Filter]:
@@ -193,7 +159,15 @@ def normalize(raw) -> list[Filter]:
                 f"(low, high), got {len(values)}"
             )
         values = tuple(None if v == NULL else v for v in values)
-        out.append(Filter(column=column, op=op, values=values))
+        if op == "between":
+            for v in values:
+                problem = when.check(v)
+                if problem:
+                    raise FilterError(f"filter #{i} on {column!r}: {problem}")
+        zone = f.get("zone") or ""
+        if zone and when.zone_info(zone) is None:
+            raise FilterError(f"filter #{i} on {column!r}: no time zone {zone!r} (write one such as Europe/Kyiv)")
+        out.append(Filter(column=column, op=op, values=values, zone=zone))
     return out
 
 
@@ -231,7 +205,7 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
         # data); declared filters can be any literal in YAML/Python.
         col = pl.col(f.column).cast(pl.String, strict=False)
         if f.op == "between":
-            exprs.append(_between(f.column, col, *targets))
+            exprs.append(_between(f, col, dtypes.get(f.column)))
             continue
         hit = col.is_in(targets)
         if None in f.values:                       # null: a row with no value
@@ -267,19 +241,34 @@ def as_text(column: str, dtype=None) -> pl.Expr:
     return pl.col(column).cast(pl.String, strict=False)
 
 
-def _between(column: str, as_text: pl.Expr, low: str, high: str) -> pl.Expr:
-    """Inclusive `low <= v <= high` on numbers; half-open `low <= v < high` on
-    text — which is what dates are compared as (see the module docstring).
+def _between(f: Filter, as_text: pl.Expr, dtype=None) -> pl.Expr:
+    """`low <= v <= high`: both ends in.
 
-    Compared as **numbers** when both bounds are numeric, as text otherwise.
-    Text works for the case it exists for — ISO-8601 dates sort
-    chronologically as strings — but `"10" < "9"` lexicographically, so numeric
-    bounds have to opt out of the stringify-both-sides rule the other ops use.
-    """
+    A date column compares **instants, to the minute**: the row's time cut to
+    its minute, against the bounds as `when.resolve` gives them — so the zone
+    the column is shown in does not matter. Dates kept as text compare as
+    UTC wall times. Numbers compare as numbers. Any other text compares as
+    text (`"10" < "9"` there, so numbers opt out)."""
+    low, high = (str(v) for v in f.values)
+    if dtype is not None and dtype.is_temporal() and f.is_dates:
+        lo, hi = (when.micros(when.resolve(v, f.zone)) for v in (low, high))
+        column = pl.col(f.column)
+        if dtype == pl.Date:
+            column = column.cast(pl.Datetime("us"))
+        minute = 60_000_000
+        at = column.dt.epoch("us") // minute * minute
+        return (at >= lo) & (at <= hi)
+    if f.is_dates:
+        # Dates kept as text (no `str2dt()`): read as UTC wall times to the
+        # minute, `2026-06-01` as its 00:00, against the bounds in UTC.
+        lo, hi = (when.text(when.resolve(v, f.zone), when.UTC)[:16] for v in (low, high))
+        cut = as_text.str.replace("T", " ").str.slice(0, 16)
+        at = pl.when(cut.str.len_chars() == 10).then(cut + " 00:00").otherwise(cut)
+        return (at >= lo) & (at <= hi)
     if _is_number(low) and _is_number(high):
-        as_number = pl.col(column).cast(pl.Float64, strict=False)
+        as_number = pl.col(f.column).cast(pl.Float64, strict=False)
         return (as_number >= float(low)) & (as_number <= float(high))
-    return (as_text >= low) & (as_text < high)
+    return (as_text >= low) & (as_text <= high)
 
 
 def _is_number(value: str) -> bool:
@@ -323,8 +312,8 @@ _RANGE_SEP = "~"
 GLOBAL = "*"
 
 
-def _parts(token: str, emitter_filter=None) -> list[tuple[str, str, tuple]]:
-    """`(column, op, values)` for each part of a token, or [] when the token is
+def _parts(token: str, emitter_filter=None) -> list[tuple[str, str, tuple, str]]:
+    """`(column, op, values, zone)` for each part of a token, or [] when the token is
     malformed or its emitter is filtered out. `emitter_filter(emitter)` returns
     True to keep."""
     if "|" not in token:
@@ -339,23 +328,25 @@ def _parts(token: str, emitter_filter=None) -> list[tuple[str, str, tuple]]:
         if _IN_SEP in part:
             column, _, value = part.partition(_IN_SEP)
             if column:
-                out.append((column, "in", (None if value == NULL else value,)))
+                out.append((column, "in", (None if value == NULL else value,), ""))
         elif _RANGE_SEP in part:
             column, _, bounds = part.partition(_RANGE_SEP)
             low, sep, high = bounds.partition(_RANGE_SEP)
-            if column and sep:
-                out.append((column, "between", (low, high)))
+            # A bucket of a link from before dates had a time and an offset
+            # is dropped, as a cut link is.
+            if column and sep and not (when.check(low) or when.check(high)):
+                out.append((column, "between", (low, high), ""))
     return out
 
 
-def _global_parts(payload: str) -> list[tuple[str, str, tuple]]:
+def _global_parts(payload: str) -> list[tuple[str, str, tuple, str]]:
     """The one filter a global token carries, or [] when it doesn't parse — a
     hand-edited URL must not take the dashboard down."""
     try:
         (f,) = normalize([json.loads(payload)])
     except (ValueError, FilterError):
         return []
-    return [(f.column, f.op, f.values)]
+    return [(f.column, f.op, f.values, f.zone)]
 
 
 def _collect(tokens: Iterable[str], emitter_filter) -> list[Filter]:
@@ -367,11 +358,11 @@ def _collect(tokens: Iterable[str], emitter_filter) -> list[Filter]:
     separate: list[Filter] = []
     for token in tokens:
         is_global = token.partition("|")[0] == GLOBAL
-        for column, op, values in _parts(token, emitter_filter):
+        for column, op, values, zone in _parts(token, emitter_filter):
             if op == "in" and not is_global:
                 merged.setdefault(column, []).extend(values)
             else:
-                separate.append(Filter(column=column, op=op, values=values))
+                separate.append(Filter(column=column, op=op, values=values, zone=zone))
     return [
         Filter(column=c, op="in", values=tuple(vs)) for c, vs in merged.items()
     ] + separate
@@ -382,9 +373,12 @@ def decode_tokens(tokens: Iterable[str], exclude_emitter: str | None = None) -> 
     return _collect(tokens, lambda e: e != exclude_emitter)
 
 
-def global_token(column: str, op: str, values) -> str:
-    """The token for a global quick filter typed into a filter panel."""
+def global_token(column: str, op: str, values, zone: str = "") -> str:
+    """The token for a global quick filter typed into a filter panel — or a
+    dashboard's default (`Dashboard.default_tokens`)."""
     payload = {"column": column, "op": op, "values": [NULL if v is None else str(v) for v in values]}
+    if zone:
+        payload["zone"] = zone
     return GLOBAL + "|" + json.dumps(payload, separators=(",", ":"))
 
 
@@ -394,7 +388,7 @@ def global_filters(tokens: Iterable[str]) -> list[tuple[str, Filter]]:
     out = []
     for token in tokens:
         if token.partition("|")[0] == GLOBAL:
-            out += [(token, Filter(c, op, vs)) for c, op, vs in _parts(token)]
+            out += [(token, Filter(c, op, vs, z)) for c, op, vs, z in _parts(token)]
     return out
 
 
@@ -424,7 +418,7 @@ def tokens_behind(tokens: Iterable[str], emitter: str, f: Filter) -> list[str]:
     column; anything else (a range, a global filter) is one exact part. A
     multi-part token goes whole: it is one selection, the same unit a second
     click on it would clear."""
-    def builds(column, op, values):
+    def builds(column, op, values, zone):
         if column != f.column or op != f.op:
             return False
         merged = op == "in" and emitter != GLOBAL
@@ -450,7 +444,7 @@ def active_values_for(
     was clicked on, so the segment lights up again on re-render."""
     out: set[str] = set()
     for token in tokens:
-        for col, _, values in _parts(token, lambda e: e == emitter):
+        for col, _, values, _ in _parts(token, lambda e: e == emitter):
             if col == column:
                 out.add(values[0])
     return out
@@ -506,6 +500,11 @@ def map_values(token: str, change) -> str:
 # same view. A global filter's JSON quoted into a URL grows fast, and browsers and
 # proxies cut long URLs off, so the list is always compressed: JSON → zlib →
 # base64url. One format, reversible, no length threshold to get wrong.
+
+
+# The `f` of a link whose viewer removed every filter of a dashboard that has
+# defaults: no `f` at all would open with the defaults again.
+NO_FILTERS = "-"
 
 
 def encode_state(tokens: Iterable[str]) -> str:

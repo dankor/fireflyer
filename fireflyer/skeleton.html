@@ -173,6 +173,9 @@ hx-post="{{ switch_endpoint }}" hx-vals='{"switch": {{ s.index }}, "tab": {{ t.i
   </span>
   {#- The open tabs of the dashboard and its switches, by name (`#Detail#Pie`). -#}
   <span id="ff-open-state"><input type="hidden" name="open" value="{{ open }}"></span>
+  {#- Every time zone, once for the page: what a date range picker's zone
+      field offers (`date_range.zone_list`, the browser's first). -#}
+  <datalist id="ff-zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
   {%- for tok in cf_tokens %}
   <input type="hidden" name="cf" value="{{ tok }}">
   {%- endfor %}

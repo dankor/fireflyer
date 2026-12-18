@@ -263,7 +263,7 @@ def test_a_result_reads_back_as_its_types():
         "str2dt(at, YYYY-MM-DD HH:mm:ssZ)", "str2dt(local, YYYY-MM-DD HH:mm:ss)", "to_list(tags)", "text",
     ]
     back = column_map.apply(column_map.as_text(frame), rules)
-    assert back.schema["ok"] == pl.Boolean and back.schema["day"] == pl.Date
+    assert back.schema["ok"] == pl.Boolean and back.schema["day"] == pl.Datetime("us", "UTC")
     assert back.schema["tags"] == pl.List(pl.String) and back["at"].item() == frame["at"].item()
 
 

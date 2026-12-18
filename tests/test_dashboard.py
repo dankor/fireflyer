@@ -526,15 +526,15 @@ def test_between_filter_renders_readably_in_the_indicator(orders_parquet):
 name: Between
 charts:
   t: {{type: table, dataset: {orders_parquet}, title: T,
-      filters: [{{column: day, op: between, values: ['2026-06-01', '2026-06-03']}}]}}
+      filters: [{{column: day, op: between, values: ['2026-06-01 00:00+00:00', '2026-06-02 23:59+00:00']}}]}}
 layout:
   - ["@20", "t"]
 """
     html = ff.Dashboard.from_yaml(yaml).to_html()
     (_, _, column, op, values), = panel_rows(html)
     text = f"{column} {op} {values}"
-    # Half-open [06-01, 06-03) covers the 1st and 2nd — shown as the days it covers.
-    assert text == "day \u2194 2026-06-01\u20132026-06-02"      # ↔ is `between`
+    # Whole days read as the days, in the zone they are shown in.
+    assert text == "day \u2194 2026-06-01 \u2013 2026-06-02 UTC"      # ↔ is `between`
     assert 'title="between"' in html
 
 
@@ -554,7 +554,7 @@ calcs:
 charts:
   t: {{type: table, dataset: {parquet}, title: T,
       filters: [{{column: order_day, op: between,
-                 values: ['2026-01-01', '2026-02-01']}}]}}
+                 values: ['2026-01-01 00:00+00:00', '2026-01-31 23:59+00:00']}}]}}
 layout:
   - ["@20", "t"]
 """
@@ -904,7 +904,7 @@ def test_the_filters_have_a_funnel_header_not_column_headings():
     # The panel alone — the table chart after it has its own header row.
     panel = html[html.index('class="fireflyer-filter-panel"'):html.index('<article class="fireflyer-chart')]
     assert "<thead" not in panel and "<th>" not in panel
-    head = re.search(r'<div class="fireflyer-filter-head"[^>]*>', panel).group(0)
+    head = re.search(r'<div class="fireflyer-filter-head"[^>]*>.*?</span>', panel, re.S).group(0)
     assert 'aria-label="Filters"' in head
     assert panel.index("fireflyer-filter-head") < panel.index("fireflyer-filter-table")
     # With no filters the header still says what the empty message is about.

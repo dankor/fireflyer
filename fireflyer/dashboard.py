@@ -12,9 +12,11 @@ import yaml
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
 from fireflyer import column_map
+from fireflyer import date_range
 from fireflyer import dictionaries
 from fireflyer import groups
 from fireflyer import inline_data
+from fireflyer import when
 from fireflyer.params import DICT_KIND, TREE_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
 from fireflyer.scan import NoAccess, scan
 from fireflyer.chart.bar.chart import Bar
@@ -313,6 +315,10 @@ class Dashboard:
     # Optional top-level `description:` — what the dashboard is for, shown as an
     # info icon beside its name in the editor and the dashboards list.
     description: str = ""
+    # Optional top-level `filters:` — the **defaults**: global filters a link
+    # with no filters (`f`) opens with. A viewer changes and removes them as
+    # any global filter; in edit mode the global filters are these.
+    default_filters: list = field(default_factory=list)
 
     # Dataset resolver: name -> (uri, storage_options). Set by `from_yaml` from
     # the `datasets` argument (a DatasetStore or a callable); None means a
@@ -359,6 +365,10 @@ class Dashboard:
         if not isinstance(name, str) or not name.strip():
             raise DashboardError("top-level `name` must be a non-empty string")
         description = _description(config.get("description"), "top-level `description`")
+        try:
+            default_filters = filters_mod.normalize(config.get("filters"))
+        except filters_mod.FilterError as exc:
+            raise DashboardError(f"top-level `filters`: {exc}") from exc
 
         try:
             inline = inline_data.parse_block(config.get("datasets"))
@@ -388,6 +398,7 @@ class Dashboard:
             _validate_unique_placements(items)
             dash = cls(chart_configs=chart_configs, calc_sets=calc_sets,
                        items=items, yaml_source=text, name=name, description=description)
+        dash.default_filters = default_filters
         dash._resolve = resolve
         dash._home = getattr(datasets, "home", "") or ""
         dash._normalize = getattr(datasets, "normalize", None)
@@ -396,6 +407,23 @@ class Dashboard:
         if datasets is not None and hasattr(datasets, "get"):
             dash._dataset_meta = datasets.get
         return dash
+
+    def default_tokens(self) -> list[str]:
+        """The defaults as the page state holds them: global filter tokens."""
+        return [filters_mod.global_token(f.column, f.op, f.values, f.zone) for f in self.default_filters]
+
+    def tokens_of(self, state: str | None) -> list[str]:
+        """The page's filters from the link's `f`: the defaults when the link
+        has none (None), else what it says (`-`: none at all)."""
+        return self.default_tokens() if state is None else filters_mod.decode_state(state)
+
+    def state_of(self, tokens: list[str]) -> str | None:
+        """The link's `f` for `tokens`: None (no `f`) when they are the
+        defaults, `-` when there are none but the dashboard has defaults —
+        else a reload would bring the defaults back."""
+        if sorted(tokens) == sorted(self.default_tokens()):
+            return None
+        return filters_mod.encode_state(tokens) or filters_mod.NO_FILTERS
 
     @staticmethod
     def dataset_names(text: str, group: str = "") -> set[str]:
@@ -539,8 +567,9 @@ class Dashboard:
         tree_tokens: list[str] | None = None,
     ) -> str:
         """The whole dashboard in one page, every chart drawn — no server, so
-        a switch shows its first tab and its tabs do nothing."""
-        cf_tokens = list(cf_tokens or [])
+        a switch shows its first tab and its tabs do nothing. No `cf_tokens`
+        (None) draws the defaults (`filters:`)."""
+        cf_tokens = self.default_tokens() if cf_tokens is None else list(cf_tokens)
         grain_tokens = list(grain_tokens or [])
         tree_tokens = list(tree_tokens or [])
         emitters = _emitters(cf_tokens)
@@ -644,6 +673,7 @@ class Dashboard:
             user=user,
             switch_endpoint=SWITCH_ENDPOINT,
             ff_theme=_normalize_theme(theme),
+            zones=date_range.zone_list() if only_switch is None else [],
         )
 
     def render_cell(
@@ -789,6 +819,11 @@ class Dashboard:
                 # `r.values` would find `dict.values`, the method. Names, not
                 # ids, on a dictionary's column.
                 "vals": dictionaries.values_text(f, dicts or {}),
+                # A date range: the zone it is shown in, after the values; and
+                # a relative one says what it is (`day-6d – now`) in its title.
+                "zone": f.shown_zone if f.is_dates else "",
+                "tip": " – ".join(map(str, f.values)) if f.is_dates and any(
+                    when.is_relative(str(v)) for v in f.values) else "",
             }
 
         rows = []
@@ -800,10 +835,12 @@ class Dashboard:
         for f in declared:
             if applies(f):
                 rows.append({"source": _DECLARED_SOURCE, **label(f)})
+        defaults = set(self.default_tokens())
         for token, f in filters_mod.global_filters(cf_tokens):
             if applies(f):
                 rows.append({
-                    "source": _GLOBAL_SOURCE, "remove": [token], "edit": token, **label(f),
+                    "source": _DEFAULT_SOURCE if token in defaults else _GLOBAL_SOURCE,
+                    "remove": [token], "edit": token, **label(f),
                 })
         for emitter, f in filters_mod.by_emitter(cf_tokens):
             if emitter == filters_mod.GLOBAL:
@@ -823,13 +860,18 @@ class Dashboard:
 
     def _filter_panel(
         self, cid, applied, emitted, dataset, rows, types, is_open=False,
-        chart_description="",
+        chart_description="", cf_tokens=(),
     ) -> str:
         """The cell's filter badge and panel, ending in the + form that adds a
         global quick filter on one of this chart's columns. `is_open` renders it
-        already open (see `render_skeleton`'s `open_filter`)."""
+        already open (see `render_skeleton`'s `open_filter`). Its header has
+        two icons for the whole page: drop every filter, and go back to the
+        defaults — each shown only when it would change something."""
+        defaults = self.default_tokens()
         return _FILTER_PANEL_TEMPLATE.render(
             cid=cid,
+            can_clear=bool(cf_tokens),
+            can_reset=bool(defaults) and sorted(cf_tokens) != sorted(defaults),
             is_open=is_open,
             chart_description=chart_description,
             applied=applied,
@@ -1057,6 +1099,7 @@ class Dashboard:
             "panel": self._filter_panel(
                 cid, applied, emitted, dataset, rows, types, open_filter,
                 chart_description=(kwargs.get("description") or "").strip(),
+                cf_tokens=list(cf_tokens),
             ),
         }
 
@@ -1121,9 +1164,12 @@ SOURCE_ICONS = {
         '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>'
     ),
     "selected": _source_icon('<path d="M4 2.5 12 7.7l-3.6.9 2 3.9-1.6.8-2-3.9L4 12z"/>'),
+    # A pin: a default of the dashboard (`filters:`).
+    "default": _source_icon('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>'),
 }
 _DECLARED_SOURCE = {"name": "Built-in", "glyph": "", "role": "declared"}
 _GLOBAL_SOURCE = {"name": "Global", "glyph": "", "role": "global"}
+_DEFAULT_SOURCE = {"name": "Default", "glyph": "", "role": "default"}
 
 
 def _description(raw, where: str) -> str:
@@ -1441,8 +1487,8 @@ def rename_column_refs(text: str, dataset: str, renames: dict[str, str]) -> str:
     """Rewrite references to `dataset`'s renamed columns (`{old: new}`) in a
     dashboard's YAML text — the cascade when a dataset's column mapping renames
     one. Only where a column can be named: in the charts on that dataset (`x`,
-    `y`, `column`, `lat`, `lng`, the `columns`/`sort` lists, filters) and in that
-    dataset's calcs (formulas, filters). Titles, comments and everything else
+    `y`, `column`, `lat`, `lng`, the `columns`/`sort` lists, filters), in that
+    dataset's calcs (formulas, filters), and in the default `filters:`. Titles, comments and everything else
     stay byte-for-byte; a dashboard carrying its own inline `dataset` of that
     name isn't about the managed one, so it's left alone."""
     if not renames or dataset not in Dashboard.dataset_names(text):
@@ -1455,6 +1501,13 @@ def rename_column_refs(text: str, dataset: str, renames: dict[str, str]) -> str:
         if span:
             first, last = span
             lines[first:last] = _rename_columns_in(lines[first:last], renames)
+    # The defaults name a column of every dataset: one this dashboard reads
+    # renamed it, so they follow.
+    start = next((i for i, l in enumerate(lines) if re.match(r"filters[ \t]*:", l)), None)
+    if start is not None:
+        last = next((i for i in range(start + 1, len(lines))
+                     if lines[i].strip() and not lines[i][:1].isspace()), len(lines))
+        lines[start:last] = _rename_columns_in(lines[start:last], renames)
     return "\n".join(lines)
 
 

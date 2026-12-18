@@ -38,6 +38,7 @@ from functools import reduce
 import polars as pl
 
 from fireflyer import filters as filters_mod
+from fireflyer import when
 
 # The reductions a calc's `agg` may name. `count` needs no formula (row
 # count); the rest reduce the calc's row-level formula. Deliberately small —
@@ -318,8 +319,8 @@ def lookup_of(text: str) -> Lookup | None:
     return Lookup(source, m.group(2) or source, m.group(3), m.group(4))
 
 
-# `str2dt(<column>, <pattern>)` turns a string (or integer) column into a real
-# Date/Datetime, so a `YYYYMMDD` column can be a chart's axis. The pattern is
+# `str2dt(<column>, <pattern>[, <zone>])` turns a string (or integer) column
+# into an instant (a UTC Datetime), so a `YYYYMMDD` column can be a chart's axis. The pattern is
 # written the way people write dates; these tokens map to strptime codes and
 # every other character passes through as a literal separator.
 _PATTERN_CODES = {
@@ -337,25 +338,65 @@ _PATTERN_CODES = {
     "Z": "%#z",
 }
 _PATTERN_CODE_RE = re.compile("|".join(sorted(_PATTERN_CODES, key=len, reverse=True)))
-# Any of these makes the result a Datetime rather than a plain Date. `Z` counts:
-# an offset is only meaningful on a value that carries a time.
+# Any of these makes the text carry a time. `Z` counts: an offset is only
+# meaningful on a value that carries a time.
 _TIME_CODES = ("HH", "mm", "ss", "Z")
+_UTC = pl.Datetime("us", "UTC")
+
+
+def _pattern_zone(raw: str) -> tuple[str, str]:
+    """`YYYY-MM-DD, Europe/Kyiv` -> the pattern and the zone ("" for none).
+    The zone is the text after the last comma, when that is a zone: a
+    pattern may hold a comma of its own (`DD.MM, YYYY`)."""
+    pattern, comma, tail = raw.rpartition(",")
+    if comma and when.zone_info(tail.strip()):
+        return pattern.strip(), tail.strip()
+    return raw, ""
 
 
 def _str2dt_expr(column: str, pattern: str) -> pl.Expr:
-    """Parse `column` with `pattern`. Values that don't match become null
-    (`strict=False`) — one malformed row shouldn't blow up a dashboard — and the
-    column is cast to text first so an integer `20240115` parses too.
+    """Parse `column` with `pattern` into an instant, in UTC. Values that
+    don't match become null (`strict=False`) — one malformed row shouldn't
+    blow up a dashboard — and the column is cast to text first so an integer
+    `20240115` parses too. A date with no time is 00:00.
 
-    A pattern ending in `Z` reads the UTC offset, and the result is **normalized
-    to UTC**: `2024-06-26 17:14:03+03:00` buckets and labels as `14:14:03`."""
+    The zone of the text: a pattern ending in `Z` reads the offset from each
+    value (`2024-06-26 17:14:03+03:00` is `14:14:03` UTC); else the optional
+    third argument, `str2dt(day, YYYY-MM-DD, Europe/Kyiv)`; else UTC. A local
+    time the clocks skip moves forward by the gap (an hour), one they pass
+    twice takes the earlier (`when.localize`).
+
+    A cell may also hold a relative value (`now-3d`, `day-1d+9h`), resolved
+    in that zone on every read — inline data that stays recent."""
+    pattern, zone = _pattern_zone(pattern)
     if not pattern:
         raise CalcError("str2dt() needs a pattern, e.g. str2dt(order_date, YYYYMMDD)")
-    fmt, has_time = date_pattern(pattern)
+    fmt, _ = date_pattern(pattern)
+    if zone and "Z" in pattern:
+        raise CalcError(f"str2dt() reads the offset from the text (Z), so it takes no zone: drop {zone}")
     text = pl.col(column).cast(pl.String, strict=False)
-    if has_time:
-        return text.str.to_datetime(fmt, strict=False)
-    return text.str.to_date(fmt, strict=False)
+    parsed = text.str.to_datetime(fmt, strict=False, time_unit="us")
+    if "Z" not in pattern:
+        local = zone or when.UTC
+        parsed = pl.coalesce(
+            parsed.dt.replace_time_zone(local, ambiguous="earliest", non_existent="null"),
+            # Skipped by the clocks: an hour later is the same instant.
+            (parsed + pl.duration(hours=1)).dt.replace_time_zone(local, ambiguous="earliest", non_existent="null"),
+        )
+    # Polars runs this in a thread of its own: the clock is read here.
+    at = when.now()
+    relative = text.map_batches(lambda cells: _relative_cells(cells, zone or when.UTC, at), return_dtype=_UTC)
+    return pl.coalesce(parsed.dt.convert_time_zone(when.UTC), relative)
+
+
+def _relative_cells(cells: pl.Series, zone: str, at) -> pl.Series:
+    """Each cell that is a relative value, as its instant; null elsewhere.
+    Most columns hold none, so one vectorised look comes first."""
+    found = cells.str.contains(when.RELATIVE_PATTERN).fill_null(False)
+    if not found.any():
+        return pl.Series(cells.name, [None] * len(cells), dtype=_UTC)
+    resolved = {v: when.resolve(v, zone, at) for v in cells.filter(found).unique().to_list()}
+    return pl.Series(cells.name, [resolved.get(v) for v in cells.to_list()], dtype=_UTC)
 
 
 def to_number_expr(expr: pl.Expr) -> pl.Expr:

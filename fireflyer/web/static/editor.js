@@ -66,14 +66,17 @@ async function run() {
   try {
     // The filters in play live in the address bar (`f`, written by the
     // /dashboard route as you filter), so every render — first load, a shared
-    // link, a YAML edit — starts from them instead of dropping them.
-    const state = new URLSearchParams(location.search).get('f') || '';
+    // link, a YAML edit — starts from them instead of dropping them. A link
+    // with no `f` opens with the dashboard's defaults (`filters:`), and so
+    // does edit mode, where the global filters *are* the defaults.
+    const params = new URLSearchParams(location.search);
+    const state = currentMode === 'edit' || !params.has('f') ? null : params.get('f');
     // What the tree tables have open (`t`, written as you open them) likewise.
     const trees = new URLSearchParams(location.search).get('t') || '';
     const asView = currentMode === 'view';
     const tab = activeTab === null ? '' : 'active_tab=' + activeTab + '&';
-    const res = await fetch('/execute?' + tab + 'f=' + encodeURIComponent(state)
-      + '&t=' + encodeURIComponent(trees)
+    const res = await fetch('/execute?' + tab + (state === null ? '' : 'f=' + encodeURIComponent(state) + '&')
+      + 't=' + encodeURIComponent(trees)
       + '&open=' + encodeURIComponent(location.hash)
       + '&role=' + encodeURIComponent(asView ? viewRole : '')
       + '&user=' + encodeURIComponent(asView ? viewUser : ''), {
@@ -146,15 +149,46 @@ let DRAFT_KEY = 'ff-draft:' + (dashId || location.pathname);
 // request says which dashboard it's about — fetch and htmx alike. Encoded, as
 // a header is Latin-1 and a name needn't be.
 const DASH_HEADER = 'X-FF-Dashboard';
+// The viewer's time zone (`fireflyer/when.py`): every date on the dashboard is
+// shown in it, and "today" in a filter is its day. The link's (`z`), so a link
+// shows the same bars to everyone, else the browser's — which then goes in
+// the URL, so a link someone copies carries it. Only a script can read the
+// browser's zone: no request says it.
+const BROWSER_ZONE = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC';
+function viewZone() { return new URLSearchParams(location.search).get('z') || BROWSER_ZONE; }
+(function keepZoneInUrl() {
+  const url = new URL(location.href);
+  if (url.searchParams.has('z')) return;
+  url.searchParams.set('z', BROWSER_ZONE);
+  history.replaceState(history.state, '', url);
+})();
+function zoneHeaders(set) {
+  set('X-FF-Zone', viewZone());
+  set('X-FF-Browser-Zone', BROWSER_ZONE);
+}
 const pageFetch = fetch;
 window.fetch = function(url, options) {
-  if (!dashId || new URL(url, location.href).origin !== location.origin) return pageFetch(url, options);
+  if (new URL(url, location.href).origin !== location.origin) return pageFetch(url, options);
   const headers = new Headers((options && options.headers) || {});
-  headers.set(DASH_HEADER, encodeURIComponent(dashId));
+  if (dashId) headers.set(DASH_HEADER, encodeURIComponent(dashId));
+  zoneHeaders((k, v) => headers.set(k, v));
   return pageFetch(url, Object.assign({}, options, {headers}));
 };
 document.addEventListener('htmx:configRequest', e => {
   if (dashId) e.detail.headers[DASH_HEADER] = encodeURIComponent(dashId);
+  zoneHeaders((k, v) => { e.detail.headers[k] = v; });
+  // Edit mode: a filter typed in a panel is a default of the dashboard, so
+  // the server writes it into the YAML (`filters:`) and says so (`ff-defaults`).
+  if (currentMode === 'edit') e.detail.parameters['edit_defaults'] = '1';
+});
+// Edit mode: a filter typed, changed or removed in a panel changed the
+// dashboard's defaults. The answer is drawn from the new YAML, which its
+// hidden `yaml_text` holds: that is now the editor's.
+document.body.addEventListener('ff-defaults', () => {
+  const sent = outEl.querySelector('#fireflyer-dashboard input[name=yaml_text]');
+  if (!sent || sent.value === codeEl.value) return;
+  codeEl.value = sent.value;
+  updateSaveState();
 });
 // What happens here with no request of its own (discard, a mode, view as).
 function logActivity(action, detail) {
@@ -669,7 +703,18 @@ function setMode(mode) {
   if (!(mode in MODES)) return;
   if (mode !== currentMode) logActivity('mode', {mode, from: currentMode});
   const wasView = currentMode === 'view';
+  const wasEdit = currentMode === 'edit';
   currentMode = mode;
+  // Edit mode shows what a new viewer sees — the dashboard's defaults — not
+  // the filters of this link, which it drops (`run` sends no `f` here).
+  if (mode === 'edit' && !wasEdit) {
+    const url = new URL(location.href);
+    if (url.searchParams.has('f')) {
+      url.searchParams.delete('f');
+      history.replaceState(history.state, '', url);
+      run();
+    }
+  }
   // A role only holds in view mode: crossing in or out of it re-renders.
   if (rolePick) {
     rolePick.hidden = mode !== 'view';

@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -71,7 +72,9 @@ def _format(value, is_num: bool) -> str:
     Numeric columns get thousands separators (1,234,567). Booleans look numeric
     to `isinstance(int)` but their column dtype is non-numeric, so `is_num`
     keeps them out of this branch. No value reads Unknown, and a dictionary's
-    item its name (`filters.text_of`).
+    item its name (`filters.text_of`). A time reads to the minute, with no
+    offset: the scan has put it in the viewer's zone, which the panel names;
+    00:00 reads as the date alone.
     """
     if value is None:
         return filters_mod.UNKNOWN
@@ -80,6 +83,8 @@ def _format(value, is_num: bool) -> str:
         return f"{value:,}"
     if isinstance(value, list):                 # a list column (`to_list()`): its items
         return ", ".join(str(v) for v in value if v is not None)
+    if isinstance(value, datetime):             # to the minute, in the viewer's zone
+        return f"{value:%Y-%m-%d}" if (value.hour, value.minute) == (0, 0) else f"{value:%Y-%m-%d %H:%M}"
     return str(value)
 
 
