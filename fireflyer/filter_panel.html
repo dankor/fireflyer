@@ -30,8 +30,20 @@
     </div>
     {#- The filters' own header: just the funnel — each row says what it is by
         its icons, so the table needs no column headings. -#}
-    <div class="fireflyer-filter-head" role="heading" aria-level="3" aria-label="Filters" title="Filters">
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3h11L9.3 8.3v4.2L6.7 13.8V8.3z"/></svg>
+    <div class="fireflyer-filter-head">
+      <span role="heading" aria-level="3" aria-label="Filters" title="Filters"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3h11L9.3 8.3v4.2L6.7 13.8V8.3z"/></svg></span>
+      {#- For the whole page, not this chart: drop every filter, or go back to
+          the dashboard's defaults (`filters:`). -#}
+      {%- if can_clear %}
+      <button type="button" class="fireflyer-filter-all" title="Remove all filters" aria-label="Remove all filters" hx-post="{{ hx.endpoint }}" hx-target="{{ hx.target }}" hx-swap="outerHTML" hx-include="{{ hx.include }}" hx-vals='{{ {"clear": "1", "open_filter": cid}|tojson }}'>
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3h11L9.3 8.3v4.2L6.7 13.8V8.3z"/><path d="M2 14 14 2"/></svg>
+      </button>
+      {%- endif %}
+      {%- if can_reset %}
+      <button type="button" class="fireflyer-filter-all" title="Back to the default filters" aria-label="Back to the default filters" hx-post="{{ hx.endpoint }}" hx-target="{{ hx.target }}" hx-swap="outerHTML" hx-include="{{ hx.include }}" hx-vals='{{ {"reset": "1", "open_filter": cid}|tojson }}'>
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5v3h3"/></svg>
+      </button>
+      {%- endif %}
     </div>
     {%- if rows %}
     <table class="fireflyer-filter-table">
@@ -55,7 +67,7 @@
           {{- r.type|safe }}<span class="col-name" title="{{ r.column }}">{{ r.column }}</span>
         </td>
         <td class="op" title="{{ r.op_word }}" aria-label="{{ r.op_word }}">{{ r.op }}</td>
-        <td class="vals" title="{{ r.vals }}">{{ r.vals }}</td>
+        <td class="vals" title="{{ r.tip or r.vals }}">{{ r.vals }}{% if r.zone %} <span class="vals-zone">{{ r.zone }}</span>{% endif %}</td>
         <td class="rm">
           {%- if r.edit %}
           {#- A global filter was typed, so it can be retyped: loads it into the

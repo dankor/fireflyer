@@ -145,10 +145,13 @@
 .ff-filter-choices-note { color: var(--muted); font-size: 12px; font-style: italic; padding: 2px 0; }
 /* `between` on a date column: one field showing the range (`date_range.html`).
    The modal body scrolls, which would clip a floating popover, so here the
-   calendar opens inline under the field — one month, to fit the column.
+   calendar opens inline, on a line of its own, its two months sharing it.
    Scoped to the builder's rows: this stylesheet is on the editor page, and the
    dashboard's own filter panel there draws its two-month popover itself. */
 .ff-filter-row .ff-range { min-width: 0; }
+/* Open, it takes a line of its own under the column and the op: the values
+   column alone is too narrow for two fields, a zone and two months. */
+.ff-filter-row .ff-range[open] { grid-column: 1 / 4; grid-row: 2; }
 .ff-filter-row .ff-range-field {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   list-style: none; cursor: pointer; white-space: nowrap;
@@ -157,33 +160,42 @@
 .ff-filter-row .ff-range-label { overflow: hidden; text-overflow: ellipsis; }
 .ff-filter-row .ff-range[open] > .ff-range-field { border-color: var(--accent); }
 .ff-filter-row .ff-cal { margin-top: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
-.ff-filter-row .ff-cal-month + .ff-cal-month { display: none; }
-.ff-filter-row .ff-cal-inputs { display: flex; align-items: flex-end; gap: 6px; margin-bottom: 6px; }
-.ff-filter-row .ff-cal-typed { display: flex; flex-direction: column; flex: 1 1 0; gap: 2px; min-width: 0; }
-.ff-filter-row .ff-cal-typed span { font-size: 11px; color: var(--muted); }
-.ff-filter-row .ff-cal-typed .ff-input { width: 100%; box-sizing: border-box; padding: 4px 6px; font-variant-numeric: tabular-nums; }
-.ff-filter-row .ff-cal-dash { padding-bottom: 6px; color: var(--muted); }
-.ff-filter-row .ff-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
-.ff-filter-row .ff-cal-hint { font-size: 11px; color: var(--muted); text-align: center; }
+.ff-filter-row .ff-cal-inputs { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.ff-filter-row .ff-cal-typed { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 4px 6px; font-variant-numeric: tabular-nums; }
+.ff-filter-row .ff-cal-zone { flex: 0 1 120px; min-width: 0; box-sizing: border-box; padding: 4px 6px; color: var(--muted); }
+.ff-filter-row .ff-cal-dash { color: var(--muted); }
+/* The column is narrow: the quick options wrap in a line above the two
+   calendars, which share the width. */
+.ff-filter-row .ff-cal-presets { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; }
+.ff-filter-row .ff-cal-preset {
+  padding: 2px 8px; border: 1px solid var(--border); border-radius: 10px; background: none;
+  color: var(--text); font: inherit; font-size: 11px; cursor: pointer;
+}
+.ff-filter-row .ff-cal-preset:hover { background: var(--bg); }
+.ff-filter-row .ff-cal-preset.is-active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ff-filter-row .ff-cal-months { display: flex; gap: 12px; }
+.ff-filter-row .ff-cal-month { flex: 1 1 0; min-width: 0; }
+.ff-filter-row .ff-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 2px; margin-bottom: 4px; }
+.ff-filter-row .ff-cal-select {
+  min-width: 0; padding: 1px 2px; border: 0; border-radius: 4px; background: none;
+  color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.ff-filter-row .ff-cal-select:hover { background: var(--bg); }
 .ff-filter-row .ff-cal-nav {
-  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px;
   padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text); cursor: pointer;
 }
 .ff-filter-row .ff-cal-nav:hover { background: var(--bg); }
-.ff-filter-row .ff-cal-title { margin-bottom: 4px; text-align: center; font-weight: 600; font-size: 12px; }
 .ff-filter-row .ff-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; }
 .ff-filter-row .ff-cal-wd { text-align: center; font-size: 10px; color: var(--muted); }
 .ff-filter-row .ff-cal-day {
-  height: 26px; padding: 0; border: 0; border-radius: 50%; background: none;
-  color: var(--text); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer;
+  height: 24px; padding: 0; border: 0; border-radius: 50%; background: none;
+  color: var(--text); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer;
 }
 .ff-filter-row .ff-cal-day:hover { box-shadow: inset 0 0 0 1px var(--text); }
-.ff-filter-row .ff-cal-day.is-today { text-decoration: underline; text-underline-offset: 3px; }
+.ff-filter-row .ff-cal-day.is-today { box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 600; }
 .ff-filter-row .ff-cal-day.in-range { border-radius: 0; background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .ff-filter-row .ff-cal-day.is-start, .ff-filter-row .ff-cal-day.is-end { background: var(--accent); color: #fff; font-weight: 600; }
-.ff-filter-row .ff-range.is-picking .is-start ~ .ff-cal-day:has(~ .ff-cal-day:hover) {
-  border-radius: 0; background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
 .ff-filter-row { align-items: start; }
 .ff-filter-del {
   display: inline-flex; align-items: center; justify-content: center;

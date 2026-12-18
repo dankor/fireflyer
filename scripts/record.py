@@ -366,23 +366,63 @@ def filter_number(clip: Clip) -> None:
 
 
 def filter_date(clip: Clip) -> None:
-    """docs/use-cases.md → "Filter dates": order_day over June's first two weeks,
-    on the calendar (which opens on the data's latest month)."""
+    """docs/use-cases.md → "Filter dates": order_day over the last 7 days (a
+    quick option, which moves with the clock), then the range changed on the
+    calendars: the left one sets the start, the right one the end."""
     page = clip.page
     form = f"{_ORDERS_KPI} form.fireflyer-filter-add"
     clip.goto("/d/demo/orders-overview")
     clip.hold(1.2)
-    # Up a little, so the two-month calendar fits the clip's height.
+    # Up a little, so the picker fits the clip's height.
     page.evaluate("document.querySelector('.pane-body').scrollTop = 40")
     clip.hold(0.4)
     _open(clip, _ORDERS_KPI)
     _column(clip, _ORDERS_KPI, "order_day", "between")
     page.wait_for_selector(f"{form} .ff-range > summary")
     clip.tap(f"{form} .ff-range > summary", settle=0.8)
-    clip.tap(f"{form} .ff-cal-day[aria-label$='June 1, 2026']", settle=0.8)
-    clip.tap(f"{form} .ff-cal-day[aria-label$='June 14, 2026']", settle=1.2)
+    clip.tap(f"{form} .ff-cal-preset:has-text('Last 7 days')", settle=1.2)
     _add(clip, _ORDERS_KPI)
-    _look(clip, _ORDERS_KPI, 3.0)                                    # the bars are those days
+    _look(clip, _ORDERS_KPI, 2.4)                                    # the bars are those days
+    # The pencil of the range (the last row: the default comes first).
+    _open(clip, _ORDERS_KPI)
+    clip.tap(f"{_ORDERS_KPI} .fireflyer-filter-table tr:last-of-type .fireflyer-filter-edit", settle=1.0)
+    clip.tap(f"{form} .ff-range > summary", settle=0.8)
+    clip.tap(f"{form} .ff-cal-month[data-side=left] .ff-cal-nav[aria-label='Previous month']", settle=0.8)
+    clip.tap(f"{form} .ff-cal-month[data-side=left] .ff-cal-day >> text='1'", settle=0.8)
+    clip.tap(f"{form} .ff-cal-month[data-side=right] .ff-cal-day >> text='14'", settle=1.2)
+    _add(clip, _ORDERS_KPI)
+    _look(clip, _ORDERS_KPI, 3.0)
+
+
+def filter_default(clip: Clip) -> None:
+    """docs/use-cases.md → "Open with default filters": the pinned default,
+    every filter removed, the defaults back; then in edit mode a new default,
+    which code mode shows under `filters:` (not saved)."""
+    page = clip.page
+    form = f"{_ORDERS_KPI} form.fireflyer-filter-add"
+    clip.goto("/d/demo/orders-overview")
+    clip.hold(1.2)
+    _open(clip, _ORDERS_KPI, settle=1.4)                             # the pinned default
+    clip.tap(f"{_ORDERS_KPI} .fireflyer-filter-all[title='Remove all filters']", settle=2.0)
+    clip.tap(f"{_ORDERS_KPI} .fireflyer-filter-all[title='Back to the default filters']", settle=2.0)
+    _look(clip, _ORDERS_KPI, 0.8)
+    clip.click("#ff-modes button[data-mode=edit]", settle=0.8)
+    _open(clip, _ORDERS_KPI)
+    _column(clip, _ORDERS_KPI, "order_day", "between")
+    page.wait_for_selector(f"{form} .ff-range > summary")
+    clip.tap(f"{form} .ff-range > summary", settle=0.8)
+    clip.tap(f"{form} .ff-cal-preset:has-text('Last month')", settle=1.0)
+    _add(clip, _ORDERS_KPI)
+    _look(clip, _ORDERS_KPI, 1.4)
+    clip.click("#ff-modes button[data-mode=code]", settle=0.4)
+    page.evaluate("""() => {
+        // Wide enough to read the filter lines whole.
+        document.querySelector('.layout').style.setProperty('--panel-w', '600px');
+        const view = document.getElementById('code').cmView;
+        const at = view.state.doc.toString().indexOf('filters:');
+        view.scrollDOM.scrollTop = view.lineBlockAt(at).top - 60;
+    }""")
+    clip.hold(3.0)
 
 
 def filter_yes_no(clip: Clip) -> None:
@@ -786,6 +826,7 @@ def switch(clip: Clip) -> None:
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
+    "filter-default": filter_default,
     "filter-yes-no": filter_yes_no, "filter-list": filter_list,
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,

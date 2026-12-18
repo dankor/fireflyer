@@ -90,6 +90,7 @@ import polars as pl
 import yaml
 
 from fireflyer import filters as filters_mod
+from fireflyer import when
 from fireflyer.calcs import (CalcError, Lookup, column_name_error, compile_formula, formula_names, lookup_of,
                              lookup_order_error)
 
@@ -399,9 +400,15 @@ def _permissions(raw) -> dict[str, list[dict]]:
             out[str(role)] = []
             continue
         try:
-            out[str(role)] = [f.as_dict() for f in filters_mod.normalize(spec)]
+            found = filters_mod.normalize(spec)
         except filters_mod.FilterError as exc:
             raise MappingError(f"permissions of {role!r}: {exc}") from exc
+        # The build counts the rows a role sees: a range that moves with the
+        # clock would make that count wrong the next day.
+        moving = next((v for f in found for v in f.values if when.is_relative(str(v))), None)
+        if moving is not None:
+            raise MappingError(f"permissions of {role!r}: a role's dates are fixed, not relative ({moving})")
+        out[str(role)] = [f.as_dict() for f in found]
     return out
 
 

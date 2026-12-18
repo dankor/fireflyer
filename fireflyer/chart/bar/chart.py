@@ -1,11 +1,14 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from datetime import timedelta
+
 import jinja2
 import polars as pl
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
+from fireflyer import when
 from fireflyer.params import (
     CalcParam,
     ChoiceParam,
@@ -150,6 +153,8 @@ _TOTAL = "__total__"
 _X_UNKNOWN = "__x_unknown__"
 _BUCKET = "__bucket__"
 _BUCKET_END = "__bucket_end__"
+# A bucket's last minute is in its range: the next one starts a minute later.
+_MINUTE = timedelta(minutes=1)
 
 
 def _relabel(bars: list[dict], legend: list[dict]) -> None:
@@ -322,7 +327,8 @@ def _segment_token(
     """The crossfilter token for one segment: **both** of its dimensions, since a
     segment *is* an (x, y) cell. One token, so the pair toggles as a unit.
 
-    A bucketed axis contributes a half-open range (`2026-06` is all of June);
+    A bucketed axis contributes a range, both ends in (`2026-06` is June 1
+    00:00 to June 30 23:59, with the offsets of the zone it is drawn in);
     a categorical one contributes the exact value. With no `y` there is only one
     dimension to filter on, so the token carries the bucket alone."""
     if not emitter:
@@ -712,7 +718,8 @@ class Bar:
         # which filters on the exact value instead — and so does the Unknown
         # bucket, which has no range: its token selects null.
         spans = (
-            {label: span for label, *span in by_x.select(_X_LABEL, _BUCKET, _BUCKET_END).iter_rows()
+            {label: (when.text(start), when.text(end - _MINUTE))
+             for label, start, end in by_x.select(_X_LABEL, _BUCKET, _BUCKET_END).iter_rows()
              if label != filters_mod.NULL}
             if chosen
             else {}

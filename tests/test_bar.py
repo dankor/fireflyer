@@ -832,8 +832,9 @@ layout:
 
 
 def test_bucketed_axis_click_filters_a_date_range(csv_to_parquet):
-    """A bucket is a range — `2026-01` is all of January — so the click has to
-    emit `>= start, < end`. An exact-value filter would match only the 1st."""
+    """A bucket is a range — `2026-01` is all of January — so the click
+    emits its first and last minute, in the zone it is drawn in. An
+    exact-value filter would match only the 1st."""
     import datetime
 
     from fireflyer import filters as filters_mod
@@ -851,21 +852,33 @@ def test_bucketed_axis_click_filters_a_date_range(csv_to_parquet):
     token = next(
         t for t in re.findall(r'"toggle": "([^"]+)"', html) if "2026-01-01" in t
     )
-    assert token == "by_day|order_day~2026-01-01~2026-02-01|status=paid"
+    assert token == "by_day|order_day~2026-01-01 00:00+00:00~2026-01-31 23:59+00:00|status=paid"
 
     span = next(
         f for f in filters_mod.decode_tokens([token]) if f.op == "between"
     )
-    assert span.values == ("2026-01-01", "2026-02-01")   # half-open, tiles cleanly
-
     # And it selects exactly January — 31 days, not one.
     import polars as pl
 
     frame = pl.read_parquet(parquet).with_columns(
-        pl.col("day").str.to_date("%Y-%m-%d").alias("order_day")
+        pl.col("day").str.to_datetime("%Y-%m-%d", time_zone="UTC").alias("order_day")
     )
-    kept = frame.filter(*filters_mod.predicates([span], frame.columns))
+    kept = frame.filter(*filters_mod.predicates([span], frame.schema))
     assert kept.height == 31
+
+
+def test_a_bucket_is_the_viewers_day(csv_to_parquet):
+    """The bar buckets by the viewer's days: in Kyiv a day starts at 22:00 or
+    21:00 UTC, and the click says so."""
+    import datetime
+
+    from fireflyer import when
+
+    parquet = csv_to_parquet("day,status,amount\n2026-01-01,paid,1\n2026-01-02,paid,1\n", "kyiv_days")
+    with when.viewing("Europe/Kyiv"):
+        html = ff.Dashboard.from_yaml(_date_axis_yaml(parquet)).to_html(grain_tokens=["by_day|day"])
+    tokens = re.findall(r'"toggle": "([^"]+)"', html)
+    assert "by_day|order_day~2026-01-01 00:00+02:00~2026-01-01 23:59+02:00|status=paid" in tokens
 
 
 def test_only_the_clicked_cell_highlights(csv_to_parquet):

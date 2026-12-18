@@ -72,7 +72,7 @@ def test_formulas_give_the_types():
     ])
     # `total` came out whole (3, 12), so it's integers too.
     assert out.schema == {"id": pl.Int64, "price": pl.Float64, "s": pl.String,
-                          "total": pl.Int64, "day": pl.Date}
+                          "total": pl.Int64, "day": pl.Datetime("us", "UTC")}
     assert out.row(0)[:4] == (1, 1.5, "a", 3)
     assert out["price"][1] is None                  # an empty cell is missing, not an error
 

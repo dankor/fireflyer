@@ -35,7 +35,9 @@ Display a calc distribution as **stacked** vertical bars, broken down by a secon
   years stay on `day`. **Day is the floor** — sub-daily timestamps all land in
   their day's bucket (an hourly bar chart is a different chart, not a grain of
   this one). Year is the ceiling — a long enough range overflows the cap and
-  scrolls.
+  scrolls. The buckets are the **viewer's** days, weeks and months: the scan
+  shows each time in the viewer's zone (architecture.md, "Time"), and the
+  chart truncates there.
 - Bucketing happens **before** the calc aggregates, so a month's bar is the calc
   over that month's rows, not a roll-up of daily results (which would break
   `avg`/`dcount`).
@@ -114,9 +116,11 @@ Display a calc distribution as **stacked** vertical bars, broken down by a secon
 - Inside a dashboard, clicking a segment crossfilters **both** of its
   dimensions — a segment *is* an (x, y) cell. Both parts ride in one token, so
   they toggle as a unit: clicking the same segment again clears both halves,
-  never one. A bucketed x contributes a **half-open `between` range** (`2026-06`
-  is `>= 2026-06-01, < 2026-07-01`), since an exact-value filter would match
-  only the first day of the bucket; a categorical x contributes the exact value.
+  never one. A bucketed x contributes a **`between` range, both ends in**: the
+  bucket's first and last minute with the offset of the viewer's zone (`2026-06`
+  is `2026-06-01 00:00+03:00` to `2026-06-30 23:59+03:00`), since an
+  exact-value filter would match only the first day of the bucket; a
+  categorical x contributes the exact value.
   Because the selection is a whole token, the chart highlights the **one cell**
   that was clicked — matching on the series value alone lit that colour in every
   bucket.

@@ -29,6 +29,7 @@ column of every type to filter.
   - [Filter with a built-in filter](#filter-with-a-built-in-filter)
   - [Filter with a cross-filter](#filter-with-a-cross-filter)
   - [Filter with a global filter](#filter-with-a-global-filter)
+  - [Open with default filters](#open-with-default-filters)
   - [Filter with a role](#filter-with-a-role)
   - [Filter text](#filter-text)
   - [Filter numbers](#filter-numbers)
@@ -237,6 +238,26 @@ Edit or remove it from the same row.
 
 ![Adding a global filter from a chart's panel](../media/filter-global.webp)
 
+### Open with default filters
+
+A dashboard can open with filters already set: its **defaults**. A link with
+no filters opens with them, on every chart with the column. In a chart's
+panel a default has a pin. Change or remove it as any global filter. The two
+icons at the right of the panel's line remove all filters, or go back to the
+defaults.
+
+To set them, go to edit mode: there the global filters *are* the defaults.
+Add, change or remove one in a panel, then click **Save**. They are written to
+the top-level `filters:` of the YAML:
+
+```yaml
+filters:
+  - {column: status, op: ni, values: [cancelled]}
+  - {column: order_day, op: between, values: [month-1m, month-1min]}
+```
+
+![Default filters: removed, back again, and a new one set in edit mode](../media/filter-default.webp)
+
 ### Filter with a role
 
 Previewing the dashboard as a role (the view-as picker in view mode) adds that
@@ -265,11 +286,24 @@ and *to*, or drag the slider over the column's values. Both ends are included:
 
 ### Filter dates
 
-`↔` opens a calendar on the data's latest month: click the first day, then the
-last (or type them under **Start** and **End**), and the chart follows those
-days. `=` and `≠` tick single days.
+`↔` opens a range on the data's latest month:
 
-![Filtering dates: the first two weeks of June](../media/filter-date.webp)
+- Click a **quick option**, such as **Last 7 days**. The range then moves with
+  the clock: tomorrow it is tomorrow's last 7 days, also in a link.
+- Or click a day on the **left** calendar for the start, and on the **right**
+  one for the end. Each calendar has its own arrows, month and year.
+- Or type the start and the end: a date (`2026-06-01`), or a relative value
+  such as `day-13d` (13 days ago), `month` (the 1st) or `now-24h`.
+
+Both ends are in, to the minute: a start day begins at 00:00 and an end day
+stops at 23:59. The days are those of the zone beside the fields, which is
+yours unless you pick another. Apply the range with **+**. `=` and `≠` tick
+single days.
+
+Every date shows in your time zone, and the link keeps it (`z`), so a link
+shows the same days to everyone who opens it.
+
+![Filtering dates: the last 7 days, then two weeks picked on the calendars](../media/filter-date.webp)
 
 ### Filter yes / no
 

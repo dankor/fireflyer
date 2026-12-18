@@ -25,6 +25,7 @@ from fireflyer import config_edit
 from fireflyer import date_range
 from fireflyer import dictionaries
 from fireflyer import number_range
+from fireflyer import when
 from fireflyer import yaml_assist
 from fireflyer import filters as filters_mod
 from fireflyer import calcs_edit
@@ -210,6 +211,25 @@ async def _hsts(request: Request, call_next):
     if os.environ.get("FIREFLYER_HSTS") == "1" and request.url.scheme == "https":
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
+
+
+# The viewer's time zone (`when.py`): editor.js sends the link's (`z`), else the
+# browser's, and the browser's own, with every request.
+_ZONE_HEADER = "X-FF-Zone"
+_BROWSER_ZONE_HEADER = "X-FF-Browser-Zone"
+
+
+@app.middleware("http")
+async def _viewer_zone(request: Request, call_next):
+    """Every date a request reads or writes is in the viewer's zone: a bar's
+    days, a table's times, "today" in a filter. No header (a test, a probe)
+    is UTC."""
+    tokens = when.set_zone(request.headers.get(_ZONE_HEADER, ""),
+                           request.headers.get(_BROWSER_ZONE_HEADER, ""))
+    try:
+        return await call_next(request)
+    finally:
+        when.reset(tokens)
 
 
 # --- activity log ------------------------------------------------------------------
@@ -2418,18 +2438,19 @@ async def client_activity(request: Request) -> Response:
 
 
 @app.post("/execute")
-async def execute(request: Request, active_tab: int | None = None, f: str = "", role: str = "",
+async def execute(request: Request, active_tab: int | None = None, f: str | None = None, role: str = "",
                   user: str = "", t: str = "", open: str = "") -> dict:
     """`f` is the page URL's filter state (see `filters.encode_state`): the
     editor passes it on every render, so a reload, a shared link, or a YAML edit
-    all keep the filters in play. `t` is, the same way, what each tree table
+    all keep the filters in play. No `f` — a link with none, edit mode — is
+    the dashboard's defaults (`Dashboard.tokens_of`). `t` is, the same way, what each tree table
     has open, and `open` the open tabs (the URL after `#`). No `active_tab` —
     a first render — opens the dashboard's tab that `open` names. The answer's
     `open` is the state to write back after `#`."""
     posted = (await request.body()).decode("utf-8")
     body = _yaml_for(request, posted)
     # Every render: opening, ↻, an edit applied, a role picked, a tab clicked.
-    seen = dict(tab=active_tab or None, filters=filters_mod.decode_state(f), role=role, user=user)
+    seen = dict(tab=active_tab or None, filters=filters_mod.decode_state(f or ""), role=role, user=user)
     _log(request, "refresh", "dashboard", _dash_of(request, body), **seen)
     try:
         dashboard, role, user = _dashboard_for(request, body, role, user)
@@ -2442,7 +2463,7 @@ async def execute(request: Request, active_tab: int | None = None, f: str = "", 
         return {
             "ok": True,
             "html": dashboard.render_skeleton(
-                cf_tokens=filters_mod.decode_state(f),
+                cf_tokens=dashboard.tokens_of(f),
                 editing=True,
                 active_tab=active_tab,
                 role=role,
@@ -2661,17 +2682,23 @@ def chart_table(
     return chart.to_html(page=page, query=q)
 
 
-def _url_with_state(url: str, tokens: list[str] | None, name: str = "f", open: str | None = None) -> str:
+_ENCODED = object()
+
+
+def _url_with_state(url: str, tokens: list[str] | None, name: str = "f", open: str | None = None,
+                    state=_ENCODED) -> str:
     """`url`'s path and query with `name` (`f`: the filters; `t`: what the tree
     tables have open) set to `tokens`, or dropped when there are none; every
-    other parameter is kept — `tokens` None changes none. After `#`, the open
-    tabs: `open`, or as they were. Path-relative, since htmx only replaces
-    within the page's own origin."""
+    other parameter is kept — `tokens` None changes none. `state`, when
+    given, is the value itself (`Dashboard.state_of`; None drops it). After
+    `#`, the open tabs: `open`, or as they were. Path-relative, since htmx
+    only replaces within the page's own origin."""
     parts = urlsplit(url)
     query = parse_qsl(parts.query, keep_blank_values=True)
     if tokens is not None:
         query = [(k, v) for k, v in query if k != name]
-        state = filters_mod.encode_state(tokens)
+        if state is _ENCODED:
+            state = filters_mod.encode_state(tokens)
         if state:
             query.append((name, state))
     fragment = parts.fragment if open is None else open.lstrip("#")
@@ -2679,13 +2706,16 @@ def _url_with_state(url: str, tokens: list[str] | None, name: str = "f", open: s
 
 
 def _log_dashboard(request: Request, yaml_text: str, cf: list[str], toggle: str, remove: list[str],
-                   replace: str, added: list[dict], set_grain: str, active_tab: int, **seen) -> None:
+                   replace: str, added: list[dict], set_grain: str, active_tab: int,
+                   clear: str = "", reset: str = "", **seen) -> None:
     """What a viewer did to make `/dashboard` re-render — clicked a chart
     (crossfilter), added or edited a quick filter (filter), took one off
     (unfilter), picked a time grain, or switched tab — with the values: an
     audit trail says what was looked at."""
     if toggle:
         action = "crossfilter"
+    elif clear or reset:
+        action = "unfilter" if clear else "reset_filters"
     elif added:
         action = "filter"
     elif remove:
@@ -2717,8 +2747,17 @@ async def dashboard_render(
     open_filter: str = Form(""),
     role: str = Form(""),
     user: str = Form(""),
+    clear: str = Form(""),
+    reset: str = Form(""),
+    edit_defaults: str = Form(""),
 ) -> str:
     """Re-render the dashboard with an updated crossfilter set.
+
+    `clear` drops every filter, `reset` goes back to the dashboard's
+    defaults (the panel's two header icons). `edit_defaults` (edit mode,
+    set by editor.js): the global filters are the defaults, so they are
+    written into the YAML's `filters:`; the answer is drawn from the new
+    YAML, and `ff-defaults` tells the editor to take it.
 
     Triggered by an htmx click on a crossfilter-enabled chart element (e.g.
     a pie slice). The current `cf` tokens + the `toggle` token combine into
@@ -2731,7 +2770,7 @@ async def dashboard_render(
     added = parse_filters(await request.form())
     posted, yaml_text = yaml_text, _yaml_for(request, yaml_text)
     _log_dashboard(request, yaml_text, list(cf), toggle, remove, replace, added, set_grain, active_tab,
-                   role=role, user=user)
+                   clear, reset, role=role, user=user)
     try:
         dashboard, role, user = _dashboard_for(request, yaml_text, role, user)
     except DashboardError as exc:
@@ -2753,7 +2792,7 @@ async def dashboard_render(
             filters_mod.normalize([f])
         except filters_mod.FilterError:
             continue
-        token = filters_mod.global_token(f["column"], f["op"], f["values"])
+        token = filters_mod.global_token(f["column"], f["op"], f["values"], f.get("zone", ""))
         if replace in new_tokens:
             # An edit: the new filter takes the old one's place in the list —
             # once, should it match another filter already there.
@@ -2761,6 +2800,19 @@ async def dashboard_render(
             new_tokens = list(dict.fromkeys(new_tokens))
         elif token not in new_tokens:
             new_tokens.append(token)
+    if clear:
+        new_tokens = []
+    elif reset:
+        new_tokens = dashboard.default_tokens()
+    if edit_defaults and yaml_text is posted:
+        defaults = [f.as_dict() for _, f in filters_mod.global_filters(new_tokens)]
+        changed = config_edit.set_default_filters(yaml_text, defaults)
+        if changed != yaml_text:
+            try:
+                dashboard, role, user = _dashboard_for(request, changed, role, user)
+            except DashboardError as exc:
+                return f'<pre class="error">{escape(str(exc))}</pre>'
+            response.headers["HX-Trigger-After-Settle"] = "ff-defaults"
     # `set_grain` is a bar chart's time-grain picker: "<cid>|<grain>", or
     # "<cid>|" to go back to automatic. Rides the same hidden-input round-trip
     # as `cf` so a grain choice survives crossfilter clicks and tab switches.
@@ -2772,7 +2824,10 @@ async def dashboard_render(
     current = request.headers.get("HX-Current-URL")
     _, opened = dashboard.open_state(active_tab, open)
     if current:
-        response.headers["HX-Replace-Url"] = _url_with_state(current, new_tokens, open=opened)
+        # Edit mode shows the defaults, so the link keeps none (`f`).
+        tokens = None if edit_defaults else new_tokens
+        response.headers["HX-Replace-Url"] = _url_with_state(
+            current, tokens, open=opened, state=dashboard.state_of(new_tokens))
     # Returning a skeleton means every cell re-fetches with the new cf state.
     # The dashboard div is swapped (outerHTML) and the fresh placeholders fire
     # hx-trigger="load" — same async path as the initial /execute response.
@@ -2942,13 +2997,13 @@ async def filter_edit(request: Request) -> str:
     token = form.get("token", "")
     dataset = form.get("filter_dataset", "")
     found = filters_mod.global_filters([token]) if token else []
-    column, op, values = ("", "in", [])
+    column, op, values, zone = ("", "in", [], "")
     if found:
         _, f = found[0]
-        column, op, values = f.column, f.op, list(f.values)
+        column, op, values, zone = f.column, f.op, list(f.values), f.zone
     fields = config_edit.filter_fields_for(
         _yaml_for(request, form.get("yaml_text", "")), dataset, column=column, op=op, values=values,
-        resolve=_reader(request).source, live=True,
+        resolve=_reader(request).source, live=True, zone=zone,
     )
     return filter_add_body(
         form.get("cid", ""), dataset, fields, replace=token if found else ""
@@ -2973,26 +3028,12 @@ async def filter_values(request: Request) -> str:
 
 
 @app.get("/filter/range", response_class=HTMLResponse)
-def filter_range(
-    request: Request,
-    month: str = "",
-    pick: str = "",
-    required: str = "",
-) -> str:
-    """The date-range picker after a click on a day (`pick`), a month arrow, or
-    a date typed into its Start / End (`typed_from` / `typed_to`). Every request
-    carries the picker's whole state, so this needs nothing else —
-    no YAML, no dataset. `from`/`to` are read off the query by hand: `from` is
-    a Python keyword, so it can't be a parameter name."""
-    query = request.query_params
-    typed = next(
-        ((end, query[f"typed_{end}"]) for end in ("from", "to") if f"typed_{end}" in query),
-        None,
-    )
-    return date_range.respond(
-        query.get("from", ""), query.get("to", ""), month, pick,
-        required=bool(required), typed=typed,
-    )
+def filter_range(request: Request) -> str:
+    """The date-range picker after one of its controls: a day, a quick option,
+    a month arrow or select, the zone, or a field typed in. Every request
+    carries the picker's fields, so this needs nothing else — no YAML, no
+    dataset (`date_range.respond`)."""
+    return date_range.respond(request.query_params)
 
 
 @app.get("/filter/number", response_class=HTMLResponse)

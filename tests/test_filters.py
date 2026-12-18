@@ -124,21 +124,55 @@ def test_toggle_token_adds_then_removes():
 # --- between ------------------------------------------------------------------
 
 
-def test_between_is_half_open():
-    """`lo <= v < hi`, so adjacent buckets tile without double-counting a row."""
+def test_between_takes_both_ends_to_the_minute():
+    """Both ends are in, and a row's seconds are cut: June 30 23:59:40 is in a
+    range that ends at June 30 23:59. The column is an instant; the bounds say
+    their offset, so the zone it is shown in does not matter."""
     import datetime
 
-    import polars as pl
-
+    utc = datetime.timezone.utc
     df = pl.DataFrame({"d": [
-        datetime.date(2026, 5, 31), datetime.date(2026, 6, 1),
-        datetime.date(2026, 6, 30), datetime.date(2026, 7, 1),
-    ]})
+        datetime.datetime(2026, 5, 31, 23, 59, tzinfo=utc), datetime.datetime(2026, 6, 1, tzinfo=utc),
+        datetime.datetime(2026, 6, 30, 23, 59, 40, tzinfo=utc), datetime.datetime(2026, 7, 1, tzinfo=utc),
+    ]}).with_columns(pl.col("d").dt.convert_time_zone("Europe/Kyiv"))
     june = filters_mod.normalize(
-        [{"column": "d", "op": "between", "values": ["2026-06-01", "2026-07-01"]}]
+        [{"column": "d", "op": "between", "values": ["2026-06-01 00:00+00:00", "2026-06-30 23:59Z"]}]
     )
-    kept = df.filter(*filters_mod.predicates(june, df.columns))["d"].to_list()
-    assert kept == [datetime.date(2026, 6, 1), datetime.date(2026, 6, 30)]
+    kept = df.filter(*filters_mod.predicates(june, df.schema))["d"].dt.convert_time_zone("UTC").to_list()
+    assert [d.isoformat() for d in kept] == ["2026-06-01T00:00:00+00:00", "2026-06-30T23:59:40+00:00"]
+
+
+def test_a_relative_range_counts_in_the_viewers_zone_or_its_own():
+    import datetime
+
+    from fireflyer import when
+
+    utc = datetime.timezone.utc
+    df = pl.DataFrame({"d": [datetime.datetime(2026, 6, 16, 21, 30, tzinfo=utc),   # 00:30 the 17th in Kyiv
+                             datetime.datetime(2026, 6, 17, 8, 0, tzinfo=utc)]})
+    today = filters_mod.normalize([{"column": "d", "op": "between", "values": ["day", "now"]}])
+    at = datetime.datetime(2026, 6, 17, 9, 30, tzinfo=utc)
+    with when.viewing("Europe/Kyiv", at):
+        assert df.filter(*filters_mod.predicates(today, df.schema)).height == 2
+    with when.viewing("UTC", at):
+        assert df.filter(*filters_mod.predicates(today, df.schema)).height == 1
+        # The filter's own zone wins over the viewer's.
+        kyiv = filters_mod.normalize([{"column": "d", "op": "between", "values": ["day", "now"],
+                                       "zone": "Europe/Kyiv"}])
+        assert df.filter(*filters_mod.predicates(kyiv, df.schema)).height == 2
+
+
+def test_a_date_in_a_filter_needs_a_time_and_an_offset():
+    import datetime
+
+    for bad in ("2026-06-01", "2026-06-01 00:00", "2026-06-01 00:00:00+00:00"):
+        with pytest.raises(filters_mod.FilterError, match="needs a time and an offset"):
+            filters_mod.normalize([{"column": "d", "op": "between", "values": [bad, "now"]}])
+    with pytest.raises(filters_mod.FilterError, match="no time zone"):
+        filters_mod.normalize([{"column": "d", "op": "between", "values": ["day", "now"], "zone": "Mars/Base"}])
+    # A YAML date (unquoted) arrives as a date: it is refused the same way.
+    with pytest.raises(filters_mod.FilterError):
+        filters_mod.normalize([{"column": "d", "op": "between", "values": [datetime.date(2026, 6, 1), "now"]}])
 
 
 def test_between_compares_numbers_numerically():
@@ -152,14 +186,10 @@ def test_between_compares_numbers_numerically():
     assert df.filter(*filters_mod.predicates(f, df.columns))["n"].to_list() == [9, 10, 11]
 
 
-def test_between_on_dates_stays_half_open():
-    """A month bucket is [first day, next month's first day) — June must not
-    take July 1st with it."""
-    import polars as pl
-
-    df = pl.DataFrame({"d": ["2026-06-01", "2026-06-30", "2026-07-01"]})
-    f = filters_mod.normalize([{"column": "d", "op": "between", "values": ["2026-06-01", "2026-07-01"]}])
-    assert df.filter(*filters_mod.predicates(f, df.columns))["d"].to_list() == ["2026-06-01", "2026-06-30"]
+def test_between_on_text_takes_both_ends():
+    df = pl.DataFrame({"s": ["a", "m", "n"]})
+    f = filters_mod.normalize([{"column": "s", "op": "between", "values": ["a", "m"]}])
+    assert df.filter(*filters_mod.predicates(f, df.columns))["s"].to_list() == ["a", "m"]
 
 
 def test_between_requires_exactly_two_values():
@@ -171,7 +201,7 @@ def test_compound_token_is_one_selection():
     """A bar segment's token carries both dimensions and toggles as a unit."""
     token = (
         "b|"
-        + filters_mod.range_part("day", "2026-06-01", "2026-07-01")
+        + filters_mod.range_part("day", "2026-06-01 00:00+00:00", "2026-06-30 23:59+00:00")
         + "|"
         + filters_mod.value_part("status", "paid")
     )
@@ -190,35 +220,31 @@ def test_value_containing_a_range_separator_still_parses():
 
 
 @pytest.mark.parametrize(
-    "low, high, expected",
+    "low, high, zone, expected",
     [
-        # Midnight on a bucket edge says nothing the date doesn't, and whole
-        # days read inclusively: February is 1–28, not 1 up to 1 March.
-        ("2026-02-01 00:00:00+00:00", "2026-03-01 00:00:00+00:00",
-         "2026-02-01–2026-02-28"),
-        ("2026-02-01 00:00:00", "2026-03-01 00:00:00", "2026-02-01–2026-02-28"),
-        ("2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z", "2026-02-01–2026-02-28"),
-        ("2026-02-01", "2026-03-01", "2026-02-01–2026-02-28"),
-        # One day is just that day.
-        ("2026-02-01", "2026-02-02", "2026-02-01"),
-        # A real time is information — keep it.
-        ("2026-02-01 10:30:00+00:00", "2026-03-01 10:30:00+00:00",
-         "2026-02-01 10:30:00+00:00–2026-03-01 10:30:00+00:00"),
-        # A non-UTC midnight is a different instant from the bare date, so
-        # trimming it would change what the filter says.
-        ("2026-02-01 00:00:00+03:00", "2026-03-01 00:00:00+03:00",
-         "2026-02-01 00:00:00+03:00–2026-03-01 00:00:00+03:00"),
+        # Whole days read as days, in the zone they are shown in.
+        ("2026-02-01 00:00+00:00", "2026-02-28 23:59+00:00", "UTC", "2026-02-01 – 2026-02-28"),
+        ("2026-02-01 00:00+02:00", "2026-02-01 23:59+02:00", "Europe/Kyiv", "2026-02-01"),
+        # In another zone they are not whole days: the times show.
+        ("2026-02-01 00:00+02:00", "2026-02-28 23:59+02:00", "UTC", "2026-01-31 22:00 – 2026-02-28 21:59"),
+        # A relative range reads as the dates it means now.
+        ("month-1m", "month-1min", "Europe/Kyiv", "2026-05-01 – 2026-05-31"),
     ],
 )
-def test_between_values_text_trims_midnight(low, high, expected):
-    assert filters_mod.Filter("d", "between", (low, high)).values_text == expected
+def test_a_date_range_reads_in_its_zone(low, high, zone, expected):
+    import datetime
+
+    from fireflyer import when
+
+    with when.viewing(zone, datetime.datetime(2026, 6, 17, 9, 30, tzinfo=datetime.timezone.utc)):
+        assert filters_mod.Filter("d", "between", (low, high)).values_text == expected
 
 
 def test_values_text_leaves_other_ops_alone():
     assert filters_mod.Filter("s", "in", ("a", "b")).values_text == "a, b"
     # Trimming is display only — the stored values still round-trip exactly.
-    f = filters_mod.Filter("d", "between", ("2026-02-01 00:00:00+00:00", "x"))
-    assert f.values == ("2026-02-01 00:00:00+00:00", "x")
+    f = filters_mod.Filter("d", "between", ("2026-02-01 00:00+00:00", "x"))
+    assert f.values == ("2026-02-01 00:00+00:00", "x")
 
 
 # --- global quick filters ---------------------------------------------------
@@ -278,8 +304,8 @@ def test_removing_a_merged_click_filter_drops_every_click_behind_it():
 
 def test_removing_one_half_of_a_segment_drops_the_whole_selection():
     """A bar segment is one (x, y) selection — the unit a second click clears."""
-    token = "bar|" + filters_mod.range_part("day", "2026-06-01", "2026-06-02") + "|status=paid"
-    f = filters_mod.Filter("day", "between", ("2026-06-01", "2026-06-02"))
+    token = "bar|" + filters_mod.range_part("day", "2026-06-01 00:00+00:00", "2026-06-01 23:59+00:00") + "|status=paid"
+    f = filters_mod.Filter("day", "between", ("2026-06-01 00:00+00:00", "2026-06-01 23:59+00:00"))
     assert filters_mod.tokens_behind([token], "bar", f) == [token]
 
 
@@ -291,10 +317,13 @@ def test_removing_a_global_filter_drops_only_that_one():
     assert filters_mod.tokens_behind([a, b], filters_mod.GLOBAL, f) == [a]
 
 
-def test_day_bounds_and_day_range_round_trip():
-    """The picker's inclusive last day becomes the model's exclusive bound and
-    back, across a month end and a leap day."""
-    assert filters_mod.day_bounds("2028-02-01", "2028-02-29") == ["2028-02-01", "2028-03-01"]
-    assert filters_mod.day_range(["2028-02-01", "2028-03-01"]) == ("2028-02-01", "2028-02-29")
-    assert filters_mod.day_bounds("2026-01-01", "nope") is None
-    assert filters_mod.day_range(["2026-01-01 10:30:00", "2026-01-02"]) is None
+def test_a_range_from_an_old_link_is_dropped():
+    """A bucket of a link from before dates had a time and an offset."""
+    assert filters_mod.decode_tokens(["bar|day~2026-06-01~2026-07-01|status=paid"]) == [
+        filters_mod.Filter("status", "in", ("paid",))
+    ]
+
+
+def test_a_global_token_keeps_its_zone():
+    token = filters_mod.global_token("d", "between", ["day", "now"], "Europe/Kyiv")
+    assert filters_mod.decode_tokens([token]) == [filters_mod.Filter("d", "between", ("day", "now"), "Europe/Kyiv")]

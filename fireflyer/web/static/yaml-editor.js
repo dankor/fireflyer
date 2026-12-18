@@ -254,7 +254,7 @@ function mount(ta) {
 
 const TOP_KEYS = [
   {label: 'name', detail: 'required'}, {label: 'description', detail: 'text'},
-  {label: 'calcs', detail: 'by dataset'}, {label: 'charts', detail: 'id → chart'},
+  {label: 'filters', detail: 'defaults'}, {label: 'calcs', detail: 'by dataset'}, {label: 'charts', detail: 'id → chart'},
   {label: 'layout', detail: 'rows / tabs'}, {label: 'datasets', detail: 'inline CSV'},
 ];
 const CALC_KEYS = [
