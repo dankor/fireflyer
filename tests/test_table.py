@@ -198,10 +198,11 @@ def test_table_measure_keeps_its_own_filters(orders_parquet):
         orders_parquet, "    columns: [status]\n    measures: [big_revenue]\n"
     )
     _, rows = _grid(dash.to_html())
-    # `big_revenue` only counts paid rows, so every other status totals nothing.
+    # `big_revenue` only counts paid rows: every other status is still a
+    # group, its revenue 0 — not missing.
     by_status = {r[0]: r[1] for r in rows}
     assert by_status["paid"] == "276"
-    assert all(v == "" for k, v in by_status.items() if k != "paid")
+    assert all(v == "0" for k, v in by_status.items() if k != "paid")
 
 
 def test_table_unknown_sort_key_is_skipped(orders_parquet):

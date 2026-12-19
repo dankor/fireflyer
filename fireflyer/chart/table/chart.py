@@ -330,27 +330,11 @@ class Table:
         return self._measures(lf, [c for c in self.columns if c in schema]).head(MAX_ROWS)
 
     def _measures(self, lf: pl.LazyFrame, dims: list[str]) -> pl.DataFrame:
-        """`dims`, then one column per measure, a row for each group."""
-        frames = []
-        for key in self.measures:
-            frame = self._calcs.aggregate(lf, dims, key)
-            # Select before renaming: an aggregate calc leaves a column named
-            # after itself alongside `__value__`, so renaming first collides.
-            frames.append(frame.select([*dims, pl.col(calcs_mod.VALUE).alias(key)]))
-
-        out = frames[0]
-        for other in frames[1:]:
-            out = (
-                # `nulls_equal`: a join follows SQL, where null never equals
-                # null — so a group whose key is null failed to match itself and
-                # each measure landed on its own row, one value per row down a
-                # diagonal. `group_by` already treats all nulls as one group, so
-                # this just makes the join agree with the grouping it's joining.
-                out.join(other, on=dims, how="full", coalesce=True, nulls_equal=True)
-                if dims
-                else out.hstack(other)
-            )
-        return out
+        """`dims`, then one column per measure, a row for each group — every
+        measure in one pass (`CalcSet.aggregate_many`), so each has every
+        group."""
+        frame = self._calcs.aggregate_many(lf, dims, list(self.measures))
+        return frame.select([*dims, *self.measures])
 
     def to_html(
         self,
