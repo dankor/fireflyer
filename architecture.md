@@ -1095,9 +1095,16 @@ dropped, so `0.0a` shows 1971 as `1.9k` and 2000 as `2k`. There is **no
 auto-scaling** of percentages: `%` is a plain suffix, so a `0.25` ratio shown as
 `25%` multiplies in the formula (`* 100`) with format `0.0%`.
 
-Empty groups and undefined results (e.g. divide-by-zero) are **dropped**, not
-shown as `0`. A calc's `filters` intersect with the chart's own `filters` and
-any active crossfilter.
+**The groups are those of the rows given** — after the dashboard's and the
+chart's filters — for every calc. `CalcSet.aggregate_many` groups once and
+computes each aggregate in that one `group_by`, each reading only the rows its
+own `filters` keep (a flag column made before a list is exploded). So a group
+with none of a calc's rows is still a group: its `count`, `dcount` and `sum`
+are **0**, its `min`, `max` and `avg` null; a ratio over them is a number
+(`0 / 1 = 0`). An **undefined** result — divide-by-zero — is null, not 0, and
+a chart drops it. There is no join, so a null key is one group. The number
+widget (the whole frame) and a table's rows agree. A calc's `filters`
+intersect with the chart's own `filters` and any active crossfilter.
 
 Charts consume a calc by key: number (the scalar KPI, inheriting the calc's
 format — but keeping its own `title`), pie (slice size; the centre total is the
@@ -1107,9 +1114,10 @@ calc re-aggregated over the whole dataset), bar (segment size per `x,y`), map
 The **table takes a list**, under `measures:` — one aggregated column per key,
 grouped by its `columns:`. With no `measures` it stays row-by-row and `columns`
 merely selects which to show; with `measures` and no `columns` it reduces to a
-single grand-total row. Each measure goes through the same `CalcSet.aggregate`
-call the other charts use and the results are joined on the grouping columns, so
-per-calc `filters` and derived ratios behave identically. A measure column is
+single grand-total row. All its measures go through one
+`CalcSet.aggregate_many` call — the engine the other charts use (`aggregate`
+is it with one key) — so per-calc `filters` and derived ratios behave
+identically, and every measure has every group. A measure column is
 headed by the calc's `name` and formatted with its `format` token. The key must
 name a **value**; a column calc is rejected at parse time, exactly as it is for
 `calc:`. The table's `sort:` is a list of keys, most significant first, each

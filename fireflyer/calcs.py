@@ -33,7 +33,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 from decimal import ROUND_DOWN, Decimal
-from functools import reduce
 
 import polars as pl
 
@@ -697,11 +696,16 @@ class CalcSet:
             return [key]
         return sorted(formula_names(m.formula))
 
-    def _agg_expr(self, m: Calc) -> pl.Expr:
-        """The polars reduction for one aggregate calc."""
+    def _agg_expr(self, m: Calc, flag: str = "") -> pl.Expr:
+        """The polars reduction for one aggregate calc. `flag`: the column that
+        says which rows its `filters` keep — the reduction reads those alone,
+        so a group with none of them is still a group (a count of 0)."""
         if m.agg == "count" and not m.formula.strip():
-            return pl.len().cast(pl.Float64)
+            rows = pl.col(flag).fill_null(False).sum() if flag else pl.len()
+            return rows.cast(pl.Float64)
         base, _ = compile_formula(m.formula, pl.col)
+        if flag:
+            base = base.filter(pl.col(flag).fill_null(False))
         reductions = {
             "count": base.count(),
             "sum": base.sum(),
@@ -722,42 +726,43 @@ class CalcSet:
 
     def aggregate(self, lf: pl.LazyFrame, dims: list[str], key: str) -> pl.DataFrame:
         """Group `lf` by `dims` and compute calc `key` as a `__value__`
-        column. `dims=[]` reduces over the whole frame (one row). Each aggregate
-        leaf is computed with its own `filters`, joined on `dims`, then the
-        (derived or trivial) value expression is evaluated. Non-finite results —
-        empty groups, divide-by-zero — become null so callers can drop them."""
+        column (beside its aggregates, each named after itself). `dims=[]`
+        reduces over the whole frame (one row). See `aggregate_many`."""
+        frame = self.aggregate_many(lf, dims, [key])
+        return frame.with_columns(pl.col(key).alias(VALUE))
+
+    def aggregate_many(self, lf: pl.LazyFrame, dims: list[str], keys: list[str]) -> pl.DataFrame:
+        """Group `lf` by `dims` once and compute each calc of `keys` as a
+        column of its name. `dims=[]` reduces over the whole frame (one row).
+
+        **One `group_by`**, every aggregate in it, each reading only the rows
+        its own `filters` keep (a flag column, made before any list is
+        exploded, so a filter on a list column still reads the list). So the
+        groups are those of the rows given — after the dashboard's and the
+        chart's filters — and a group with no row a calc's filters keep is
+        still there: its `count` / `dcount` / `sum` is 0, its `min` / `max` /
+        `avg` null. One pass, no join: a null key is one group, never a row
+        per aggregate. Non-finite results — divide-by-zero — become null, so
+        an undefined ratio stays undefined."""
         schema = lf.collect_schema()
+        leaves = sorted({leaf for key in keys for leaf in self._leaves(key)})
+        flags = {}
+        for leaf in leaves:
+            preds = filters_mod.predicates(self.get(leaf).filters, schema) if self.get(leaf).filters else []
+            if preds:
+                flags[leaf] = f"__keeps_{leaf}__"
+                lf = lf.with_columns(pl.all_horizontal(preds).alias(flags[leaf]))
         # A list grouped by is grouped item by item: a row counts under each
         # item of its list, and an empty list under the group of no value.
-        lists = [d for d in dims if isinstance(schema.get(d), pl.List)]
-        frames = []
-        for leaf in self._leaves(key):
-            lm = self.get(leaf)
-            sub = lf
-            if lm.filters:
-                preds = filters_mod.predicates(lm.filters, schema)
-                if preds:
-                    sub = sub.filter(*preds)
-            for column in lists:
-                sub = sub.explode(column)
-            agg = self._agg_expr(lm).alias(leaf)
-            frames.append(sub.group_by(dims).agg(agg) if dims else sub.select(agg))
-
-        if dims:
-            joined = reduce(
-                lambda a, b: a.join(b, on=dims, how="full", coalesce=True), frames
-            )
-        else:
-            joined = reduce(lambda a, b: a.join(b, how="cross"), frames)
-
-        value = self._value_expr(key)
-        finite = (
-            pl.when(value.is_infinite() | value.is_nan())
-            .then(None)
-            .otherwise(value)
-            .alias(VALUE)
-        )
-        return joined.with_columns(finite).collect()
+        for column in [d for d in dims if isinstance(schema.get(d), pl.List)]:
+            lf = lf.explode(column)
+        aggs = [self._agg_expr(self.get(leaf), flags.get(leaf, "")).alias(leaf) for leaf in leaves]
+        grouped = lf.group_by(dims).agg(aggs) if dims else lf.select(aggs)
+        values = []
+        for key in keys:
+            value = self._value_expr(key)
+            values.append(pl.when(value.is_infinite() | value.is_nan()).then(None).otherwise(value).alias(key))
+        return grouped.with_columns(values).collect()
 
     def scalar(self, lf: pl.LazyFrame, key: str):
         """The calc over the whole (ungrouped) frame — a single Python value,

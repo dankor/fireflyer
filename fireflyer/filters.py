@@ -224,7 +224,7 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
     for f in filters:
         if f.column not in have:
             continue
-        targets = [str(v) for v in f.values if v is not None]
+        targets = [_text(v) for v in f.values if v is not None]
         if isinstance(dtypes.get(f.column), pl.List):
             exprs.append(_contains(f, targets))
             continue
@@ -242,6 +242,14 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
             hit = hit.fill_null(False) | pl.col(f.column).is_null()
         exprs.append(hit if f.op == "in" else ~hit)
     return exprs
+
+
+def _text(value) -> str:
+    """A filter value as the column's text cast reads it: a YAML `true` is
+    Polars' `true`, not Python's `True`."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
 
 def _contains(f: Filter, targets: list[str]) -> pl.Expr:

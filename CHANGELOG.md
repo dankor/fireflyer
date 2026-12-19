@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-20
+
+### Fixed
+
+- **A conditional calc keeps every group.** A calc with `filters` lost a
+  group that had none of its rows: grouped by unit, a unit with no successful
+  report showed an empty `successful` and an empty success rate, while the
+  number widget showed 0%. Now every group of the rows given stays, its
+  `count`, `dcount` and `sum` are 0, and a ratio over them is a number. A
+  division by zero stays empty: it is undefined. A chart computes all its
+  aggregates in one pass (`CalcSet.aggregate_many`), so the table, the number
+  widget and the other charts agree.
+- **A group with no value is one row.** With a calc made of two aggregates, a
+  group whose key was null showed as one row for each aggregate.
+- **`values: [true]` matches a yes / no column.** A YAML `true` was compared as
+  `True` and matched nothing.
+
 ## [0.38.0] - 2026-12-19
 
 ### Breaking
@@ -1873,7 +1890,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.38.1...HEAD
+[0.38.1]: https://github.com/dankor/fireflyer/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/dankor/fireflyer/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/dankor/fireflyer/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/dankor/fireflyer/compare/v0.35.0...v0.36.0
