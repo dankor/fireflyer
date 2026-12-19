@@ -2,8 +2,11 @@
 
 **One type.** Every date and time is an instant, kept in UTC
 (`scan.py` reads a Date as 00:00 UTC), and shown in the **viewer's zone**:
-the editor page sends the browser's (`X-FF-Zone`, the URL's `z`), and the app
-sets it for the request (`viewing`). No zone — `to_html()`, a test — is UTC.
+the link's `z` when it has one, else the dashboard's top-level `zone:`, else
+the browser's. The editor page sends the link's and the browser's
+(`X-FF-Zone`, `X-FF-Browser-Zone`); the app sets them for the request
+(`set_zone`) and the dashboard's when it reads one (`set_dashboard_zone`).
+No zone at all — a test — is UTC.
 
 **A fixed value** in a filter has a date, a time and an offset, always:
 `2026-12-01 00:00+02:00`. So it is one instant for every viewer. Seconds are
@@ -37,12 +40,12 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 UTC = "UTC"
-# The zone and the clock of this request. The clock is None but in tests.
-_ZONE: ContextVar[str] = ContextVar("ff_zone", default=UTC)
+# The zones of this request, in the order they count: the link's `z`, the
+# dashboard's `zone:`, the browser's ("" for none). The clock is None but in tests.
+_LINK: ContextVar[str] = ContextVar("ff_link_zone", default="")
+_DASHBOARD: ContextVar[str] = ContextVar("ff_dashboard_zone", default="")
+_BROWSER: ContextVar[str] = ContextVar("ff_browser_zone", default="")
 _NOW: ContextVar[datetime | None] = ContextVar("ff_now", default=None)
-# The browser's own zone, which the date picker lists first: the viewer's zone
-# can be another one, from a link.
-_BROWSER: ContextVar[str] = ContextVar("ff_browser_zone", default=UTC)
 
 _ANCHORS = ("now", "day", "week", "month", "year")
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -82,13 +85,23 @@ def zones() -> list[str]:
 
 
 def zone() -> str:
-    """The viewer's zone for this request."""
-    return _ZONE.get()
+    """The viewer's zone for this request: the link's, else the dashboard's,
+    else the browser's, else UTC."""
+    return _LINK.get() or _DASHBOARD.get() or _BROWSER.get() or UTC
+
+
+def zone_source() -> str:
+    """Where `zone()` comes from: "link", "dashboard", "browser" or "" (UTC,
+    none came)."""
+    for name, var in (("link", _LINK), ("dashboard", _DASHBOARD), ("browser", _BROWSER)):
+        if var.get():
+            return name
+    return ""
 
 
 def browser_zone() -> str:
-    """The zone of the viewer's browser."""
-    return _BROWSER.get()
+    """The zone of the viewer's browser; the viewer's when none came."""
+    return _BROWSER.get() or zone()
 
 
 def now() -> datetime:
@@ -97,19 +110,36 @@ def now() -> datetime:
     return moment.astimezone(timezone.utc).replace(second=0, microsecond=0)
 
 
-def set_zone(name: str, browser: str = ""):
-    """Use `name` as the viewer's zone for the rest of this request, and
-    `browser` (else `name`) as the browser's — a zone that does not exist is
-    UTC. Returns what `reset` takes."""
-    name = name if zone_info(name) else UTC
-    browser = browser if zone_info(browser) else name
-    return _ZONE.set(name), _BROWSER.set(browser)
+def set_zone(link: str, browser: str = ""):
+    """For the rest of this request: `link`, the link's zone (`z`; "" for
+    none), and `browser`, the browser's. A zone that does not exist is none.
+    No dashboard's zone yet. Returns what `reset` takes."""
+    return (_LINK.set(link if zone_info(link) else ""),
+            _DASHBOARD.set(""),
+            _BROWSER.set(browser if zone_info(browser) else ""))
+
+
+def set_dashboard_zone(name: str):
+    """The dashboard's `zone:` for the rest of this request ("" for none)."""
+    return _DASHBOARD.set(name if zone_info(name) else "")
+
+
+@contextmanager
+def dashboard_zone(name: str):
+    """Code in the block sees the dashboard's zone `name` — `to_html()`, which
+    has no request."""
+    token = set_dashboard_zone(name)
+    try:
+        yield
+    finally:
+        _DASHBOARD.reset(token)
 
 
 def reset(tokens) -> None:
-    zone_token, browser_token = tokens
+    link_token, dashboard_token, browser_token = tokens
     _BROWSER.reset(browser_token)
-    _ZONE.reset(zone_token)
+    _DASHBOARD.reset(dashboard_token)
+    _LINK.reset(link_token)
 
 
 @contextmanager

@@ -75,3 +75,18 @@ def test_a_zone_that_does_not_exist_is_utc():
     finally:
         when.reset(tokens)
     assert "Europe/Kyiv" in when.zones() and "US/Eastern" not in when.zones()
+
+
+def test_the_zone_is_the_links_then_the_dashboards_then_the_browsers():
+    tokens = when.set_zone("", "Asia/Tokyo")
+    try:
+        assert when.zone() == "Asia/Tokyo"
+        dashboard = when.set_dashboard_zone("Europe/Kyiv")
+        assert when.zone() == "Europe/Kyiv" and when.browser_zone() == "Asia/Tokyo"
+        link = when.set_zone("America/New_York", "Asia/Tokyo")
+        assert when.zone() == "America/New_York"
+        when.reset(link)
+        when._DASHBOARD.reset(dashboard)
+    finally:
+        when.reset(tokens)
+    assert when.zone() == "UTC"

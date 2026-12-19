@@ -9,14 +9,16 @@ What it holds is two text fields, the start and the end, and a zone:
   (23:59); each has its own ‹ › and a month and a year select;
 - the **quick options** write a relative range (`Last 7 days` = `day-6d` to
   `now`), which moves with the clock;
-- the **zone**: the days are this zone's. It opens on the viewer's zone; its
-  list (`zone_list`, the browser's zone first) is in the page once, as the
-  `<datalist id="ff-zones">` the dashboard carries. A relative range keeps a zone that is
-  not the viewer's (`zone:` on the filter).
+- the **zone**: the days are this zone's. Empty is **Auto**, the viewer's
+  zone (the link's `z`, the dashboard's `zone:`, the browser's), which the
+  picker carries as `auto_zone` and `auto_source`. A dropdown with a search:
+  Auto first, then every zone (`zone_list`). The list loads when the
+  dropdown opens (`part=zones`), and its search narrows it on the server
+  (`zone_q`). A zone picked (`pick_zone`) stays with the filter (`zone:`).
 
 The picker stays open until the filter is applied (the row's ✓ or +).
 
-No JavaScript: the popover is a `<details>`, and every control is an htmx GET
+No JavaScript: a checkbox and its label open it, and every control is an htmx GET
 to `/filter/range` that carries the picker's fields (`hx-include` of the
 picker), which the server applies and answers with the picker re-rendered.
 Typing in a field re-renders the calendars alone, so the field keeps focus.
@@ -30,6 +32,7 @@ The fields it submits — `filter_from`, `filter_to`, `filter_zone` — are what
 from __future__ import annotations
 
 import calendar
+import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -38,9 +41,15 @@ import jinja2
 from fireflyer import when
 
 RANGE_ENDPOINT = "/filter/range"
+# The zone list's first entry: no zone of the filter's own, the viewer's.
+AUTO = "Auto"
 
 _TEMPLATE = jinja2.Template(
     (Path(__file__).parent / "date_range.html").read_text(), autoescape=True
+)
+# The zone dropdown's list: what opening it, or its search, loads.
+_ZONES_TEMPLATE = jinja2.Template(
+    (Path(__file__).parent / "date_range_zones.html").read_text(), autoescape=True
 )
 # Weeks start on Monday (ISO 8601).
 _WEEKDAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
@@ -102,17 +111,26 @@ def _in_zone(value: str, old: str, new: str) -> str:
     return when.text(when.localize(wall, new), new)
 
 
-def preset_of(low: str, high: str) -> str:
-    """The name of the quick option `low`–`high` is, or ""."""
-    return next((name for name, a, b in PRESETS if (a, b) == (low, high)), "")
-
-
 def _label(low: str, high: str, zone: str) -> str:
-    """What the closed field shows: a quick option's name, else the dates in
-    `zone` — `Dec 11 – Dec 17, 2026`, with times when they are not whole days."""
-    name = preset_of(low, high)
-    if name:
-        return name
+    """What the closed field shows: a range that moves with the clock as
+    written (`month – now`, a quick option's too), as the filter panel shows
+    it — its dates are the title (`_dates`); else the dates."""
+    if low and high and (when.is_relative(low) or when.is_relative(high)):
+        return f"{low} – {high}"
+    return _dates(low, high, zone)
+
+
+def _now_is(value: str, zone: str) -> str:
+    """A relative value's instant now, in `zone`, to the minute
+    (`2026-12-17 00:00`): shown faint in its field. "" for any other value."""
+    if not when.is_relative(value):
+        return ""
+    return when.text(when.resolve(value, zone), zone)[:16]
+
+
+def _dates(low: str, high: str, zone: str) -> str:
+    """The days `low`–`high` are now, in `zone`: `Dec 11 – Dec 17, 2026`, with
+    times when they are not whole days."""
     start, end = _instant(low, zone), _instant(high, zone)
     if start is None or end is None:
         return ""
@@ -162,23 +180,39 @@ def _grid(month: date, side: str, start, end, today: date, zone: str) -> dict:
     }
 
 
-def zone_list() -> list[str]:
-    """Every zone the picker offers, the browser's first, then the viewer's
-    when it is another (a link's). The page holds it once (`#ff-zones`)."""
-    first = list(dict.fromkeys([when.browser_zone(), when.zone()]))
-    return first + [z for z in when.zones() if z not in first]
+def zone_list(query: str = "") -> list[str]:
+    """The zones the picker offers, Auto first; with `query`, those whose name
+    holds it (any case, a space for `_`: `new york`)."""
+    words = query.strip().lower().replace("_", " ")
+    zones = [z for z in when.zones() if words in z.lower().replace("_", " ")]
+    return ([AUTO] if not words or words in AUTO.lower() else []) + zones
+
+
+def auto_label(zone: str, source: str) -> str:
+    """What Auto is, beside it in the list: `Europe/Kyiv · browser time zone`."""
+    return f"{zone} · {source} time zone" if source else zone
+
+
+def picked_zone(value: str) -> str:
+    """The zone field's value as the filter's zone: "" for Auto (or empty, or
+    a zone that does not exist)."""
+    value = (value or "").strip()
+    return value if value.lower() != AUTO.lower() and when.zone_info(value) else ""
 
 
 def render(low="", high="", zone="", left=None, right=None, anchor="", is_open=False,
-           required=False, part="") -> str:
+           required=False, part="", auto="", auto_source="", uid="") -> str:
     """The picker. `low` / `high` are the field values ("" when unset), `zone`
-    the picker's zone (else the viewer's). The calendars show `left` and
+    the zone picked ("" for Auto: `auto`, else the viewer's). The calendars show `left` and
     `right` (first days of months); without them the left one opens on the
     start's month — else `anchor`, the latest day in the data, so a picker
     over last year's orders doesn't open on an empty today — and the right one
     on the end's month, else the month after. `part="body"`: the calendars
     and the quick options alone, for a field being typed in."""
-    zone = zone if when.zone_info(zone) else when.zone()
+    picked = picked_zone(zone)
+    if not when.zone_info(auto):
+        auto, auto_source = when.zone(), when.zone_source()
+    zone = picked or auto
     tz = when.zone_info(zone)
     start, end = _instant(low, zone), _instant(high, zone)
     start_day = start.astimezone(tz).date() if start else None
@@ -189,10 +223,19 @@ def render(low="", high="", zone="", left=None, right=None, anchor="", is_open=F
     right = right or (end_day and end_day.replace(day=1)) or _shift(left, 1)
     return _TEMPLATE.render(
         part=part,
+        # The checkbox its label opens; a redraw of the body keeps it.
+        uid=uid or f"ff-range-{uuid.uuid4().hex[:8]}",
+        low_at=_now_is(low, zone),
+        high_at=_now_is(high, zone),
+        oob=False,
         low=low,
         high=high,
         zone=zone,
+        picked=picked,
+        auto=auto,
+        auto_source=auto_source,
         label=_label(low, high, zone),
+        dates=_dates(low, high, zone),
         complete=bool(start and end),
         is_open=is_open,
         required=required,
@@ -208,19 +251,29 @@ def render(low="", high="", zone="", left=None, right=None, anchor="", is_open=F
 def respond(query) -> str:
     """The `/filter/range` answer to one control: a day of the left calendar
     (`pick_from`) or the right one (`pick_to`), a quick option (`preset`), a
-    month arrow (`step`: `left:-1`, `right:1`), a month or year select, the
-    zone select (`rezone`: the old zone), or a field typed in (`part=body`).
+    month arrow (`step`: `left:-1`, `right:1`), a month or year select, a
+    zone picked (`pick_zone`; `Auto` for none), a field typed in
+    (`part=body`), or the zone list, opened or searched (`part=zones`,
+    `zone_q`).
     `query` holds the picker's fields."""
     low, high = query.get("filter_from", "").strip(), query.get("filter_to", "").strip()
-    zone = query.get("filter_zone", "") or when.zone()
-    zone = zone if when.zone_info(zone) else when.zone()
+    picked = picked_zone(query.get("filter_zone", ""))
+    auto, auto_source = query.get("auto_zone", ""), query.get("auto_source", "")
+    if not when.zone_info(auto):
+        auto, auto_source = when.zone(), when.zone_source()
+    if query.get("part") == "zones":
+        return _ZONES_TEMPLATE.render(zones=zone_list(query.get("zone_q", "")), auto=AUTO, picked=picked,
+                                      auto_label=auto_label(auto, auto_source), endpoint=RANGE_ENDPOINT)
+    zone = picked or auto
     left = _month(query.get("left_year"), query.get("left_month"))
     right = _month(query.get("right_year"), query.get("right_month"))
     required = bool(query.get("required"))
     if query.get("part") == "body":
-        return render(low, high, zone, left, right, is_open=True, required=required, part="body")
-    if "rezone" in query:
-        old = query.get("rezone") or zone
+        return render(low, high, picked, left, right, is_open=True, required=required, part="body",
+                      auto=auto, auto_source=auto_source, uid=query.get("uid", ""))
+    if "pick_zone" in query:
+        old, picked = zone, picked_zone(query["pick_zone"])
+        zone = picked or auto
         low, high = _in_zone(low, old, zone), _in_zone(high, old, zone)
     step = query.get("step", "")
     if step:
@@ -252,4 +305,5 @@ def respond(query) -> str:
                 low = complete(other, zone, False)
             else:
                 high = complete(other, zone, True)
-    return render(low, high, zone, left, right, is_open=True, required=required)
+    return render(low, high, picked, left, right, is_open=True, required=required,
+                  auto=auto, auto_source=auto_source)

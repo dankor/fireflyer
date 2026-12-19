@@ -314,8 +314,7 @@
    screen, whose click filters the page: a light tint, so the filter has a
    place to come from. */
 .fireflyer-tab.is-flagged,
-.fireflyer-switch-tab.is-flagged,
-.fireflyer-switch-pick.is-flagged {
+.fireflyer-switch-tab.is-flagged {
   background: color-mix(in srgb, var(--ff-accent) 12%, transparent);
 }
 .fireflyer-switch-tab.is-flagged:hover,
@@ -337,9 +336,19 @@
 }
 
 /* A switch: tabs inside the layout (a mapping item of a layout list). A
-   smaller copy of the dashboard's tab bar, not sticky; only the open tab's
-   items render, and a click on a tab re-renders that switch alone. */
-.fireflyer-switch { margin: 0 0 12px 0; }
+   smaller copy of the dashboard's tab bar, not sticky. Every tab's items are
+   in the page; a radio a tab says which shows — the rules that show it are
+   made per page (`dashboard.switch_css`), so no script. */
+.fireflyer-switch { position: relative; margin: 0 0 12px 0; }
+.fireflyer-switch-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;        /* the tab, a <label>, takes the click */
+}
+.fireflyer-switch-pane { display: none; }
 .fireflyer-switch-bar {
   position: relative;
   z-index: 7;                  /* a tab's tools, under it, above the "+" strips */
@@ -348,18 +357,18 @@
   margin: 0 0 10px 0;
   border-bottom: 1px solid var(--ff-border);
 }
+/* Tabs that do not fit scroll sideways: the wheel, a touchpad, a thin bar. */
 .fireflyer-switch-tabs {
-  position: relative;          /* the open tab's offsetLeft, for dashboard.js */
   display: flex;
   gap: 2px;
   align-items: flex-end;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: none;       /* scrolled by < >, the wheel or a touchpad */
+  scrollbar-width: thin;
 }
-.fireflyer-switch-tabs::-webkit-scrollbar { display: none; }
 .fireflyer-switch-tab {
+  display: block;              /* a <label>; in the editor, inside its tools' wrap */
   appearance: none;
   flex: 0 0 auto;
   border: 0;
@@ -376,64 +385,8 @@
   user-select: none;
 }
 .fireflyer-switch-tab:hover { color: var(--ff-ink); background: var(--ff-subtle); }
-.fireflyer-switch-tab.is-active {
-  color: var(--ff-accent);
-  border-bottom-color: var(--ff-accent);
-}
-/* < > and "…" show only when the tabs do not fit (dashboard.js marks the bar). */
-.fireflyer-switch-step,
-.fireflyer-switch-more { display: none; }
-.fireflyer-switch-bar.is-overflow .fireflyer-switch-step,
-.fireflyer-switch-bar.is-overflow .fireflyer-switch-more { display: block; }
-.fireflyer-switch-step,
-.fireflyer-switch-more > summary {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--ff-muted);
-  font: inherit;
-  font-size: 15px;
-  line-height: 1;
-  padding: 5px 7px 6px;
-  border-radius: 4px;
-  cursor: pointer;
-  list-style: none;
-}
-.fireflyer-switch-more > summary::-webkit-details-marker { display: none; }
-.fireflyer-switch-step:hover,
-.fireflyer-switch-more > summary:hover { color: var(--ff-ink); background: var(--ff-subtle); }
-.fireflyer-switch-more { position: relative; }
-.fireflyer-switch-menu {
-  position: absolute;
-  right: 0;
-  top: 100%;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-width: 140px;
-  max-height: 320px;
-  overflow-y: auto;
-  padding: 4px;
-  background: var(--ff-panel);
-  border: 1px solid var(--ff-border);
-  border-radius: 6px;
-  box-shadow: 0 4px 16px var(--ff-shadow-strong);
-}
-.fireflyer-switch-pick {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--ff-ink);
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  padding: 6px 10px;
-  border-radius: 4px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.fireflyer-switch-pick:hover { background: var(--ff-subtle); }
-.fireflyer-switch-pick.is-active { color: var(--ff-accent); }
+/* A keyboard on the tabs (the radios): the tab it is on gets a ring. */
+.fireflyer-switch-radio:focus-visible ~ .fireflyer-switch-bar { outline: 2px solid var(--ff-accent); outline-offset: 2px; }
 /* Editor-only: a switch's tab tools (move / rename / delete), its + for a new
    tab, and the inline rename — as the dashboard's tabs have. */
 .fireflyer-switch-tab-wrap { position: relative; flex: 0 0 auto; }
@@ -906,6 +859,16 @@ body.fireflyer-resizing-col * {
 .fireflyer-filter-indicator[open] {
   z-index: 20;
 }
+/* A click outside the open panel closes it. While it is open, the badge gets
+   a layer over the whole page, under the panel: a click there is a click on
+   the badge (`summary::before` is part of the summary), which shuts it. No
+   script, so `to_html()` has it too. */
+.fireflyer-filter-indicator[open] > summary::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  cursor: default;
+}
 .fireflyer-filter-indicator .fireflyer-filter-panel {
   position: absolute;
   top: calc(100% + 6px);
@@ -1013,7 +976,7 @@ body.fireflyer-resizing-col * {
 /* The widths, on the <colgroup> — the table has no header row to carry them. */
 .fireflyer-filter-table col.c-col { width: 150px; }   /* source, type, column */
 .fireflyer-filter-table col.c-op { width: 18px; }     /* =, ≠, ↔ — one glyph wide */
-.fireflyer-filter-table col.c-act { width: 34px; }    /* edit, remove */
+.fireflyer-filter-table col.c-act { width: 18px; }    /* remove */
 /* The filters' header: a funnel leading the divider between the dataset and
    its filters — the line runs on from the icon, so the icon labels it. */
 .fireflyer-filter-head {
@@ -1165,9 +1128,12 @@ body.fireflyer-resizing-col * {
   color: rgba(255, 255, 255, 0.6);
   font-style: italic;
 }
+/* A typed filter's row edits it on a click (`filter_panel.html`): it lights
+   up under the pointer. */
+.fireflyer-filter-table tr.is-editable > td:not(.rm) { cursor: pointer; }
+.fireflyer-filter-table tr.is-editable:hover > td { background: rgba(255, 255, 255, 0.07); }
 /* A global filter's remove. Quiet until hovered — it sits on every global row. */
 .fireflyer-filter-table .rm { padding-right: 0; text-align: right; white-space: nowrap; }
-.fireflyer-filter-edit,
 .fireflyer-filter-remove {
   display: inline-flex;
   padding: 3px;
@@ -1178,7 +1144,6 @@ body.fireflyer-resizing-col * {
   opacity: 0.5;
   cursor: pointer;
 }
-.fireflyer-filter-edit:hover,
 .fireflyer-filter-remove:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); }
 /* The + row: the chart builder's own filter fields (`params.filter_fields`),
    restyled for the dark panel. The editor's `.ff-input` rules don't reach a
@@ -1379,8 +1344,22 @@ body.fireflyer-resizing-col * {
    picker (`date_range.html`): the start and the end as text, the zone, the
    quick options, and two calendars — the left one sets the start, the right
    one the end. */
-.fireflyer-filter-add .ff-range { position: relative; flex: 1 1 auto; min-width: 0; }
+/* Its parts are the row's own (`contents`): the field stays on the row, and
+   the open calendar takes the line under it, **inside** the panel, as the
+   column list does (the panel grows, and flips above its badge if it must). */
+.fireflyer-filter-add { position: relative; flex-wrap: wrap; }
+.fireflyer-filter-add .ff-range { display: contents; }
+.fireflyer-filter-add .ff-range-toggle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;        /* its <label>, the field, takes the click */
+}
 .fireflyer-filter-add .ff-range-field {
+  flex: 1 1 0;                 /* the room the row has left: ✓ and ✕ stay on it */
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1389,20 +1368,22 @@ body.fireflyer-resizing-col * {
   cursor: pointer;
   white-space: nowrap;
 }
-.fireflyer-filter-add .ff-range-field::-webkit-details-marker { display: none; }
 .fireflyer-filter-add .ff-range-label { overflow: hidden; text-overflow: ellipsis; }
-.fireflyer-filter-add .ff-range[open] > .ff-range-field { border-color: var(--ff-accent); }
+.fireflyer-filter-add .ff-range-toggle:checked + .ff-range-field { border-color: var(--ff-accent); }
+.fireflyer-filter-add .ff-range-toggle:focus-visible + .ff-range-field { outline: 2px solid var(--ff-accent); }
 .fireflyer-filter-add .ff-cal {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 2;
+  display: none;
+  flex: 1 0 100%;
+  order: 1;                    /* under the row, after its ✓ and ✕ */
+  box-sizing: border-box;
   padding: 10px 12px 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 8px;
-  background: var(--ff-tooltip-bg);
-  box-shadow: 0 10px 28px var(--ff-shadow-strong);
 }
+.fireflyer-filter-add .ff-range-toggle:checked ~ .ff-cal { display: block; }
+/* The panel widens while a calendar is open: two months and the quick
+   options side by side, with no scroll bar. */
+.fireflyer-filter-panel:has(.ff-range-toggle:checked) { width: min(600px, 96vw); }
 /* Start – End, then the zone: one line above the calendars. */
 .fireflyer-filter-add .ff-cal-inputs {
   display: flex;
@@ -1410,8 +1391,46 @@ body.fireflyer-resizing-col * {
   gap: 6px;
   margin-bottom: 10px;
 }
-.fireflyer-filter-add .ff-cal-typed { flex: 1 1 0; min-width: 0; box-sizing: border-box; font-variant-numeric: tabular-nums; }
-.fireflyer-filter-add .ff-cal-zone { flex: 0 1 130px; min-width: 0; box-sizing: border-box; color: var(--ff-faint); }
+/* A field and, faint at its right, the moment a relative value is now —
+   hidden while the field is edited. */
+.fireflyer-filter-add .ff-cal-typed-wrap { position: relative; display: flex; flex: 1 1 0; min-width: 0; }
+.fireflyer-filter-add .ff-cal-typed { flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.fireflyer-filter-add .ff-cal-resolved {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  opacity: 0.5;
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.fireflyer-filter-add .ff-cal-typed:focus + .ff-cal-resolved { display: none; }
+/* The closed field: the formula, then faint the days it is now. */
+.fireflyer-filter-add .ff-range-dates { margin-left: 8px; opacity: 0.5; }
+/* The zone: a dropdown with a search (`date_range.html`), its menu over the
+   calendars. */
+.fireflyer-filter-add .ff-zonepick { position: relative; flex: 0 1 190px; min-width: 0; }
+.fireflyer-filter-add .ff-zonepick .ff-colpick-field { box-sizing: border-box; }
+.fireflyer-filter-add .ff-zonepick[open] > .ff-colpick-field { border-color: var(--ff-accent); }
+.fireflyer-filter-add .ff-zonepick-note { opacity: 0.55; overflow: hidden; text-overflow: ellipsis; }
+.fireflyer-filter-add .ff-zonepick-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 3;
+  width: 260px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: var(--ff-tooltip-bg);
+  box-shadow: 0 10px 28px var(--ff-shadow-strong);
+}
+.fireflyer-filter-add .ff-zonepick-search { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
+.fireflyer-filter-add .ff-zonepick-items { display: flex; flex-direction: column; max-height: 150px; overflow: auto; }
+.fireflyer-filter-add .ff-zonepick-items .ff-colpick-item { justify-content: space-between; }
+.fireflyer-filter-add .ff-zonepick-none { padding: 4px 8px; opacity: 0.55; font-size: 11px; }
 .fireflyer-filter-add .ff-cal-dash { opacity: 0.5; }
 .fireflyer-filter-add .ff-cal-body { display: flex; gap: 14px; }
 /* The quick options: a column of words beside the calendars. */

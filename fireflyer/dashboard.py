@@ -93,10 +93,26 @@ def open_text(names: list[str]) -> str:
 
 
 def open_state_html(text: str) -> str:
-    """The page's open tabs as an out-of-band swap, as `tree_state_html`: a
-    click on a switch's tab re-renders that switch only."""
+    """The page's open tabs as an out-of-band swap, as `tree_state_html`: what
+    a click on a switch's tab gets back (the tab itself shows by CSS)."""
     value = escape(text, quote=True)
     return f'<span id="{OPEN_STATE_ID}" hx-swap-oob="true"><input type="hidden" name="open" value="{value}"></span>'
+
+
+def switch_css(count: int) -> str:
+    """The CSS that shows a switch's open tab: the pane, and the tab's look,
+    of the checked radio — one rule a tab, up to `count`, the most tabs a
+    switch of the page has. A radio a tab, so no script (dashboard.css has
+    the rest)."""
+    if not count:
+        return ""
+    radio = '.fireflyer-switch > .fireflyer-switch-radio[data-tab="{n}"]:checked'
+    panes = ", ".join(f'{radio} ~ .fireflyer-switch-body > .fireflyer-switch-pane[data-tab="{n}"]'
+                      .format(n=n) for n in range(count))
+    tabs = ", ".join(f'{radio} ~ .fireflyer-switch-bar .fireflyer-switch-tab[data-switch-tab="{n}"]'
+                     .format(n=n) for n in range(count))
+    return (f"\n{panes} {{ display: block; }}"
+            f"\n{tabs} {{ color: var(--ff-accent); border-bottom-color: var(--ff-accent); background: transparent; }}\n")
 
 
 def _open_index(names: list[str], tabs: list) -> int:
@@ -169,9 +185,6 @@ _SKELETON_TEMPLATE = jinja2.Template(
     (_DIR / "skeleton.html").read_text(),
     autoescape=True,
 )
-# The dashboard's one script, inline once in a page as `_CSS` is: it sees when
-# a switch's tabs do not fit, and scrolls them. Charts have no script.
-_JS = (_DIR / "dashboard.js").read_text()
 _CELL_TEMPLATE = jinja2.Template(
     (_DIR / "cell.html").read_text(),
     autoescape=True,
@@ -196,12 +209,16 @@ def filter_form_id(cid: str) -> str:
     return f"ff-add-{cid}"
 
 
-def filter_add_body(cid: str, dataset: str, fields: str, replace: str = "") -> str:
+def filter_add_body(cid: str, dataset: str, fields: str, replace: str = "", row: str = "", taken=()) -> str:
     """The panel's bottom row: `fields` (from `params.filter_fields`), then +;
-    or, with `replace` (the global filter's token being edited), ✓ and ✕."""
+    or, with `replace` (the global filter's token being edited), ✓ and ✕ —
+    `row`, its row in the panel, is then hidden (`filter_panel.html`).
+    `taken`: the columns with a global filter, which a blank row leaves out."""
     return _FILTER_ADD_TEMPLATE.render(
         fields=fields,
         replace=replace,
+        row=row,
+        taken=",".join(taken),
         cid=cid,
         dataset=dataset,
         form_id=filter_form_id(cid),
@@ -319,6 +336,10 @@ class Dashboard:
     # with no filters (`f`) opens with. A viewer changes and removes them as
     # any global filter; in edit mode the global filters are these.
     default_filters: list = field(default_factory=list)
+    # Optional top-level `zone:` — the business zone: the charts and the
+    # relative filters use it unless the link has its own (`z`). "" for
+    # none: the viewer's browser's.
+    zone: str = ""
 
     # Dataset resolver: name -> (uri, storage_options). Set by `from_yaml` from
     # the `datasets` argument (a DatasetStore or a callable); None means a
@@ -369,6 +390,9 @@ class Dashboard:
             default_filters = filters_mod.normalize(config.get("filters"))
         except filters_mod.FilterError as exc:
             raise DashboardError(f"top-level `filters`: {exc}") from exc
+        zone = config.get("zone") or ""
+        if zone and not (isinstance(zone, str) and when.zone_info(zone)):
+            raise DashboardError(f"top-level `zone`: {zone!r} is not a time zone — write one such as Europe/Kyiv")
 
         try:
             inline = inline_data.parse_block(config.get("datasets"))
@@ -399,6 +423,7 @@ class Dashboard:
             dash = cls(chart_configs=chart_configs, calc_sets=calc_sets,
                        items=items, yaml_source=text, name=name, description=description)
         dash.default_filters = default_filters
+        dash.zone = zone
         dash._resolve = resolve
         dash._home = getattr(datasets, "home", "") or ""
         dash._normalize = getattr(datasets, "normalize", None)
@@ -544,14 +569,20 @@ class Dashboard:
         return open_text(_with_open(parse_open(open), found.tabs, tab))
 
     def _switch(self, index: int) -> "_Switch | None":
-        stack = list(self.items) if self.tabs is None else [i for t in self.tabs for i in t.items]
+        return next((s for s in self._switches() if s.index == index), None)
+
+    def _switches(self) -> list["_Switch"]:
+        """Every switch, at any depth."""
+        out, stack = [], list(self.items) if self.tabs is None else [i for t in self.tabs for i in t.items]
         while stack:
             item = stack.pop()
             if isinstance(item, _Switch):
-                if item.index == index:
-                    return item
+                out.append(item)
                 stack += [i for t in item.tabs for i in t.items]
-        return None
+        return out
+
+    def _most_switch_tabs(self) -> int:
+        return max((len(s.tabs) for s in self._switches()), default=0)
 
     def row_groups(self) -> list:
         """Every row group, in every tab and switch, in document order."""
@@ -566,9 +597,13 @@ class Dashboard:
         grain_tokens: list[str] | None = None,
         tree_tokens: list[str] | None = None,
     ) -> str:
-        """The whole dashboard in one page, every chart drawn — no server, so
-        a switch shows its first tab and its tabs do nothing. No `cf_tokens`
-        (None) draws the defaults (`filters:`)."""
+        """The whole dashboard in one page, every chart drawn, in the
+        dashboard's `zone:` (else UTC). No `cf_tokens` (None) draws the
+        defaults (`filters:`)."""
+        with when.dashboard_zone(self.zone):
+            return self._page(cf_tokens, active_tab, theme, grain_tokens, tree_tokens)
+
+    def _page(self, cf_tokens, active_tab, theme, grain_tokens, tree_tokens) -> str:
         cf_tokens = self.default_tokens() if cf_tokens is None else list(cf_tokens)
         grain_tokens = list(grain_tokens or [])
         tree_tokens = list(tree_tokens or [])
@@ -579,7 +614,7 @@ class Dashboard:
         ]
         return _TEMPLATE.render(
             css=_CSS,
-            js=_JS,
+            switch_css=switch_css(self._most_switch_tabs()),
             items=rendered,
             tabs=tabs_meta,
             active_tab=active_tab,
@@ -602,7 +637,6 @@ class Dashboard:
         user: str = "",
         tree_tokens: list[str] | None = None,
         open: str = "",
-        only_switch: int | None = None,
     ) -> str:
         """Layout-only render: cells are placeholders that hx-trigger on load.
 
@@ -615,13 +649,13 @@ class Dashboard:
         of every row track so the user can resize rows; the deployable render
         leaves it off, so handles never ship outside the editor.
 
-        Only the open tab is emitted — of the dashboard and of each switch
-        (htmx lazy-loads a tab's charts on switch) — but the header/item
-        counters advance across **all** tabs so the emitted `before`/`index`
-        values stay document-global, matching how `config_edit` scans the YAML.
-        `active_tab` None (a first render, a link) opens the dashboard's tab
-        that `open` names. `only_switch` renders that one switch alone: a click
-        on one of its tabs.
+        Only the dashboard's open tab is emitted (a click on another re-renders
+        the page), but every tab of a switch is, its open one shown by CSS
+        (`switch_css`) — so a switch's tab opens with no request for its
+        charts. The header/item counters advance across **all** tabs so the
+        emitted `before`/`index` values stay document-global, matching how
+        `config_edit` scans the YAML. `active_tab` None (a first render, a
+        link) opens the dashboard's tab that `open` names.
 
         `open_filter` names the chart whose filter panel was just used (its +
         or a row's ✕). The whole dashboard re-renders on a filter change, which
@@ -653,12 +687,10 @@ class Dashboard:
                     # the new row would land there (see config_edit._gap_line).
                     # The last tab just appends ("end").
                     end_before = f"after:{last}" if ti < len(self.tabs) - 1 else "end"
-        switch = None if only_switch is None else _find_switch(items, only_switch)
         return _SKELETON_TEMPLATE.render(
             css=_CSS,
-            js=_JS,
+            switch_css=switch_css(self._most_switch_tabs()),
             items=items,
-            only_switch=switch,
             tabs=tabs_meta,
             active_tab=active_tab,
             end_before=end_before,
@@ -673,7 +705,6 @@ class Dashboard:
             user=user,
             switch_endpoint=SWITCH_ENDPOINT,
             ff_theme=_normalize_theme(theme),
-            zones=date_range.zone_list() if only_switch is None else [],
         )
 
     def render_cell(
@@ -733,12 +764,10 @@ class Dashboard:
                 "index": item.index,
                 "tabs": [
                     {"name": tab.name, "index": i, "open": i == 0,
-                     "flagged": i > 0 and bool(_chart_ids(tab.items) & emitters)}
+                     "flagged": bool(_chart_ids(tab.items) & emitters),
+                     "items": [self._render_item(sub, cf_tokens, grain_tokens, tree_tokens, emitters)
+                               for sub in tab.items]}
                     for i, tab in enumerate(item.tabs)
-                ],
-                "items": [
-                    self._render_item(sub, cf_tokens, grain_tokens, tree_tokens, emitters)
-                    for sub in item.tabs[0].items
                 ],
             }
         # _RowGroup
@@ -818,12 +847,12 @@ class Dashboard:
                 # Not "values": Jinja looks up attributes before items, so
                 # `r.values` would find `dict.values`, the method. Names, not
                 # ids, on a dictionary's column.
-                "vals": dictionaries.values_text(f, dicts or {}),
-                # A date range: the zone it is shown in, after the values; and
-                # a relative one says what it is (`day-6d – now`) in its title.
+                # A range that moves with the clock shows as written
+                # (`day-6d – now`), and the days it is today in its title.
+                "vals": f.written_text if f.is_relative else dictionaries.values_text(f, dicts or {}),
+                # A date range: the zone it is shown in, after the values.
                 "zone": f.shown_zone if f.is_dates else "",
-                "tip": " – ".join(map(str, f.values)) if f.is_dates and any(
-                    when.is_relative(str(v)) for v in f.values) else "",
+                "tip": f.values_text if f.is_relative else "",
             }
 
         rows = []
@@ -868,6 +897,8 @@ class Dashboard:
         two icons for the whole page: drop every filter, and go back to the
         defaults — each shown only when it would change something."""
         defaults = self.default_tokens()
+        # A column with a global filter already is edited there, not added again.
+        taken = sorted({f.column for _, f in filters_mod.global_filters(cf_tokens)})
         return _FILTER_PANEL_TEMPLATE.render(
             cid=cid,
             can_clear=bool(cf_tokens),
@@ -882,8 +913,10 @@ class Dashboard:
             add_body=filter_add_body(
                 cid,
                 dataset["name"],
-                filter_fields(list(types or {}), types=types, live=dataset["name"]),
+                filter_fields(list(types or {}), types=types, live=dataset["name"], taken=taken),
+                taken=taken,
             ),
+            taken=",".join(taken),
             form_id=filter_form_id(cid),
             edit_endpoint=FILTER_EDIT_ENDPOINT,
             hx={
@@ -1236,32 +1269,18 @@ class _SkeletonWalk:
         return out, last
 
     def _switch(self, switch: _Switch, before: int, show: bool) -> dict:
+        """Every tab, each with its items: CSS shows the open one."""
         opened = _open_index(self.open_names, switch.tabs)
-        tabs, body, end_before = [], [], ""
+        tabs = []
         for ti, tab in enumerate(switch.tabs):
-            shown, last = self.items(tab.items, show and ti == opened)
-            if ti == opened:
-                body = shown
-                # Below the tab's last item; an empty tab is named by its place.
-                end_before = f"after:{last}" if last is not None else f"in:{before}:{ti}"
+            shown, last = self.items(tab.items, show)
             tabs.append({
-                "name": tab.name, "index": ti, "open": ti == opened,
-                "flagged": ti != opened and bool(_chart_ids(tab.items) & self.emitters),
+                "name": tab.name, "index": ti, "open": ti == opened, "items": shown,
+                # Below the tab's last item; an empty tab is named by its place.
+                "end_before": f"after:{last}" if last is not None else f"in:{before}:{ti}",
+                "flagged": bool(_chart_ids(tab.items) & self.emitters),
             })
-        return {"kind": "switch", "index": switch.index, "tabs": tabs, "items": body,
-                "end_before": end_before}
-
-
-def _find_switch(items: list[dict], index: int) -> dict | None:
-    """The rendered switch `index` among `items`, at any depth."""
-    for item in items:
-        if item["kind"] == "switch":
-            if item["index"] == index:
-                return item
-            found = _find_switch(item["items"], index)
-            if found is not None:
-                return found
-    return None
+        return {"kind": "switch", "index": switch.index, "tabs": tabs}
 
 
 def _group_layout(items: list) -> list:

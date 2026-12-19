@@ -148,21 +148,51 @@
    calendar opens inline, on a line of its own, its two months sharing it.
    Scoped to the builder's rows: this stylesheet is on the editor page, and the
    dashboard's own filter panel there draws its two-month popover itself. */
-.ff-filter-row .ff-range { min-width: 0; }
-/* Open, it takes a line of its own under the column and the op: the values
+/* Its parts are the row's own (`contents`): the field stays in the values
+   column, and the open calendar takes the line under the row — the values
    column alone is too narrow for two fields, a zone and two months. */
-.ff-filter-row .ff-range[open] { grid-column: 1 / 4; grid-row: 2; }
-.ff-filter-row .ff-range-field {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  list-style: none; cursor: pointer; white-space: nowrap;
+.ff-filter-row .ff-range { display: contents; }
+.ff-filter-row .ff-range-toggle {
+  position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none;
 }
-.ff-filter-row .ff-range-field::-webkit-details-marker { display: none; }
+.ff-filter-row .ff-range-field {
+  min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  cursor: pointer; white-space: nowrap;
+}
 .ff-filter-row .ff-range-label { overflow: hidden; text-overflow: ellipsis; }
-.ff-filter-row .ff-range[open] > .ff-range-field { border-color: var(--accent); }
-.ff-filter-row .ff-cal { margin-top: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+.ff-filter-row .ff-range-toggle:checked + .ff-range-field { border-color: var(--accent); }
+.ff-filter-row .ff-range-toggle:focus-visible + .ff-range-field { outline: 2px solid var(--accent); }
+.ff-filter-row .ff-cal {
+  display: none; grid-column: 1 / -1; grid-row: 2; margin-top: 2px; padding: 8px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel);
+}
+.ff-filter-row .ff-range-toggle:checked ~ .ff-cal { display: block; }
 .ff-filter-row .ff-cal-inputs { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
-.ff-filter-row .ff-cal-typed { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 4px 6px; font-variant-numeric: tabular-nums; }
-.ff-filter-row .ff-cal-zone { flex: 0 1 120px; min-width: 0; box-sizing: border-box; padding: 4px 6px; color: var(--muted); }
+/* A field and, faint at its right, the moment a relative value is now —
+   hidden while the field is edited. */
+.ff-filter-row .ff-cal-typed-wrap { position: relative; display: flex; flex: 1 1 0; min-width: 0; }
+.ff-filter-row .ff-cal-typed { flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 6px; font-variant-numeric: tabular-nums; }
+.ff-filter-row .ff-cal-resolved {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.ff-filter-row .ff-cal-typed:focus + .ff-cal-resolved { display: none; }
+.ff-filter-row .ff-range-dates { margin-left: 8px; color: var(--muted); }
+/* The zone: a dropdown with a search (`date_range.html`), its menu over the
+   calendars. */
+.ff-filter-row .ff-zonepick { position: relative; flex: 0 1 170px; min-width: 0; }
+.ff-filter-row .ff-zonepick .ff-colpick-field { box-sizing: border-box; padding: 4px 6px; }
+.ff-filter-row .ff-zonepick[open] > .ff-colpick-field { border-color: var(--accent); }
+.ff-zonepick-note { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.ff-filter-row .ff-zonepick-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 3; width: 260px; padding: 6px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.ff-filter-row .ff-zonepick-search { width: 100%; box-sizing: border-box; margin-bottom: 4px; padding: 4px 6px; }
+.ff-zonepick-items { display: flex; flex-direction: column; max-height: 170px; overflow: auto; }
+.ff-zonepick-items .ff-colpick-item { justify-content: space-between; font-size: 12px; }
+.ff-zonepick-none { padding: 4px 8px; color: var(--muted); font-size: 12px; }
 .ff-filter-row .ff-cal-dash { color: var(--muted); }
 /* The column is narrow: the quick options wrap in a line above the two
    calendars, which share the width. */

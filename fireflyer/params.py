@@ -591,12 +591,15 @@ def _text(v) -> str:
 
 def filter_ops(kind, column="", op="") -> tuple:
     """The `(value, label)` ops a filter on a column of `kind` offers: `between`
-    on dates and numbers — the types a range means something on. With a column
+    on dates and numbers — the types a range means something on; a date takes
+    nothing else (an instant equals another only to the minute). With a column
     whose kind is unknown (its schema can't be read) nothing is withheld that
     might be right; with no column yet, only the ops every column takes. An `op`
     already set is always kept — opening a filter must never quietly change
     what it says."""
-    if kind in RANGE_KINDS or (kind is None and column):
+    if kind == DATE_KIND:
+        ops = tuple(o for o in FILTER_OPS if o[0] == "between")
+    elif kind in RANGE_KINDS or (kind is None and column):
         ops = FILTER_OPS
     else:
         ops = tuple(o for o in FILTER_OPS if o[0] in PICKABLE_OPS)
@@ -606,7 +609,7 @@ def filter_ops(kind, column="", op="") -> tuple:
 
 def filter_fields(
     columns, column="", op="in", values=(), choices=None, live=None, types=None,
-    anchor="", extent=None, zone="",
+    anchor="", extent=None, zone="", open_picker=False, taken=(),
 ) -> str:
     """Column / op / values inputs for one filter, read back by
     `parse_filters`. A `column` the list doesn't have is kept as an option, so
@@ -639,14 +642,19 @@ def filter_fields(
     form holds many rows and htmx would send them all.
     """
     types = types or {}
+    # The columns a global filter has already (the panel's): that filter is
+    # edited, not added again. The current column stays, for its own edit.
+    columns = [c for c in columns if c not in set(taken)]
     kind = types.get(column)
+    if kind == DATE_KIND:
+        op = "between"                            # the only op a date takes
     need = " required" if live is not None else ""
     off = "" if column else " disabled"
     listed = [column, *columns] if column and column not in columns else list(columns)
     refetch = search = ""
     pick = None
     if live is not None:
-        context = {"filter_dataset": live, "live": "1"}
+        context = {"filter_dataset": live, "live": "1", **({"taken": ",".join(taken)} if taken else {})}
         shared = (
             ' hx-include="#fireflyer-dashboard input[name=yaml_text]"'
             f' hx-vals="{escape(json.dumps(context), quote=True)}"'
@@ -677,7 +685,7 @@ def filter_fields(
         f'{_column_picker(listed, column, types, need, pick)}'
         f'<select class="ff-input ff-op-select" name="filter_op" aria-label="Operator"{off}{refetch}>'
         f'{_op_options(filter_ops(kind, column, op), op)}</select>'
-        f'{_values_control(op, values, choices, kind, need + off, search, anchor, extent, zone)}'
+        f'{_values_control(op, values, choices, kind, need + off, search, anchor, extent, zone, open_picker)}'
         '</span>'
     )
 
@@ -750,7 +758,7 @@ def _column_picker(columns, current, types, need="", pick=None) -> str:
 
 
 def _values_control(
-    op, values, choices, kind=None, attrs="", search="", anchor="", extent=None, zone=""
+    op, values, choices, kind=None, attrs="", search="", anchor="", extent=None, zone="", open_picker=False
 ) -> str:
     """`attrs` (` required`, ` disabled`) go on the text and date inputs. Not on
     the checkboxes: `required` there would demand every box ticked — "at least
@@ -758,7 +766,8 @@ def _values_control(
     values = [_text(v) for v in values]
     if op == "between" and kind == DATE_KIND:
         low, high = (list(values) + ["", ""])[:2]
-        return date_range.render(low, high, zone, anchor=anchor, required="required" in attrs)
+        return date_range.render(low, high, zone, anchor=anchor, required="required" in attrs,
+                                 is_open=open_picker)
     if op == "between" and kind == NUMBER_KIND:
         low, high = (list(values) + ["", ""])[:2]
         mn, mx, whole = extent if extent else (None, None, False)
@@ -852,14 +861,14 @@ def parse_filters(form) -> list[dict]:
             rows[-1][key] = (raw or "").strip()
     for row in rows:
         first, last = row.pop("filter_from", ""), row.pop("filter_to", "")
-        zone = row.pop("filter_zone", "") or when.zone()
+        picked = date_range.picked_zone(row.pop("filter_zone", ""))
         if first and last:
             # A date alone is that day's first minute, or its last for the end.
+            zone = picked or when.zone()
             row["values"] = [date_range.complete(first, zone, False), date_range.complete(last, zone, True)]
-            # A relative range counts in the zone picked — kept only when it is
-            # not the viewer's own, who then sees their own days.
-            if zone != when.zone() and any(when.is_relative(v) for v in row["values"]):
-                row["zone"] = zone
+            # A zone picked (not Auto) stays with the filter, and the link.
+            if picked:
+                row["zone"] = picked
         # Both ends inclusive on numbers, so taken as typed.
         low, high = row.pop("filter_low", ""), row.pop("filter_high", "")
         if low and high and _is_number(low) and _is_number(high):

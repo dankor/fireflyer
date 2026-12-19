@@ -51,23 +51,26 @@
   </button>
 </div>
 {%- endmacro -%}
-{#- A click on a switch's tab re-renders that switch only (`/dashboard/switch`). -#}
+{#- A switch: every tab's charts are in the page, and a radio per tab says
+    which one shows — CSS (`switch_css`), no script. A click on a tab still
+    tells the server (`/dashboard/switch`), for the link and the filters: only
+    the open state comes back. The tabs scroll sideways when they do not fit. -#}
 {%- macro switch_hx(s, t) -%}
-hx-post="{{ switch_endpoint }}" hx-vals='{"switch": {{ s.index }}, "tab": {{ t.index }}}' hx-target="closest .fireflyer-switch" hx-swap="outerHTML" hx-include="#fireflyer-dashboard input[type=hidden]"
+hx-post="{{ switch_endpoint }}" hx-trigger="change" hx-vals='{"switch": {{ s.index }}, "tab": {{ t.index }}}' hx-swap="none" hx-include="#fireflyer-dashboard input[type=hidden]"
 {%- endmacro -%}
 {%- macro render_switch(s) -%}
 <div class="fireflyer-switch" data-switch="{{ s.index }}" data-switch-item="{{ s.before }}">
+  {%- for t in s.tabs %}
+  <input type="radio" class="fireflyer-switch-radio" id="ff-switch-{{ s.index }}-{{ t.index }}" name="ff-switch-{{ s.index }}" data-tab="{{ t.index }}" aria-label="{{ t.name }}"{% if t.open %} checked{% endif %} {{ switch_hx(s, t) }}>
+  {%- endfor %}
   <div class="fireflyer-switch-bar">
-    <button type="button" class="fireflyer-switch-step" data-step="-1" title="Previous tabs" aria-label="Previous tabs">&#8249;</button>
     <div class="fireflyer-switch-tabs" role="tablist">
       {%- for t in s.tabs %}
       {%- if editing %}
-      <div class="fireflyer-switch-tab-wrap{% if t.open %} is-active{% endif %}">
+      <div class="fireflyer-switch-tab-wrap" data-switch-tab="{{ t.index }}">
         {{ switch_tab_tools(s.before, t.index, s.tabs|length > 1) }}
       {%- endif %}
-      {#- In the editor a tab is a div: a button can't be renamed in place. -#}
-      {%- set tag = 'div' if editing else 'button' %}
-      <{{ tag }}{% if not editing %} type="button"{% endif %} role="tab" class="fireflyer-switch-tab{% if t.open %} is-active{% endif %}{% if t.flagged %} is-flagged{% endif %}" data-switch-item="{{ s.before }}" data-switch-tab="{{ t.index }}" data-tab-name="{{ t.name }}"{% if t.flagged %} title="A chart here filters the page"{% endif %} {{ switch_hx(s, t) }}>{{ t.name }}</{{ tag }}>
+      <label for="ff-switch-{{ s.index }}-{{ t.index }}" role="tab" class="fireflyer-switch-tab{% if t.flagged %} is-flagged{% endif %}" data-switch-item="{{ s.before }}" data-switch-tab="{{ t.index }}" data-tab-name="{{ t.name }}"{% if t.flagged %} title="A chart here filters the page"{% endif %}>{{ t.name }}</label>
       {%- if editing %}
       </div>
       {%- endif %}
@@ -76,18 +79,13 @@ hx-post="{{ switch_endpoint }}" hx-vals='{"switch": {{ s.index }}, "tab": {{ t.i
       <button type="button" class="fireflyer-switch-add" data-switch-item="{{ s.before }}" title="Add a tab" aria-label="Add a tab">+</button>
       {%- endif %}
     </div>
-    <button type="button" class="fireflyer-switch-step" data-step="1" title="Next tabs" aria-label="Next tabs">&#8250;</button>
-    <details class="fireflyer-switch-more">
-      <summary title="All tabs" aria-label="All tabs">&#8230;</summary>
-      <div class="fireflyer-switch-menu" role="menu">
-        {%- for t in s.tabs %}
-        <button type="button" role="menuitem" class="fireflyer-switch-pick{% if t.open %} is-active{% endif %}{% if t.flagged %} is-flagged{% endif %}" {{ switch_hx(s, t) }}>{{ t.name }}</button>
-        {%- endfor %}
-      </div>
-    </details>
   </div>
   <div class="fireflyer-switch-body">
-    {{- render_items(s["items"], s.end_before) }}
+    {%- for t in s.tabs %}
+    <div class="fireflyer-switch-pane" data-tab="{{ t.index }}" role="tabpanel">
+      {{- render_items(t["items"], t.end_before) }}
+    </div>
+    {%- endfor %}
   </div>
 </div>
 {%- endmacro -%}
@@ -141,10 +139,7 @@ hx-post="{{ switch_endpoint }}" hx-vals='{"switch": {{ s.index }}, "tab": {{ t.i
   <div class="fireflyer-add-row" data-before="{{ end_before }}"><button type="button" class="fireflyer-add-row-btn" title="Add a row at the end">+</button></div>
   {%- endif %}
 {%- endmacro -%}
-{%- if only_switch %}
-{{- render_switch(only_switch) }}
-{%- else %}
-<style>{{ css|safe }}</style>
+<style>{{ css|safe }}{{ switch_css|safe }}</style>
 {#- hx-history="false": the filters write the page URL (HX-Replace-Url), and
     htmx would first snapshot the whole page into localStorage — this
     dashboard's YAML, inline data and all. This opts out; the URL still updates. -#}
@@ -173,9 +168,6 @@ hx-post="{{ switch_endpoint }}" hx-vals='{"switch": {{ s.index }}, "tab": {{ t.i
   </span>
   {#- The open tabs of the dashboard and its switches, by name (`#Detail#Pie`). -#}
   <span id="ff-open-state"><input type="hidden" name="open" value="{{ open }}"></span>
-  {#- Every time zone, once for the page: what a date range picker's zone
-      field offers (`date_range.zone_list`, the browser's first). -#}
-  <datalist id="ff-zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
   {%- for tok in cf_tokens %}
   <input type="hidden" name="cf" value="{{ tok }}">
   {%- endfor %}
@@ -203,5 +195,3 @@ hx-post="{{ switch_endpoint }}" hx-vals='{"switch": {{ s.index }}, "tab": {{ t.i
   {{- render_items(items, end_before) }}
   {%- endif %}
 </div>
-<script>{{ js|safe }}</script>
-{%- endif %}

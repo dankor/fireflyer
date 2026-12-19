@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.38.0] - 2026-12-18
+## [0.38.0] - 2026-12-19
 
 ### Breaking
 
@@ -22,6 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a date with no time is 00:00. A table shows a time to the minute, and 00:00
   as the date alone. Parquet built before holds a Date or a time with no zone:
   it is read as UTC, so no dataset needs a new build.
+- **A date column takes `between` only.** An instant is equal to another only
+  to the minute, so `in` and `not in` mean nothing on a date. The filter panel
+  offers `between` alone there, and a YAML filter with `in` or `ni` on a date
+  column makes that chart show an error. A click on a date — a pie's slice, a
+  table's cell — filters the range of its minute.
+- **A dataset keeps fixed dates.** A relative cell (`day-6d`) in a dataset's
+  mapping fails the build: a dataset is built once, so the date would stop
+  there. Relative cells are for a dashboard's inline data.
+- **The zone of `str2dt()` goes in brackets** after the pattern, as RFC 9557
+  writes a zone after a time: `str2dt(day, YYYY-MM-DD[Europe/Kyiv])`.
+
+### Changed
+
+- **A switch holds every tab.** Every tab's charts load with the page, and a
+  click on a tab shows it at once, with CSS (a radio for each tab). The tabs
+  work in `to_html()` too. Tabs that do not fit scroll sideways.
+  `fireflyer/dashboard.js` is gone: a dashboard has no script.
 
 ### Added
 
@@ -40,20 +57,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   month), `now-24h`. Anchors: `now`, `day`, `week`, `month`, `year`, `monday` …
   `sunday`. Units: `y`, `m`, `w`, `d`, `h`, `min`. They work in the defaults, a
   chart's and a calc's `filters:`, and a global filter. A link keeps them
-  relative. A role's permissions take fixed dates only.
+  relative, and the filter panel and the date field show it as written
+  (`day-6d – now`, a quick option's too), with the days it is now beside it,
+  faint (in the panel, in the tooltip). A role's permissions
+  take fixed dates only.
 - **Time zones.** Every date shows in the viewer's zone: a bar's days, a
-  table's times, "today" in a filter. The editor sends the browser's zone and
-  keeps it in the link (`z`), so a link shows the same days to everyone.
-  `str2dt(day, YYYY-MM-DD, Europe/Kyiv)` says the zone of text with no offset.
-  A filter can name its own `zone:`.
+  table's times, "today" in a filter. The viewer's zone is the link's `z`,
+  else the dashboard's top-level `zone:`, else the browser's.
+  - `zone: Europe/Kyiv` is the business zone: every viewer sees its days. It
+    is set in the YAML only.
+  - `str2dt(day, YYYY-MM-DD[Europe/Kyiv])` says the zone of text with no
+    offset. With no zone, the text is UTC.
+  - A connection has a time zone, for a database that keeps local times. A
+    query's dates and times with no zone get it in their `str2dt()`.
+  - A filter can name its own `zone:`.
 - **The date picker**, new: the start and the end as text (a date or a
-  relative value), a zone, quick options (Today, Yesterday, Last 7 days, This
+  relative value), a zone — a dropdown with a search, **Auto** (the viewer's
+  zone) first; a zone picked stays with the filter and its link — quick options (Today, Yesterday, Last 7 days, This
   month, Last month, This year), and two calendars — the left one sets the
   start, the right one the end — each with its own arrows and month and year
-  selects. Today is marked. It stays open until you apply the range.
+  selects. Today is marked. It stays open until you apply the range. In a
+  chart's filter panel it opens inside the panel. A click on a date filter's row
+  opens it at once.
 - **Relative dates in inline data**: a cell `day-3d` is read by `str2dt()` on
-  each render, so sample data stays recent. The demo uses it, and opens with a
-  default filter.
+  each render, so sample data stays recent. The demo uses it, opens with two
+  default filters — one of them relative, from the 1st of last month — and
+  shows the days of Kyiv (`zone: Europe/Kyiv`).
 - `tzdata` is a dependency: a slim image has no time zones of its own.
 
 ## [0.37.0] - 2026-12-16

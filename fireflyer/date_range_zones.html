@@ -1,0 +1,9 @@
+{#- The zone dropdown's list (`date_range.respond`, `part=zones`): Auto, with
+    the zone it is, then the zones the search finds. Each is an htmx GET with
+    its own `pick_zone`; what they share comes from `.ff-cal`. -#}
+<div class="ff-zonepick-items" role="listbox" aria-label="Time zones">
+  {%- for z in zones %}
+  <button type="button" role="option" class="ff-colpick-item{% if z == (picked or auto) %} is-selected{% endif %}" hx-get="{{ endpoint }}" hx-vals='{{ {"pick_zone": z}|tojson }}'><span>{{ z }}</span>{% if z == auto %}<span class="ff-zonepick-note">{{ auto_label }}</span>{% endif %}</button>
+  {%- endfor %}
+  {%- if not zones %}<span class="ff-zonepick-none">No zone</span>{% endif %}
+</div>

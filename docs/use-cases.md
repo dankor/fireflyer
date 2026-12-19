@@ -154,7 +154,8 @@ wider, what goes in which tab — and the assistant rewrites the layout.
 
 A **switch** shows one of a few charts in one place: two views of one value,
 or related values. It is tabs inside the layout. Only the open tab shows, and
-the open tabs stay in the link after `#`.
+the open tabs stay in the link after `#`. The charts of every tab load with
+the page, so a tab opens at once. If the tabs do not fit, scroll them sideways.
 
 In **edit** mode, pick **Switch** in the **+** menu between rows. The rows
 below the **+** become its first tab. The **+** at the end of its tabs adds a
@@ -198,7 +199,7 @@ Back leaves the dashboard rather than stepping through your clicks.
 To **type** one, open any chart's badge (the count in its corner) and fill its
 bottom row — a column, an operator, values — then **+**; it applies to every
 chart with that column. The badge lists every filter on the chart, each led
-by where it comes from; the pencil edits a typed one in place, ✕ removes it.
+by where it comes from; a click on a typed one edits it in place, ✕ removes it.
 What the row offers follows the column's type, shown by its icon — one section
 each below.
 
@@ -253,10 +254,13 @@ the top-level `filters:` of the YAML:
 ```yaml
 filters:
   - {column: status, op: ni, values: [cancelled]}
-  - {column: order_day, op: between, values: [month-1m, month-1min]}
+  - {column: order_day, op: between, values: [month-1m, now]}   # from the 1st of last month
 ```
 
-![Default filters: removed, back again, and a new one set in edit mode](../media/filter-default.webp)
+A relative range moves with the clock. The panel shows it as written, with
+the days it is now beside it.
+
+![Default filters: removed, back again, and one changed in edit mode](../media/filter-default.webp)
 
 ### Filter with a role
 
@@ -286,7 +290,8 @@ and *to*, or drag the slider over the column's values. Both ends are included:
 
 ### Filter dates
 
-`↔` opens a range on the data's latest month:
+`↔` opens a range on the data's latest month. To change a date filter that
+is set, click its row: the range opens.
 
 - Click a **quick option**, such as **Last 7 days**. The range then moves with
   the clock: tomorrow it is tomorrow's last 7 days, also in a link.
@@ -296,14 +301,21 @@ and *to*, or drag the slider over the column's values. Both ends are included:
   such as `day-13d` (13 days ago), `month` (the 1st) or `now-24h`.
 
 Both ends are in, to the minute: a start day begins at 00:00 and an end day
-stops at 23:59. The days are those of the zone beside the fields, which is
-yours unless you pick another. Apply the range with **+**. `=` and `≠` tick
-single days.
+stops at 23:59. The days are those of the zone beside the fields. **Auto** is
+your zone; if you pick another, the filter and its link keep it. Apply the
+range with **+**. A date takes a range only: to filter one day, pick it as
+the start and the end.
 
-Every date shows in your time zone, and the link keeps it (`z`), so a link
-shows the same days to everyone who opens it.
+Every date shows in your time zone. To show every viewer the same days, give
+the dashboard a business zone in code mode:
 
-![Filtering dates: the last 7 days, then two weeks picked on the calendars](../media/filter-date.webp)
+```yaml
+zone: Europe/Kyiv
+```
+
+A link with `z=America/New_York` in it shows that zone instead.
+
+![Filtering dates: the default range changed to the last 7 days, then to two weeks picked on the calendars](../media/filter-date.webp)
 
 ### Filter yes / no
 

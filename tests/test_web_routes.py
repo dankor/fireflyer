@@ -402,10 +402,11 @@ def test_the_ops_follow_the_column_kind(client):
 
 def test_a_picked_day_range_adds_a_global_filter(client):
     """Two days typed alone: the first minute of the one, the last of the
-    other, in the zone picked."""
+    other, in the zone picked — which stays with the filter."""
     html = _filter(client, filter_column="at", filter_op="between",
                    filter_from="2026-06-01", filter_to="2026-06-02", filter_zone="Europe/Kyiv").text
-    want = filters_mod.global_token("at", "between", ["2026-06-01 00:00+03:00", "2026-06-02 23:59+03:00"])
+    want = filters_mod.global_token("at", "between", ["2026-06-01 00:00+03:00", "2026-06-02 23:59+03:00"],
+                                    "Europe/Kyiv")
     assert [html_mod.unescape(t) for t in _tokens(html)] == [want]
 
 
@@ -465,7 +466,7 @@ def test_editing_loads_the_filter_into_the_bottom_row(client):
     }).text
     assert '<input name="filter_column" value="status" hidden required>' in html
     assert '<option value=\"ni\" selected ' in html and 'value="paid" checked' in html
-    replace = re.search(r'<input name="replace" value="([^"]*)" hidden>', html).group(1)
+    replace = re.search(r'<input name="replace" value="([^"]*)" data-row="[^"]*" hidden>', html).group(1)
     assert html_mod.unescape(replace) == token
     assert 'title="Save filter"' in html and 'title="Cancel edit"' in html
     blank = client.post("/filter/edit", data={

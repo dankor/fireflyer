@@ -198,9 +198,8 @@ class Table:
 
         The values come from Polars' own string cast, not Python's `str()`:
         `filters.predicates` compares `pl.col(c).cast(pl.String)` against the
-        token text, and the two disagree for temporal columns — a datetime casts
-        to `2026-06-01 00:00:00.000000` where `str()` gives `2026-06-01 00:00:00`,
-        which would match nothing at all.
+        token text. A date is the exception: it takes a range, of its minute
+        (`filters.value_part`), so its token carries the instant itself.
 
         A null is the Unknown value, and the token selects it (`filters.NULL`).
         """
@@ -209,7 +208,9 @@ class Table:
         dims = [d for d in dims if not isinstance(df.schema[d], pl.List)]
         if not emitter or not dims:
             return [""] * df.height
-        text = df.select([pl.col(d).cast(pl.String, strict=False) for d in dims])
+        text = df.select([
+            pl.col(d) if df.schema[d].is_temporal() else pl.col(d).cast(pl.String, strict=False) for d in dims
+        ])
         tokens = []
         for values in text.iter_rows():
             parts = [

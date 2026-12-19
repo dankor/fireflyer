@@ -1747,13 +1747,13 @@ def connections_gallery(request: Request):
     )
 
 
-_CONNECTION_KEYS = ("name", "description", "url", "password_env")
+_CONNECTION_KEYS = ("name", "description", "url", "password_env", "zone")
 
 
-def _connection_form(name: str, description: str, url: str, password_env: str, text: str) -> dict:
+def _connection_form(name: str, description: str, url: str, password_env: str, zone: str, text: str) -> dict:
     """The dialog's fields — or its YAML, when that's what was posted."""
     if not text.strip():
-        return {"name": name, "description": description, "url": url, "password_env": password_env}
+        return {"name": name, "description": description, "url": url, "password_env": password_env, "zone": zone}
     try:
         doc = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
@@ -1761,21 +1761,22 @@ def _connection_form(name: str, description: str, url: str, password_env: str, t
     if isinstance(doc, dict) and "password" in doc:
         raise connections_mod.ConnectionsError("no password here: name the variable that holds it, password_env")
     if not isinstance(doc, dict) or set(doc) - set(_CONNECTION_KEYS):
-        raise connections_mod.ConnectionsError("a connection takes name, description, url and password_env")
+        raise connections_mod.ConnectionsError("a connection takes name, description, url, password_env and zone")
     return {k: str(doc.get(k) or "") for k in _CONNECTION_KEYS}
 
 
 @app.post("/connections/new")
 async def connections_new(request: Request, name: str = Form(""), description: str = Form(""),
-                          url: str = Form(""), password_env: str = Form(""),
+                          url: str = Form(""), password_env: str = Form(""), zone: str = Form(""),
                           yaml_text: str = Form("", alias="yaml")):
     if refused := _admins_connect(request):
         return refused
     try:
-        form = _connection_form(name, description, url, password_env, yaml_text)
+        form = _connection_form(name, description, url, password_env, zone, yaml_text)
         _log(request, "create", "connection", form["name"].strip(), password_env=form["password_env"])
         _connections().create(form["name"], form["url"], description=form["description"],
-                              password_env=form["password_env"], author=_current_author(request))
+                              password_env=form["password_env"], zone=form["zone"],
+                              author=_current_author(request))
     except connections_mod.ConnectionsError as exc:
         return _error(exc)
     return RedirectResponse("/connections", status_code=303)
@@ -1783,18 +1784,18 @@ async def connections_new(request: Request, name: str = Form(""), description: s
 
 @app.post("/connections/{old}/edit")
 async def connections_edit(old: str, request: Request, name: str = Form(""), description: str = Form(""),
-                           url: str = Form(""), password_env: str = Form(""),
+                           url: str = Form(""), password_env: str = Form(""), zone: str = Form(""),
                            yaml_text: str = Form("", alias="yaml")):
     if refused := _admins_connect(request):
         return refused
     try:
-        form = _connection_form(name, description, url, password_env, yaml_text)
+        form = _connection_form(name, description, url, password_env, zone, yaml_text)
         new = form["name"].strip()
         _log(request, "edit", "connection", new, renamed_from=old if old != new else "",
              password_env=form["password_env"])
         users = _datasets_reading(old) if new != old else []
         _connections().update(old, new_name=new, url=form["url"], description=form["description"],
-                              password_env=form["password_env"])
+                              password_env=form["password_env"], zone=form["zone"])
     except connections_mod.ConnectionsError as exc:
         return _error(exc)
     # Datasets name their connection in `source:`: they follow the new name.
@@ -1846,6 +1847,12 @@ def connections_test(name: str, request: Request) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+def _zone_of(source: dict) -> str:
+    """The zone of a query's connection, for its times with no zone ("" is UTC)."""
+    found = _connections().get(source["connection"])
+    return found.zone if found else ""
+
+
 def _run_query(source: dict):
     """A dataset's `source` run: its query on its connection — on Fireflyer's
     own database with `dataset_versions` beside the real tables."""
@@ -1867,7 +1874,8 @@ def _refresh(request: Request, name: str, mapping: str | None = None) -> str:
     start = time.monotonic()
     try:
         frame = _run_query(source)
-        datasets.refresh(name, frame, mapping=mapping, author=_current_author(request), build=False)
+        datasets.refresh(name, frame, mapping=mapping, author=_current_author(request), build=False,
+                         zone=_zone_of(source))
     except (connections_mod.ConnectionsError, DatasetError) as exc:
         _log(request, "refresh", "dataset", name, connection=source["connection"], error=str(exc),
              status_code=400)
@@ -2018,7 +2026,7 @@ def datasets_new_query(
         frame = _run_query(source)
         ds = _dataset_store(request).create_query(
             name, frame, source, description=description, author=_current_author(request), build=False,
-            dictionary=_new_row_limit(type),
+            dictionary=_new_row_limit(type), zone=_zone_of(source),
         )
     except (connections_mod.ConnectionsError, DatasetError) as exc:
         _log(request, "create", "dataset", name.strip(), connection=connection, error=str(exc),
@@ -2489,7 +2497,18 @@ async def execute(request: Request, active_tab: int | None = None, f: str | None
 def _yaml_for(request: Request, posted: str) -> str:
     """The YAML a render is of: what the editor posted — or, from a view-only
     page (which holds none), the stored dashboard its `X-FF-Dashboard` header
-    names."""
+    names. Its top-level `zone:` is the request's dashboard zone."""
+    text = _stored_yaml(request, posted)
+    found = _TOP_ZONE_RE.search(text)
+    when.set_dashboard_zone(found.group(1).strip("'\"") if found else "")
+    return text
+
+
+# A dashboard's top-level `zone:` line; `Dashboard.from_yaml` checks it.
+_TOP_ZONE_RE = re.compile(r"^zone:[ \t]*([^\s#]+)", re.M)
+
+
+def _stored_yaml(request: Request, posted: str) -> str:
     sent = request.headers.get(_DASHBOARD_HEADER)
     if posted.strip() or not sent:
         return posted
@@ -2508,6 +2527,7 @@ def _dashboard_for(request: Request, yaml_text: str, role: str = "", user: str =
         role = user = ""
     if not _groups_on():
         dashboard = Dashboard.from_yaml(yaml_text, datasets=_dataset_store(request))
+        when.set_dashboard_zone(dashboard.zone)
         return _as_role(request, dashboard, role, user), role, user
     if user:
         grants, name = _user_grants(user), user
@@ -2517,6 +2537,7 @@ def _dashboard_for(request: Request, yaml_text: str, role: str = "", user: str =
         grants, name = _grants_of(request), auth_mod.current_user(request) or ""
     reader = _reader(request, grants)
     dashboard = Dashboard.from_yaml(yaml_text, datasets=reader)
+    when.set_dashboard_zone(dashboard.zone)
     if grants is not None:
         dashboard.as_role(name, reader.grants_here())
     return dashboard, role, user
@@ -2853,20 +2874,15 @@ async def dashboard_switch(
     request: Request,
     response: Response,
     yaml_text: str = Form(""),
-    cf: list[str] = Form(default=[]),
-    grain: list[str] = Form(default=[]),
-    tree: list[str] = Form(default=[]),
-    editing: str = Form(""),
-    active_tab: int = Form(0),
     open: str = Form(""),
     switch: int = Form(0),
     tab: int = Form(0),
     role: str = Form(""),
     user: str = Form(""),
 ) -> str:
-    """A click on tab `tab` of switch `switch`: that switch alone comes back,
-    its cells to load. The page's open tabs ride back out-of-band, and into
-    the URL after `#`."""
+    """A click on tab `tab` of switch `switch`, which the page already shows
+    (every tab is in it): the page's open tabs come back out-of-band, and go
+    into the URL after `#`."""
     yaml_text = _yaml_for(request, yaml_text)
     _log(request, "switch", "dashboard", _dash_of(request, yaml_text), switch=switch, tab=tab,
          role=role, user=user)
@@ -2878,11 +2894,7 @@ async def dashboard_switch(
     current = request.headers.get("HX-Current-URL")
     if current:
         response.headers["HX-Replace-Url"] = _url_with_state(current, None, open=opened)
-    html = dashboard.render_skeleton(
-        cf_tokens=list(cf), editing=bool(editing), active_tab=active_tab, grain_tokens=list(grain),
-        role=role, user=user, tree_tokens=list(tree), open=opened, only_switch=switch,
-    )
-    return html + open_state_html(opened)
+    return open_state_html(opened)
 
 
 @app.post("/dashboard/cell", response_class=HTMLResponse)
@@ -2970,7 +2982,14 @@ async def filter_fields(request: Request) -> str:
         values=row.get("values", []),
         resolve=_reader(request).source,
         live=bool(form.get("live")),
+        taken=_taken(form),
     )
+
+
+def _taken(form) -> list[str]:
+    """The columns a panel has a global filter on (`taken`, comma-separated),
+    which its bottom row does not offer again."""
+    return [c for c in (form.get("taken") or "").split(",") if c]
 
 
 class AssistRequest(BaseModel):
@@ -3004,9 +3023,12 @@ async def filter_edit(request: Request) -> str:
     fields = config_edit.filter_fields_for(
         _yaml_for(request, form.get("yaml_text", "")), dataset, column=column, op=op, values=values,
         resolve=_reader(request).source, live=True, zone=zone,
+        open_picker=bool(found),                  # a date range to edit: its picker, open
+        taken=_taken(form),                       # the edited filter's own column stays
     )
     return filter_add_body(
-        form.get("cid", ""), dataset, fields, replace=token if found else ""
+        form.get("cid", ""), dataset, fields, replace=token if found else "", row=form.get("row", ""),
+        taken=_taken(form),
     )
 
 

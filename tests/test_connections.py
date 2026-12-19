@@ -267,6 +267,39 @@ def test_a_result_reads_back_as_its_types():
     assert back.schema["tags"] == pl.List(pl.String) and back["at"].item() == frame["at"].item()
 
 
+def test_a_connections_zone_goes_into_its_times_with_no_zone():
+    """A database keeps wall times in its zone: the guess writes it after the
+    pattern. A time with a zone keeps its own; UTC writes none."""
+    frame = pl.DataFrame({"day": ["2026-01-02"], "local": ["2026-01-02 03:04:05"]}).with_columns(
+        pl.col("day").str.to_date(), pl.col("local").str.to_datetime())
+    dtypes = {c: str(t) for c, t in frame.schema.items()}
+    rules = column_map.default(frame.columns, dtypes=dtypes, zone="Europe/Kyiv")
+    assert [r.formula for r in rules] == [
+        "str2dt(day, YYYY-MM-DD[Europe/Kyiv])", "str2dt(local, YYYY-MM-DD HH:mm:ss[Europe/Kyiv])"]
+    back = column_map.apply(column_map.as_text(frame), rules)
+    assert str(back["local"].item()) == "2026-01-02 01:04:05+00:00"
+    assert column_map.typed_formula("day", "Date", "UTC") == "str2dt(day, YYYY-MM-DD)"
+
+
+def test_a_connection_has_a_zone(store, db, tmp_path):
+    made = store.create("shop", db, zone="Europe/Kyiv")
+    assert made.zone == "Europe/Kyiv"
+    assert store.update("shop", zone="").zone == ""
+    assert store.update("shop", zone="UTC").zone == ""          # UTC is none
+    with pytest.raises(ConnectionsError, match="not a time zone"):
+        store.update("shop", zone="Mars/Base")
+    # A table from before zones gets the column, empty.
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE connections (name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '',"
+                 " url TEXT NOT NULL, password_env TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '',"
+                 " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO connections (name, url, created_at, updated_at) VALUES ('a', 'sqlite://', 'x', 'x')")
+    conn.commit()
+    conn.close()
+    assert ConnectionStore(str(path)).get("a").zone == ""
+
+
 def test_to_bool_reads_yes_and_no():
     expr, _ = compile_formula("to_bool(x)", pl.col)
     values = ["true", " Yes", "1", "f", "NO", "0", "", "maybe", None]
@@ -394,6 +427,12 @@ def test_connections_are_managed_through_the_routes(client, db):
     assert refused.status_code == 400 and "password_env" in refused.text
     client.post("/connections/bad/delete")
     assert conns.names() == ["shop"]
+    # The zone: a field, or a key of the YAML.
+    client.post("/connections/shop/edit", data={"name": "shop", "url": db, "zone": "Europe/Kyiv"})
+    assert conns.get("shop").zone == "Europe/Kyiv"
+    client.post("/connections/shop/edit", data={"yaml": f"name: shop\nurl: {db}\nzone: Asia/Tokyo\n"})
+    assert conns.get("shop").zone == "Asia/Tokyo"
+    assert 'data-zone="Asia/Tokyo"' in client.get("/connections").text
 
 
 def test_a_query_dataset_is_created_refreshed_and_guards_its_connection(client, datasets, db):
@@ -401,6 +440,16 @@ def test_a_query_dataset_is_created_refreshed_and_guards_its_connection(client, 
     made = client.post("/datasets/local/new-query", data={
         "name": "people", "connection": "shop", "query": "select id, name from people"})
     assert made.status_code == 200 and datasets.get("people").version == "1.0"
+    # The connection's zone reaches a new query's dates with no zone.
+    import datetime as dt
+    app_mod.app.state.connections.update("shop", zone="Europe/Kyiv")
+    real = app_mod._run_query
+    app_mod._run_query = lambda source: pl.DataFrame({"d": [dt.date(2026, 1, 2)]})
+    try:
+        client.post("/datasets/local/new-query", data={"name": "days", "connection": "shop", "query": "q"})
+    finally:
+        app_mod._run_query = real
+    assert "str2dt(d, YYYY-MM-DD[Europe/Kyiv])" in datasets.mapping("days")
     page = client.get("/datasets/local/people").text
     assert 'aria-label="Refresh"' in page and "From a database query" in page
     client.post("/datasets/local/people/refresh")

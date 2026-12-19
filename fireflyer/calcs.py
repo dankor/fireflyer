@@ -319,7 +319,7 @@ def lookup_of(text: str) -> Lookup | None:
     return Lookup(source, m.group(2) or source, m.group(3), m.group(4))
 
 
-# `str2dt(<column>, <pattern>[, <zone>])` turns a string (or integer) column
+# `str2dt(<column>, <pattern>[<zone>])` turns a string (or integer) column
 # into an instant (a UTC Datetime), so a `YYYYMMDD` column can be a chart's axis. The pattern is
 # written the way people write dates; these tokens map to strptime codes and
 # every other character passes through as a literal separator.
@@ -342,16 +342,26 @@ _PATTERN_CODE_RE = re.compile("|".join(sorted(_PATTERN_CODES, key=len, reverse=T
 # meaningful on a value that carries a time.
 _TIME_CODES = ("HH", "mm", "ss", "Z")
 _UTC = pl.Datetime("us", "UTC")
+# The zone of the text, after the pattern: `YYYY-MM-DD[Europe/Kyiv]`.
+_ZONE_SUFFIX_RE = re.compile(r"\[([^\[\]]*)\]$")
 
 
 def _pattern_zone(raw: str) -> tuple[str, str]:
-    """`YYYY-MM-DD, Europe/Kyiv` -> the pattern and the zone ("" for none).
-    The zone is the text after the last comma, when that is a zone: a
-    pattern may hold a comma of its own (`DD.MM, YYYY`)."""
-    pattern, comma, tail = raw.rpartition(",")
+    """`YYYY-MM-DD[Europe/Kyiv]` -> the pattern and the zone ("" for none).
+    The zone goes in brackets after the pattern, as RFC 9557 writes it after
+    a time (`2026-06-01T10:00+03:00[Europe/Kyiv]`)."""
+    raw = raw.strip()
+    before, comma, tail = raw.rpartition(",")
     if comma and when.zone_info(tail.strip()):
-        return pattern.strip(), tail.strip()
-    return raw, ""
+        raise CalcError(f"str2dt() takes the zone in brackets after the pattern: "
+                        f"{before.strip()}[{tail.strip()}]")
+    found = _ZONE_SUFFIX_RE.search(raw)
+    if not found:
+        return raw, ""
+    zone = found.group(1).strip()
+    if not when.zone_info(zone):
+        raise CalcError(f"str2dt(): {zone!r} is not a time zone — write one such as Europe/Kyiv or UTC")
+    return raw[:found.start()].rstrip(), zone
 
 
 def _str2dt_expr(column: str, pattern: str) -> pl.Expr:
@@ -361,8 +371,8 @@ def _str2dt_expr(column: str, pattern: str) -> pl.Expr:
     `20240115` parses too. A date with no time is 00:00.
 
     The zone of the text: a pattern ending in `Z` reads the offset from each
-    value (`2024-06-26 17:14:03+03:00` is `14:14:03` UTC); else the optional
-    third argument, `str2dt(day, YYYY-MM-DD, Europe/Kyiv)`; else UTC. A local
+    value (`2024-06-26 17:14:03+03:00` is `14:14:03` UTC); else the zone in
+    brackets after the pattern, `str2dt(day, YYYY-MM-DD[Europe/Kyiv])`; else UTC. A local
     time the clocks skip moves forward by the gap (an hour), one they pass
     twice takes the earlier (`when.localize`).
 
@@ -373,7 +383,7 @@ def _str2dt_expr(column: str, pattern: str) -> pl.Expr:
         raise CalcError("str2dt() needs a pattern, e.g. str2dt(order_date, YYYYMMDD)")
     fmt, _ = date_pattern(pattern)
     if zone and "Z" in pattern:
-        raise CalcError(f"str2dt() reads the offset from the text (Z), so it takes no zone: drop {zone}")
+        raise CalcError(f"str2dt() reads the offset from the text (Z), so it takes no zone: drop [{zone}]")
     text = pl.col(column).cast(pl.String, strict=False)
     parsed = text.str.to_datetime(fmt, strict=False, time_unit="us")
     if "Z" not in pattern:

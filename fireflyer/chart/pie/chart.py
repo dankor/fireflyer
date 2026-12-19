@@ -211,7 +211,7 @@ def _build_segments(
             "exact": calcs_mod.exact_value(value),
             "percent": percent,
             "is_active": label in active,
-            "click_token": f"{emitter}|{column}={label}" if emitter else "",
+            "click_token": f"{emitter}|{filters_mod.value_part(column, label)}" if emitter else "",
             "tip_x": f"{tip_x:.1f}",
             "tip_y": f"{tip_y:.1f}",
             "tip_side": side,

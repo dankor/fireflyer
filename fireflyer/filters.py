@@ -33,6 +33,7 @@ import base64
 import json
 import zlib
 from dataclasses import dataclass
+from datetime import datetime
 from collections.abc import Mapping
 from typing import Any, Iterable
 
@@ -41,6 +42,7 @@ import polars as pl
 from fireflyer import when
 
 OPS = ("in", "ni", "between")
+OP_WORDS = {"in": "=", "ni": "≠", "between": "between"}
 # How a null value travels where everything is text: a form's checkbox, a click
 # token. `normalize` and the token reader turn it back into None.
 NULL = "\u2205"
@@ -57,14 +59,26 @@ _BETWEEN_ARITY = 2
 
 def key_of(value) -> str:
     """A chart's group, as its click token and its key carry it: null as
-    `NULL`, so a click on the Unknown group selects the rows with no value."""
-    return NULL if value is None else str(value)
+    `NULL`, so a click on the Unknown group selects the rows with no value;
+    an instant as its minute in the viewer's zone (`2026-06-01 03:00+03:00`),
+    which a click takes as a range of that minute (`value_part`)."""
+    if value is None:
+        return NULL
+    if isinstance(value, datetime):
+        return when.text(value)
+    return str(value)
 
 
 def label_of(key: str) -> tuple[str, bool]:
     """`(text, is_unknown)` a chart shows for the group `key` — a
-    dictionary's item by its name only."""
-    return (UNKNOWN, True) if key == NULL else (str(key).partition(KEY_SEP)[0], False)
+    dictionary's item by its name only; an instant as its day, with its time
+    when that is not 00:00."""
+    if key == NULL:
+        return UNKNOWN, True
+    text = str(key)
+    if when.is_fixed(text):
+        return (text[:10] if text[11:16] == "00:00" else text[:16]), False
+    return text.partition(KEY_SEP)[0], False
 
 
 def id_of(key) -> str:
@@ -111,6 +125,19 @@ class Filter:
     def shown_zone(self) -> str:
         """The zone a date range shows in: its own, else the viewer's."""
         return self.zone or when.zone()
+
+    @property
+    def is_relative(self) -> bool:
+        """A date range that moves with the clock: a bound is relative."""
+        return self.is_dates and any(when.is_relative(str(v)) for v in self.values)
+
+    @property
+    def written_text(self) -> str:
+        """A date range as written: a relative bound as it is (`day-6d`), a
+        fixed one in `shown_zone`, to the minute."""
+        return " – ".join(
+            str(v) if when.is_relative(str(v)) else when.text(when.resolve(str(v)), self.shown_zone)[:16]
+            for v in self.values)
 
     @property
     def values_text(self) -> str:
@@ -207,6 +234,9 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
         if f.op == "between":
             exprs.append(_between(f, col, dtypes.get(f.column)))
             continue
+        dtype = dtypes.get(f.column)
+        if dtype is not None and dtype.is_temporal():
+            raise FilterError(f"filter on {f.column!r}: a date takes a range (between), not {OP_WORDS[f.op]}")
         hit = col.is_in(targets)
         if None in f.values:                       # null: a row with no value
             hit = hit.fill_null(False) | pl.col(f.column).is_null()
@@ -473,8 +503,12 @@ def range_part(column: str, low, high) -> str:
 
 
 def value_part(column: str, value) -> str:
-    """An `in` token part. A null value travels as `NULL`."""
-    return f"{column}{_IN_SEP}{NULL if value is None else value}"
+    """An `in` token part. A null value travels as `NULL`. An instant — a
+    date column takes `between` only — is the range of its minute."""
+    key = key_of(value)
+    if when.is_fixed(key):
+        return range_part(column, key, key)
+    return f"{column}{_IN_SEP}{key}"
 
 
 def map_values(token: str, change) -> str:

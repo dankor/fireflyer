@@ -79,25 +79,32 @@ def test_to_html_draws_the_defaults():
 def test_a_default_shows_with_a_pin_and_the_header_offers_drop_all_and_reset():
     dash = Dashboard.from_yaml(_YAML)
     cell = dash.render_cell("b", cf_tokens=[_DEFAULT])
-    assert '<tr class="src-default">' in cell
+    assert '<tr class="src-default is-editable" title="Edit filter" data-row="0">' in cell
     assert 'title="Remove all filters"' in cell and 'title="Back to the default filters"' not in cell
     cell = dash.render_cell("b", cf_tokens=[])
     assert 'title="Remove all filters"' not in cell and 'title="Back to the default filters"' in cell
     # A typed filter that is not a default is a globe.
     typed = filters_mod.global_token("status", "in", ["paid"])
-    assert '<tr class="src-global">' in dash.render_cell("b", cf_tokens=[typed])
+    assert '<tr class="src-global is-editable"' in dash.render_cell("b", cf_tokens=[typed])
 
 
-def test_a_relative_range_shows_its_dates_its_zone_and_what_it_is():
+def test_a_relative_range_shows_as_written_with_its_days_in_the_title():
+    """A range that moves with the clock reads as written — a quick
+    option's too — and its title says the days it is now."""
     from datetime import datetime, timezone
 
     from fireflyer import when
 
-    token = filters_mod.global_token("at", "between", ["day-6d", "now"])
-    with when.viewing("Europe/Kyiv", datetime(2026, 6, 17, 9, 30, tzinfo=timezone.utc)):
-        cell = Dashboard.from_yaml(_YAML).render_cell("b", cf_tokens=[token])
-    assert re.search(r'title="day-6d – now">2026-06-11 00:00 – 2026-06-17 12:30 '
-                     r'<span class="vals-zone">Europe/Kyiv</span>', cell)
+    def cell(values):
+        token = filters_mod.global_token("at", "between", values)
+        with when.viewing("Europe/Kyiv", datetime(2026, 6, 17, 9, 30, tzinfo=timezone.utc)):
+            return Dashboard.from_yaml(_YAML).render_cell("b", cf_tokens=[token])
+
+    assert re.search(r'title="2026-06-11 00:00 – 2026-06-17 12:30"[^>]*>day-6d – now '
+                     r'<span class="vals-zone">Europe/Kyiv</span>', cell(["day-6d", "now"]))
+    assert re.search(r'title="2026-06-03 00:00 – 2026-06-17 12:30"[^>]*>day-14d – now <', cell(["day-14d", "now"]))
+    # A fixed bound beside a relative one: in the zone, to the minute.
+    assert ">2026-06-01 00:00 – now <" in cell(["2026-05-31 21:00+00:00", "now"])
 
 
 # --- the routes --------------------------------------------------------------------
@@ -124,7 +131,7 @@ def test_in_edit_mode_a_typed_filter_is_written_as_a_default(client):
     response = client.post("/dashboard", data={
         "yaml_text": _YAML, "cf": [_DEFAULT], "edit_defaults": "1",
         "filter_column": "at", "filter_op": "between",
-        "filter_from": "day-6d", "filter_to": "now", "filter_zone": "UTC",
+        "filter_from": "day-6d", "filter_to": "now", "filter_zone": "",
     }, headers={"HX-Current-URL": "http://x/d/a"})
     assert response.headers["HX-Trigger-After-Settle"] == "ff-defaults"
     # The answer holds the new YAML, which the editor then takes.
@@ -169,3 +176,45 @@ def test_a_roles_dates_are_fixed():
 
     with pytest.raises(column_map.MappingError, match="fixed, not relative"):
         column_map._permissions({"viewer": [{"column": "d", "op": "between", "values": ["day-6d", "now"]}]})
+
+
+def test_editing_a_date_range_opens_its_picker(client):
+    """The pencil of a date range: the row comes back with the calendar open,
+    its field as the panel's row reads (`day-3d – now`)."""
+    token = filters_mod.global_token("at", "between", ["day-3d", "now"])
+    row = client.post("/filter/edit", data={"yaml_text": _YAML, "token": token, "filter_dataset": "orders",
+                                            "cid": "b"}).text
+    assert re.search(r'class="ff-range-toggle"[^>]* checked>', row)
+    assert re.search(r'<span class="ff-range-label" id="[^"]+">day-3d – now<span class="ff-range-dates">', row)
+    # A new filter's picker stays closed until clicked.
+    blank = client.post("/filter/edit", data={"yaml_text": _YAML, "filter_dataset": "orders", "cid": "b"}).text
+    assert not re.search(r'class="ff-range-toggle"[^>]* checked>', blank)
+
+
+def test_the_row_being_edited_is_not_shown_twice():
+    """A click on a row loads it below with its row's number; a rule of the
+    panel then hides that row while it is edited."""
+    dash = Dashboard.from_yaml(_YAML)
+    cell = dash.render_cell("b", cf_tokens=[_DEFAULT])
+    assert '"row": 0' in html_mod.unescape(cell)
+    assert ('.fireflyer-filter-indicator:has(input[name="replace"][data-row="0"]) '
+            'tr[data-row="0"] { display: none; }') in cell
+    row = TestClient(app).post("/filter/edit", data={"yaml_text": _YAML, "token": _DEFAULT, "row": "0",
+                                                     "filter_dataset": "orders", "cid": "b"}).text
+    assert 'data-row="0" hidden>' in row
+
+
+def test_a_column_with_a_global_filter_is_not_offered_again(client):
+    """Its filter is edited, not added twice: the bottom row leaves it out,
+    and so do its re-fetches. An edit keeps its own column."""
+    cell = Dashboard.from_yaml(_YAML).render_cell("b", cf_tokens=[_DEFAULT])
+    form = cell[cell.index('<form class="fireflyer-filter-add"'):]
+    columns = re.findall(r'data-column="([^"]+)"', form)
+    assert "status" not in columns and "day" in columns
+    assert '"taken": "status"' in html_mod.unescape(form)
+    fields = client.post("/filter/fields", data={"yaml_text": _YAML, "filter_dataset": "orders",
+                                                 "filter_column": "day", "live": "1", "taken": "status"}).text
+    assert "status" not in re.findall(r'data-column="([^"]+)"', fields)
+    edited = client.post("/filter/edit", data={"yaml_text": _YAML, "token": _DEFAULT, "taken": "status",
+                                               "filter_dataset": "orders", "cid": "b"}).text
+    assert "status" in re.findall(r'data-column="([^"]+)"', edited)

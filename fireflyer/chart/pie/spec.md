@@ -115,7 +115,7 @@ slices or in their tooltips.
 - `filters: list = []` — declarative pre-filter applied before grouping. Each entry is `{column, op (in|ni), values}`.
 
 ## Crossfilter interaction
-- Inside a dashboard, both slices **and legend rows** are clickable. A click emits a crossfilter `{column: self.column, op: in, values: [<clicked value>]}` and re-renders the whole dashboard. Clicking the same slice/row again clears it. See architecture.md "Filters → Crossfiltering".
+- Inside a dashboard, both slices **and legend rows** are clickable. A click emits a crossfilter `{column: self.column, op: in, values: [<clicked value>]}` and re-renders the whole dashboard. On a date column a slice is an instant: its label is the day (with the time when it is not 00:00), and a click filters the range of its minute (`between`, `filters.value_part`) — a date column takes no `in`. Clicking the same slice/row again clears it. See architecture.md "Filters → Crossfiltering".
 - Slices whose value is currently selected stay at full opacity; unselected slices and legend rows fade.
 - Outside a dashboard (e.g. standalone `to_html()` call) slices are not clickable; rendering is identical to a chart without crossfilters.
 

@@ -337,13 +337,15 @@ def filter_values_for(
 
 
 def filter_fields_for(
-    text: str, dataset, column="", op="in", values=(), resolve=None, live=False, zone=""
+    text: str, dataset, column="", op="in", values=(), resolve=None, live=False, zone="", open_picker=False,
+    taken=(),
 ) -> str:
     """A filter row's fields, re-rendered after its column or op changed (the
     `/filter/fields` route, for both the chart builder and the dashboard's
     filter panel). Ticked values that the new column doesn't have are dropped:
     they belonged to the column you just switched away from. `values` arrive
-    as the model stores them; `zone` is a date range's own."""
+    as the model stores them; `zone` is a date range's own; `taken`, the
+    columns the panel has a global filter on already, are not offered."""
     config = _config_or_empty(text)
     column_keys, _ = _calc_keys(config, dataset)
     columns = _column_list(config, dataset, column_keys, resolve)
@@ -366,6 +368,7 @@ def filter_fields_for(
     return filter_fields(
         columns, column, op, values, choices,
         live=dataset if live else None, types=types, anchor=anchor, extent=extent, zone=zone,
+        open_picker=open_picker, taken=taken,
     )
 
 

@@ -5,6 +5,7 @@
 #  bar's chips (code mode) jump to each section.
 #
 #    name / description   the title, and the line under it
+#    zone                 the time zone of the dates
 #    filters              the default filters
 #    calcs                named values and dimensions, per dataset
 #    charts               what to draw
@@ -15,12 +16,19 @@
 name: Orders overview
 description: Orders, revenue and where they come from - a tour of every chart type.
 
+# The business time zone: every viewer sees the days of Kyiv, where the shop
+# is. A link with `z=` in it shows another zone. Without this key, each
+# viewer sees the zone of their browser.
+zone: Europe/Kyiv
+
 # ---- DEFAULT FILTERS --------------------------------------------------------
 # What a link with no filters opens with, on every chart with the column. A
 # viewer changes or removes them in a chart's filter panel (the badge); in
-# edit mode, the filters you add there are written here.
+# edit mode, the filters you add there are written here. A date range can be
+# relative: it moves with the clock.
 filters:
   - {column: status, op: ni, values: [cancelled]}
+  - {column: order_day, op: between, values: [month-1m, now]}   # from the 1st of last month
 
 # ---- CALCS -----------------------------------------------------------------
 # Keyed by DATASET, then by calc key. A chart names a calc instead of carrying
@@ -40,10 +48,11 @@ calcs:
       name: Order status
       description: How far the order got - paid, shipped, refunded...
       formula: status
-    # str2dt() makes text a real date: a time axis, with a grain picker.
+    # str2dt() makes text a real date: a time axis, with a grain picker. The
+    # zone in brackets is the zone of the text (no zone: UTC).
     order_day:
       name: Order day
-      formula: str2dt(day, YYYY-MM-DD)
+      formula: str2dt(day, YYYY-MM-DD[Europe/Kyiv])
     # to_list() makes text a list - `promo;repeat` - filtered on what it holds.
     tags:
       name: Tags

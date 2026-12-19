@@ -124,3 +124,12 @@ def test_a_service_column_is_marked_in_the_yaml():
     )
     with pytest.raises(cm.MappingError, match="`service` is true or false"):
         cm.parse("columns:\n  key:\n    service: yes please\n", ["key"])
+
+
+def test_a_dataset_keeps_fixed_dates():
+    """A dataset is built once: a relative cell would stop at the build, so the
+    build refuses it. Relative cells are for a dashboard's inline data."""
+    df = pl.DataFrame({"day": ["2026-06-01", "day-6d"]})
+    with pytest.raises(cm.MappingError, match="'day-6d' is a relative date"):
+        cm.apply(df, [cm.Rule("day", "str2dt(day, YYYY-MM-DD)")])
+    assert cm.apply(df.head(1), [cm.Rule("day", "str2dt(day, YYYY-MM-DD[Europe/Kyiv])")]).height == 1

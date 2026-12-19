@@ -809,9 +809,9 @@ def test_a_global_filter_shows_as_global_with_a_remove_button():
 
     token = filters_mod.global_token("region", "ni", ["south"])
     html = ff.Dashboard.from_yaml(_GLOBAL_YAML).render_cell("b", cf_tokens=[token])
-    row = re.search(r'<tr class="src-global">(.*?)</tr>', html, re.S).group(1)
+    row = re.search(r'<tr class="src-global is-editable"[^>]*>(.*?)</tr>', html, re.S).group(1)
     assert '<span class="tip-name">Global</span>' in row
-    assert '<td class="op" title="not in" aria-label="not in">≠</td>' in row
+    assert re.search(r'<td class="op" title="not in" aria-label="not in"[^>]*>≠</td>', row)
     remove = re.search(r'class="fireflyer-filter-remove"[^>]*hx-vals=\'([^\']*)\'', row).group(1)
     assert json.loads(html_mod.unescape(remove)) == {"remove": [token], "open_filter": "b"}
     # It narrows the chart: the badge is blue and counts it.
@@ -884,11 +884,14 @@ def test_only_a_global_filter_can_be_edited():
     html = ff.Dashboard.from_yaml(_GLOBAL_YAML).render_cell(
         "b", cf_tokens=[token, "a|region=south"]
     )
-    rows = dict(re.findall(r'<tr class="src-(\w+)">(.*?)</tr>', html, re.S))
-    edit = re.search(r'class="fireflyer-filter-edit"[^>]*>', rows["global"]).group(0)
-    assert 'hx-target="#ff-add-b"' in edit and 'hx-post="/filter/edit"' in edit
+    rows = dict(re.findall(r'<tr class="src-(\w+)[^"]*"[^>]*>(.*?)</tr>', html, re.S))
+    # A click on the row edits it: every cell but the ✕ asks.
+    assert '<tr class="src-global is-editable" title="Edit filter" data-row="0">' in html
+    assert re.findall(r'<td class="(\w+)"[^>]*hx-post="/filter/edit"', rows["global"]) == ["col", "op", "vals"]
+    edit = re.search(r'<td class="vals"[^>]*>', rows["global"]).group(0)
+    assert 'hx-target="#ff-add-b"' in edit
     assert json.loads(html_mod.unescape(re.search(r"hx-vals='([^']*)'", edit).group(1)))["token"] == token
-    assert "fireflyer-filter-edit" not in rows["incoming"]
+    assert "/filter/edit" not in rows["incoming"] and "fireflyer-filter-edit" not in html
     assert '<form class="fireflyer-filter-add" id="ff-add-b"' in html
 
 

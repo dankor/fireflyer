@@ -50,15 +50,6 @@ function setOpenTabs(open) {
   if (location.hash === open || (!open && !location.hash)) return;
   history.replaceState(history.state, '', location.pathname + location.search + open);
 }
-// The dashboard's one script (`fireflyer/dashboard.js`) comes inline with it,
-// and a script put in with innerHTML does not run: put it in again.
-function runScripts(el) {
-  el.querySelectorAll('script').forEach(old => {
-    const s = document.createElement('script');
-    s.textContent = old.textContent;
-    old.replaceWith(s);
-  });
-}
 
 async function run() {
   outPane.classList.remove('stale');  // re-rendering now: clear the stale overlay
@@ -86,7 +77,6 @@ async function run() {
     });
     const data = await res.json();
     outEl.innerHTML = data.html;
-    runScripts(outEl);
     if ('description' in data) setDashDescription(data.description);
     if ('open' in data) setOpenTabs(data.open);
     // htmx doesn't auto-wire nodes inserted via innerHTML; wire them now.
@@ -150,20 +140,13 @@ let DRAFT_KEY = 'ff-draft:' + (dashId || location.pathname);
 // a header is Latin-1 and a name needn't be.
 const DASH_HEADER = 'X-FF-Dashboard';
 // The viewer's time zone (`fireflyer/when.py`): every date on the dashboard is
-// shown in it, and "today" in a filter is its day. The link's (`z`), so a link
-// shows the same bars to everyone, else the browser's — which then goes in
-// the URL, so a link someone copies carries it. Only a script can read the
-// browser's zone: no request says it.
+// shown in it, and "today" in a filter is its day. The link's `z` when it has
+// one, else the dashboard's `zone:`, else the browser's — the server picks;
+// this sends what only the page knows. Only a script can read the browser's
+// zone: no request says it.
 const BROWSER_ZONE = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC';
-function viewZone() { return new URLSearchParams(location.search).get('z') || BROWSER_ZONE; }
-(function keepZoneInUrl() {
-  const url = new URL(location.href);
-  if (url.searchParams.has('z')) return;
-  url.searchParams.set('z', BROWSER_ZONE);
-  history.replaceState(history.state, '', url);
-})();
 function zoneHeaders(set) {
-  set('X-FF-Zone', viewZone());
+  set('X-FF-Zone', new URLSearchParams(location.search).get('z') || '');
   set('X-FF-Browser-Zone', BROWSER_ZONE);
 }
 const pageFetch = fetch;
@@ -1552,24 +1535,15 @@ function openSwitchTabDeleteConfirm(item, index) {
   modalOverlay.classList.add('open');
 }
 // During a move, a click on a switch's tab opens it (the move stays, its drop
-// zones drawn again), so a chart can go into another tab.
-async function openSwitchTabInMove(el) {
+// zones drawn again), so a chart can go into another tab. Every tab is in the
+// page: its radio shows it, and its `change` tells the server (htmx).
+function openSwitchTabInMove(el) {
   const chart = moveCid;
-  if (chart === null || !window.htmx) return;
+  const radio = el.control;
+  if (chart === null || !radio) return;
   exitMove();
-  // The zones are drawn from where things are: wait until the tab is in.
-  const settled = new Promise(resolve => {
-    const done = e => {
-      if (!e.target.closest || !e.target.closest('.fireflyer-switch')) return;
-      document.removeEventListener('htmx:afterSettle', done);
-      resolve();
-    };
-    document.addEventListener('htmx:afterSettle', done);
-  });
-  window.htmx.ajax('POST', '/dashboard/switch', {
-    source: el, target: el.closest('.fireflyer-switch'), swap: 'outerHTML',
-  });
-  await settled;
+  radio.checked = true;
+  radio.dispatchEvent(new Event('change', { bubbles: true }));
   enterMove(chart);
 }
 
@@ -1626,9 +1600,10 @@ function buildMoveZones() {
   const overlay = document.createElement('div');
   overlay.className = 'ff-move-overlay';
   const base = dash.getBoundingClientRect();
-  const cells = [...dash.querySelectorAll('.fireflyer-dashboard-cell[data-cid]')];
+  // A switch's other tabs are in the page too, hidden: no zones there.
+  const cells = [...dash.querySelectorAll('.fireflyer-dashboard-cell[data-cid]')].filter(isShown);
   const breaks = [...dash.querySelectorAll('.fireflyer-dashboard-header, .fireflyer-dashboard-separator')]
-    .map(el => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+    .filter(isShown).map(el => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
   const srcCell = dash.querySelector('.fireflyer-dashboard-cell.ff-move-source');
   // A MERGED dragged chart keeps its shared borders (R3): each is a per-row
   // unmerge zone — dropping there puts it back single-row in that row. A plain
@@ -1665,11 +1640,13 @@ function buildMoveZones() {
   }
 
   dash.querySelectorAll('.fireflyer-dashboard-row').forEach(row => {
-    const rc = [...row.querySelectorAll('.fireflyer-dashboard-cell[data-cid]')];
+    const rc = [...row.querySelectorAll('.fireflyer-dashboard-cell[data-cid]')].filter(isShown);
     if (rc.length) addInternalRowZones(overlay, base, row, rc);
   });
   dash.appendChild(overlay);
 }
+// On the screen: not in a switch's hidden tab (display: none has no boxes).
+const isShown = el => el.getClientRects().length > 0;
 // Collapse duplicate common borders (R2) — but only between NON-merged charts. A
 // merged chart keeps its own full-height side zone (R5), so two zones on one
 // border are dropped to one only when neither is merged; a merged chart's side

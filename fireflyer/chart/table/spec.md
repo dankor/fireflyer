@@ -89,8 +89,8 @@ Display the contents of a CSV as a tabular HTML view.
   dimension is Unknown, and its part of the token is `∅` (null): clicking
   `(name=null, team=x)` filters on both, not on `team=x` alone. Token
   values come from Polars' string cast — the same cast `filters.predicates`
-  compares against, which matters for a temporal column, where Python's `str()`
-  would produce text that matches nothing.
+  compares against. A date is the exception: a date column takes `between`
+  only, so its part is the range of the cell's minute (`filters.value_part`).
   The emitting table is **exempt from its own filter** (it keeps showing every
   row), with the selected row tinted and edge-marked and the rest dimmed — the
   same treatment the pie and bar give a selection. Standalone there's no

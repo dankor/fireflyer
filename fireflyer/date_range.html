@@ -43,27 +43,68 @@ hx-get="{{ endpoint }}"{% if vals %} hx-vals='{{ vals|tojson }}'{% endif %}
   </div>
 </div>
 {%- endmacro -%}
+{#- The days a relative field (or the range) is now: faint, beside the
+    formula. Typing redraws the calendars alone, so these come with them
+    out-of-band, by the picker's `uid`. -#}
+{%- macro now_is() -%}
+<span class="ff-cal-resolved" id="{{ uid }}-from"{% if oob %} hx-swap-oob="true"{% endif %}>{{ low_at }}</span>
+{%- endmacro -%}
+{%- macro now_is_to() -%}
+<span class="ff-cal-resolved" id="{{ uid }}-to"{% if oob %} hx-swap-oob="true"{% endif %}>{{ high_at }}</span>
+{%- endmacro -%}
+{%- macro field_label() -%}
+<span class="ff-range-label" id="{{ uid }}-label"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if label %}{{ label }}{% if dates and dates != label %}<span class="ff-range-dates">{{ dates }}</span>{% endif %}{% else %}<span class="ff-placeholder">Pick dates</span>{% endif -%}
+</span>
+{%- endmacro -%}
 {%- if part == "body" -%}
 {{ body() }}
+{%- set oob = true %}
+{{ now_is() }}{{ now_is_to() }}{{ field_label() }}
 {%- else -%}
-<details class="ff-range{% if complete %} is-complete{% endif %}"{% if is_open %} open{% endif %}>
-  <summary class="ff-input ff-range-field" aria-label="Date range">
-    {%- if label %}<span class="ff-range-label">{{ label }}</span>{% else %}<span class="ff-placeholder">Pick dates</span>{% endif -%}
+{#- Open and shut by a checkbox and its label, not a `<details>`: the parts
+    can then be the filter row's own (`.ff-range` is `display: contents`
+    there), so the field stays on the row and the calendar opens under it. -#}
+<div class="ff-range{% if complete %} is-complete{% endif %}">
+  <input type="checkbox" class="ff-range-toggle" id="{{ uid }}" aria-label="Date range"{% if is_open %} checked{% endif %}>
+  <label for="{{ uid }}" class="ff-input ff-range-field">
+    {{- field_label() -}}
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/></svg>
-  </summary>
+  </label>
   <div class="ff-cal" role="group" aria-label="Choose a date range" hx-include="closest .ff-range" hx-params="not open_filter" hx-vals='{{ {"required": req}|tojson }}' hx-target="closest .ff-range" hx-swap="outerHTML">
     {#- The start and the end are what is submitted: a date, a time and an
         offset, or a relative value. Typing redraws the calendars alone, so
         the field keeps its focus. -#}
     <div class="ff-cal-inputs">
-      <input class="ff-input ff-cal-typed" name="filter_from" value="{{ low }}" placeholder="day-6d" aria-label="Start" title="A date, or relative: day-6d, month, now-24h" autocomplete="off"{% if required %} required{% endif %} hx-trigger="input changed delay:300ms" {{ hx({"part": "body"}) }} hx-target="next .ff-cal-body">
+      <span class="ff-cal-typed-wrap">
+        <input class="ff-input ff-cal-typed" name="filter_from" value="{{ low }}" placeholder="day-6d" aria-label="Start" title="A date, or relative: day-6d, month, now-24h" autocomplete="off"{% if required %} required{% endif %} hx-trigger="input changed delay:300ms" {{ hx({"part": "body", "uid": uid}) }} hx-target="next .ff-cal-body">
+        {{- now_is() }}
+      </span>
       <span class="ff-cal-dash" aria-hidden="true">–</span>
-      <input class="ff-input ff-cal-typed" name="filter_to" value="{{ high }}" placeholder="now" aria-label="End" title="A date, or relative: day, now" autocomplete="off"{% if required %} required{% endif %} hx-trigger="input changed delay:300ms" {{ hx({"part": "body"}) }} hx-target="next .ff-cal-body">
-      {#- The zone: a search over every zone, which the page lists once
-          (`#ff-zones`, in the dashboard), the browser's first. -#}
-      <input class="ff-input ff-cal-zone" name="filter_zone" value="{{ zone }}" list="ff-zones" aria-label="Time zone" title="Time zone" autocomplete="off" hx-trigger="change" {{ hx({"rezone": zone}) }}>
+      <span class="ff-cal-typed-wrap">
+        <input class="ff-input ff-cal-typed" name="filter_to" value="{{ high }}" placeholder="now" aria-label="End" title="A date, or relative: day, now" autocomplete="off"{% if required %} required{% endif %} hx-trigger="input changed delay:300ms" {{ hx({"part": "body", "uid": uid}) }} hx-target="next .ff-cal-body">
+        {{- now_is_to() }}
+      </span>
+      {#- The zone: a dropdown with a search. Its list loads when it opens
+          (`intersect`), and the search narrows it on the server. Empty is
+          Auto, the viewer's zone, carried as `auto_zone` / `auto_source`.
+          The fields are `hidden` text inputs, not `type="hidden"`: the
+          dashboard's requests carry every `type="hidden"` input. -#}
+      <details class="ff-zonepick">
+        <summary class="ff-input ff-colpick-field" aria-label="Time zone" title="Time zone">
+          {%- if picked %}<span class="ff-colpick-name">{{ picked }}</span>{% else %}<span class="ff-colpick-name">Auto</span><span class="ff-zonepick-note">{{ auto }}</span>{% endif -%}
+          <svg class="ff-colpick-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </summary>
+        <div class="ff-zonepick-menu">
+          <input type="search" class="ff-input ff-zonepick-search" name="zone_q" form="ff-none" placeholder="Search" aria-label="Search time zones" autocomplete="off" hx-trigger="input changed delay:200ms, search" {{ hx({"part": "zones"}) }} hx-target="next .ff-zonepick-items" hx-swap="outerHTML">
+          <div class="ff-zonepick-items" hx-trigger="intersect once" {{ hx({"part": "zones"}) }} hx-target="this" hx-swap="outerHTML"><span class="ff-zonepick-none">…</span></div>
+        </div>
+      </details>
+      <input name="filter_zone" value="{{ picked }}" hidden>
+      <input name="auto_zone" value="{{ auto }}" hidden>
+      <input name="auto_source" value="{{ auto_source }}" hidden>
     </div>
     {{ body() }}
   </div>
-</details>
+</div>
 {%- endif -%}

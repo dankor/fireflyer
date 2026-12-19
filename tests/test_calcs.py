@@ -215,17 +215,22 @@ def test_str2dt_yields_an_instant_in_utc():
 
 
 def test_str2dt_takes_the_zone_of_the_text():
-    """Text with no offset is UTC unless a third argument names its zone. A
-    time the clocks skip moves on by the gap; one they pass twice takes the
-    earlier."""
+    """Text with no offset is UTC unless the pattern names its zone, in
+    brackets (RFC 9557). A time the clocks skip moves on by the gap; one
+    they pass twice takes the earlier."""
     df = pl.DataFrame({"t": ["2026-12-10 09:00", "2027-03-28 03:30", "2026-10-25 03:30"]})
-    expr, _ = M.compile_formula("str2dt(t, YYYY-MM-DD HH:mm, Europe/Kyiv)", pl.col)
+    expr, _ = M.compile_formula("str2dt(t, YYYY-MM-DD HH:mm[Europe/Kyiv])", pl.col)
     out = df.select(expr.alias("out"))["out"].to_list()
     assert [str(v) for v in out] == [
         "2026-12-10 07:00:00+00:00", "2027-03-28 01:30:00+00:00", "2026-10-25 00:30:00+00:00",
     ]
     with pytest.raises(M.CalcError, match="takes no zone"):
-        M.compile_formula("str2dt(t, YYYY-MM-DD HH:mmZ, Europe/Kyiv)", pl.col)
+        M.compile_formula("str2dt(t, YYYY-MM-DD HH:mmZ[Europe/Kyiv])", pl.col)
+    # The third argument of 0.38.0's first form: the message gives the new one.
+    with pytest.raises(M.CalcError, match=r"in brackets after the pattern: YYYY-MM-DD HH:mm\[Europe/Kyiv\]"):
+        M.compile_formula("str2dt(t, YYYY-MM-DD HH:mm, Europe/Kyiv)", pl.col)
+    with pytest.raises(M.CalcError, match="not a time zone"):
+        M.compile_formula("str2dt(t, YYYY-MM-DD[Mars/Base])", pl.col)
 
 
 def test_str2dt_reads_a_relative_cell():
@@ -237,7 +242,7 @@ def test_str2dt_reads_a_relative_cell():
 
     df = pl.DataFrame({"d": ["day-3d", "2026-06-01", "now-2h", "nope"]})
     with when.viewing("UTC", datetime.datetime(2026, 6, 17, 9, 30, tzinfo=datetime.timezone.utc)):
-        expr, _ = M.compile_formula("str2dt(d, YYYY-MM-DD, Europe/Kyiv)", pl.col)
+        expr, _ = M.compile_formula("str2dt(d, YYYY-MM-DD[Europe/Kyiv])", pl.col)
         out = df.select(expr.alias("out"))["out"].to_list()
     assert [str(v) if v else v for v in out] == [
         "2026-06-13 21:00:00+00:00", "2026-05-31 21:00:00+00:00", "2026-06-17 07:30:00+00:00", None,
