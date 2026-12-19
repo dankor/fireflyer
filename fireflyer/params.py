@@ -26,6 +26,7 @@ from fireflyer import date_range
 from fireflyer import number_range
 from fireflyer import filters as filters_mod
 from fireflyer import groups
+from fireflyer import when
 
 # What a param's value reads from the chart's dataset — every Param class says,
 # and `columns_read` turns a chart's values into the columns it may use. A chart
@@ -590,12 +591,15 @@ def _text(v) -> str:
 
 def filter_ops(kind, column="", op="") -> tuple:
     """The `(value, label)` ops a filter on a column of `kind` offers: `between`
-    on dates and numbers — the types a range means something on. With a column
+    on dates and numbers — the types a range means something on; a date takes
+    nothing else (an instant equals another only to the minute). With a column
     whose kind is unknown (its schema can't be read) nothing is withheld that
     might be right; with no column yet, only the ops every column takes. An `op`
     already set is always kept — opening a filter must never quietly change
     what it says."""
-    if kind in RANGE_KINDS or (kind is None and column):
+    if kind == DATE_KIND:
+        ops = tuple(o for o in FILTER_OPS if o[0] == "between")
+    elif kind in RANGE_KINDS or (kind is None and column):
         ops = FILTER_OPS
     else:
         ops = tuple(o for o in FILTER_OPS if o[0] in PICKABLE_OPS)
@@ -605,7 +609,7 @@ def filter_ops(kind, column="", op="") -> tuple:
 
 def filter_fields(
     columns, column="", op="in", values=(), choices=None, live=None, types=None,
-    anchor="", extent=None,
+    anchor="", extent=None, zone="", open_picker=False, taken=(),
 ) -> str:
     """Column / op / values inputs for one filter, read back by
     `parse_filters`. A `column` the list doesn't have is kept as an option, so
@@ -616,8 +620,9 @@ def filter_fields(
     column's values in hand (`choices`, a `ValueChoices`), it is a checkbox list
     — the current ones ticked — so nobody has to remember or retype them, with
     a search box once the list is long (`value_picker`). For `between` on a
-    date column it is a one-field range picker (`date_range`) — opening on
-    `anchor`, the column's latest day, when no range is set yet. On a number
+    date column it is a one-field range picker (`date_range`) — in the
+    filter's `zone`, opening on `anchor`, the column's latest day, when no
+    range is set yet. On a number
     column it is a from / to pair over a slider (`number_range`) spanning
     `extent`, the column's `(min, max, whole_numbers)`.
     Otherwise (no column yet, or values that can't be read) it is the
@@ -637,14 +642,19 @@ def filter_fields(
     form holds many rows and htmx would send them all.
     """
     types = types or {}
+    # The columns a global filter has already (the panel's): that filter is
+    # edited, not added again. The current column stays, for its own edit.
+    columns = [c for c in columns if c not in set(taken)]
     kind = types.get(column)
+    if kind == DATE_KIND:
+        op = "between"                            # the only op a date takes
     need = " required" if live is not None else ""
     off = "" if column else " disabled"
     listed = [column, *columns] if column and column not in columns else list(columns)
     refetch = search = ""
     pick = None
     if live is not None:
-        context = {"filter_dataset": live, "live": "1"}
+        context = {"filter_dataset": live, "live": "1", **({"taken": ",".join(taken)} if taken else {})}
         shared = (
             ' hx-include="#fireflyer-dashboard input[name=yaml_text]"'
             f' hx-vals="{escape(json.dumps(context), quote=True)}"'
@@ -675,7 +685,7 @@ def filter_fields(
         f'{_column_picker(listed, column, types, need, pick)}'
         f'<select class="ff-input ff-op-select" name="filter_op" aria-label="Operator"{off}{refetch}>'
         f'{_op_options(filter_ops(kind, column, op), op)}</select>'
-        f'{_values_control(op, values, choices, kind, need + off, search, anchor, extent)}'
+        f'{_values_control(op, values, choices, kind, need + off, search, anchor, extent, zone, open_picker)}'
         '</span>'
     )
 
@@ -748,16 +758,16 @@ def _column_picker(columns, current, types, need="", pick=None) -> str:
 
 
 def _values_control(
-    op, values, choices, kind=None, attrs="", search="", anchor="", extent=None
+    op, values, choices, kind=None, attrs="", search="", anchor="", extent=None, zone="", open_picker=False
 ) -> str:
     """`attrs` (` required`, ` disabled`) go on the text and date inputs. Not on
     the checkboxes: `required` there would demand every box ticked — "at least
     one" is the panel's CSS's job."""
     values = [_text(v) for v in values]
     if op == "between" and kind == DATE_KIND:
-        picker = _day_range(values, "required" in attrs, anchor)
-        if picker:
-            return picker
+        low, high = (list(values) + ["", ""])[:2]
+        return date_range.render(low, high, zone, anchor=anchor, required="required" in attrs,
+                                 is_open=open_picker)
     if op == "between" and kind == NUMBER_KIND:
         low, high = (list(values) + ["", ""])[:2]
         mn, mx, whole = extent if extent else (None, None, False)
@@ -824,20 +834,6 @@ def value_list(selected, choices: ValueChoices, query="") -> str:
     return f'<div class="ff-filter-choices" role="group" aria-label="Values">{boxes}</div>'
 
 
-def _day_range(values, required=False, anchor="") -> str:
-    """The range picker for a `between` on a date column, prefilled from the
-    stored half-open bounds — it shows the last day *in* the range. "" when the
-    bounds carry a real time (an hourly bucket), which a day picker can't show;
-    the text input keeps those intact instead."""
-    first = last = ""
-    if values:
-        days = filters_mod.day_range(values)
-        if days is None:
-            return ""
-        first, last = days
-    return date_range.render(first, last, anchor=anchor, required=required)
-
-
 def parse_filters(form) -> list[dict]:
     """`{column, op, values}` for each submitted `filter_fields` row. A row with
     no column or no values is skipped — that's an unfilled row, not an error.
@@ -859,14 +855,20 @@ def parse_filters(form) -> list[dict]:
             rows[-1]["values"] += [s.strip() for s in (raw or "").split(",") if s.strip()]
         elif key == "filter_value":                    # a ticked checkbox
             rows[-1]["values"].append(raw)
-        elif key in ("filter_from", "filter_to"):     # a date picker
+        elif key in ("filter_from", "filter_to", "filter_zone"):     # a date picker
             rows[-1][key] = (raw or "").strip()
         elif key in ("filter_low", "filter_high"):    # a number range
             rows[-1][key] = (raw or "").strip()
     for row in rows:
         first, last = row.pop("filter_from", ""), row.pop("filter_to", "")
+        picked = date_range.picked_zone(row.pop("filter_zone", ""))
         if first and last:
-            row["values"] = filters_mod.day_bounds(first, last) or []
+            # A date alone is that day's first minute, or its last for the end.
+            zone = picked or when.zone()
+            row["values"] = [date_range.complete(first, zone, False), date_range.complete(last, zone, True)]
+            # A zone picked (not Auto) stays with the filter, and the link.
+            if picked:
+                row["zone"] = picked
         # Both ends inclusive on numbers, so taken as typed.
         low, high = row.pop("filter_low", ""), row.pop("filter_high", "")
         if low and high and _is_number(low) and _is_number(high):
@@ -883,10 +885,10 @@ class FilterListParam(Param):
     kind = "filters"
     reads = "filters"
 
-    def _row(self, columns, column="", op="in", values=(), choices=None, types=None, extent=None) -> str:
+    def _row(self, columns, column="", op="in", values=(), choices=None, types=None, extent=None, zone="") -> str:
         return (
             '<div class="ff-filter-row">'
-            f'{filter_fields(columns, column, op, values, choices, types=types, extent=extent)}'
+            f'{filter_fields(columns, column, op, values, choices, types=types, extent=extent, zone=zone)}'
             '<button type="button" class="ff-filter-del" title="Remove filter"'
             f' aria-label="Remove filter">{icon("close")}</button>'
             '</div>'
@@ -906,6 +908,7 @@ class FilterListParam(Param):
             )
             rows.append(self._row(
                 columns, column, op, f.get("values", []), choices, ctx.column_types, extent,
+                f.get("zone", ""),
             ))
         template = self._row(columns, types=ctx.column_types)  # cloned by the add button
         return self._wrap(

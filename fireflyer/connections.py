@@ -49,7 +49,7 @@ from pathlib import Path
 
 import polars as pl
 
-from fireflyer import pg
+from fireflyer import pg, when
 
 # The table a connection to Fireflyer's own database adds, parsed from the
 # datasets' documents.
@@ -69,6 +69,8 @@ _SCHEMA = (
     " url TEXT NOT NULL,"
     # The environment variable that holds the password; "" for none.
     " password_env TEXT NOT NULL DEFAULT '',"
+    # The zone of the database's wall clock, for times with no zone; "" is UTC.
+    " zone TEXT NOT NULL DEFAULT '',"
     " created_by TEXT NOT NULL DEFAULT '',"
     " created_at TEXT NOT NULL,"
     " updated_at TEXT NOT NULL)"
@@ -86,6 +88,7 @@ class Connection:
     url: str                  # never a password in it
     description: str = ""
     password_env: str = ""    # the variable with its password; "" for none
+    zone: str = ""            # its wall clock's zone, for times with no zone; "" is UTC
     created_by: str = ""
     created_at: str = ""
     updated_at: str = ""
@@ -116,6 +119,7 @@ class ConnectionStore:
         self._lock = threading.Lock()
         self._run(_SCHEMA)
         self._drop_secrets()
+        self._add_zone()
 
     def _run(self, sql: str, params: tuple = ()) -> list[tuple]:
         if self._pg:
@@ -142,11 +146,18 @@ class ConnectionStore:
                 self._run("UPDATE connections SET password_env = ? WHERE name = ?", (OWN_PASSWORD, name))
         self._run("ALTER TABLE connections DROP COLUMN secret")
 
+    def _add_zone(self) -> None:
+        """A table from before zones gets the column, empty: UTC, as before."""
+        with self._lock:
+            columns = [d[0] for d in self._conn.execute("SELECT * FROM connections LIMIT 0").description]
+        if "zone" not in columns:
+            self._run("ALTER TABLE connections ADD COLUMN zone TEXT NOT NULL DEFAULT ''")
+
     # --- reads ---------------------------------------------------------------
 
     def list(self) -> list[Connection]:
         """By name."""
-        rows = self._run("SELECT name, url, description, password_env, created_by, created_at, updated_at"
+        rows = self._run("SELECT name, url, description, password_env, zone, created_by, created_at, updated_at"
                          " FROM connections ORDER BY lower(name)")
         return [_row(r) for r in rows]
 
@@ -154,7 +165,7 @@ class ConnectionStore:
         return [c.name for c in self.list()]
 
     def get(self, name: str) -> Connection | None:
-        rows = self._run("SELECT name, url, description, password_env, created_by, created_at, updated_at"
+        rows = self._run("SELECT name, url, description, password_env, zone, created_by, created_at, updated_at"
                          " FROM connections WHERE name = ?", (name,))
         return _row(rows[0]) if rows else None
 
@@ -166,31 +177,34 @@ class ConnectionStore:
     # --- writes --------------------------------------------------------------
 
     def create(self, name: str, url: str, *, description: str = "", password_env: str = "",
-               author: str = "") -> Connection:
+               zone: str = "", author: str = "") -> Connection:
         """A new connection: `url` without a password, `password_env` the
-        variable that holds it (an allowed one), or "" for none."""
+        variable that holds it (an allowed one), or "" for none; `zone` its
+        wall clock's ("" is UTC)."""
         name = _check_name(name)
         if self.get(name) is not None:
             raise ConnectionsError(f"a connection named {name!r} already exists")
-        url, password_env = _check_url(url), _check_variable(password_env)
+        url, password_env, zone = _check_url(url), _check_variable(password_env), _check_zone(zone)
         now = _now()
-        self._run("INSERT INTO connections (name, url, description, password_env, created_by, created_at,"
-                  " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                  (name, url, description.strip(), password_env, author, now, now))
+        self._run("INSERT INTO connections (name, url, description, password_env, zone, created_by, created_at,"
+                  " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  (name, url, description.strip(), password_env, zone, author, now, now))
         return self.get(name)
 
     def update(self, name: str, *, new_name: str | None = None, url: str | None = None,
-               description: str | None = None, password_env: str | None = None) -> Connection:
+               description: str | None = None, password_env: str | None = None,
+               zone: str | None = None) -> Connection:
         """Change a connection; None keeps a field."""
         current = self._known(name)
         new_name = _check_name(new_name) if new_name is not None else name
         if new_name != name and self.get(new_name) is not None:
             raise ConnectionsError(f"a connection named {new_name!r} already exists")
-        self._run("UPDATE connections SET name = ?, url = ?, description = ?, password_env = ?, updated_at = ?"
-                  " WHERE name = ?",
+        self._run("UPDATE connections SET name = ?, url = ?, description = ?, password_env = ?, zone = ?,"
+                  " updated_at = ? WHERE name = ?",
                   (new_name, current.url if url is None else _check_url(url),
                    current.description if description is None else description.strip(),
                    current.password_env if password_env is None else _check_variable(password_env),
+                   current.zone if zone is None else _check_zone(zone),
                    _now(), name))
         return self.get(new_name)
 
@@ -233,6 +247,13 @@ class ConnectionStore:
 
 def _row(r: tuple) -> Connection:
     return Connection(*r)
+
+
+def _check_zone(zone: str) -> str:
+    zone = (zone or "").strip()
+    if zone and not when.zone_info(zone):
+        raise ConnectionsError(f"{zone!r} is not a time zone — write one such as Europe/Kyiv, or leave it empty for UTC")
+    return "" if zone == "UTC" else zone
 
 
 def _check_name(name: str) -> str:

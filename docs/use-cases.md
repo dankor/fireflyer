@@ -29,6 +29,7 @@ column of every type to filter.
   - [Filter with a built-in filter](#filter-with-a-built-in-filter)
   - [Filter with a cross-filter](#filter-with-a-cross-filter)
   - [Filter with a global filter](#filter-with-a-global-filter)
+  - [Open with default filters](#open-with-default-filters)
   - [Filter with a role](#filter-with-a-role)
   - [Filter text](#filter-text)
   - [Filter numbers](#filter-numbers)
@@ -153,7 +154,8 @@ wider, what goes in which tab — and the assistant rewrites the layout.
 
 A **switch** shows one of a few charts in one place: two views of one value,
 or related values. It is tabs inside the layout. Only the open tab shows, and
-the open tabs stay in the link after `#`.
+the open tabs stay in the link after `#`. The charts of every tab load with
+the page, so a tab opens at once. If the tabs do not fit, scroll them sideways.
 
 In **edit** mode, pick **Switch** in the **+** menu between rows. The rows
 below the **+** become its first tab. The **+** at the end of its tabs adds a
@@ -197,7 +199,7 @@ Back leaves the dashboard rather than stepping through your clicks.
 To **type** one, open any chart's badge (the count in its corner) and fill its
 bottom row — a column, an operator, values — then **+**; it applies to every
 chart with that column. The badge lists every filter on the chart, each led
-by where it comes from; the pencil edits a typed one in place, ✕ removes it.
+by where it comes from; a click on a typed one edits it in place, ✕ removes it.
 What the row offers follows the column's type, shown by its icon — one section
 each below.
 
@@ -237,6 +239,29 @@ Edit or remove it from the same row.
 
 ![Adding a global filter from a chart's panel](../media/filter-global.webp)
 
+### Open with default filters
+
+A dashboard can open with filters already set: its **defaults**. A link with
+no filters opens with them, on every chart with the column. In a chart's
+panel a default has a pin. Change or remove it as any global filter. The two
+icons at the right of the panel's line remove all filters, or go back to the
+defaults.
+
+To set them, go to edit mode: there the global filters *are* the defaults.
+Add, change or remove one in a panel, then click **Save**. They are written to
+the top-level `filters:` of the YAML:
+
+```yaml
+filters:
+  - {column: status, op: ni, values: [cancelled]}
+  - {column: order_day, op: between, values: [month-1m, now]}   # from the 1st of last month
+```
+
+A relative range moves with the clock. The panel shows it as written, with
+the days it is now beside it.
+
+![Default filters: removed, back again, and one changed in edit mode](../media/filter-default.webp)
+
 ### Filter with a role
 
 Previewing the dashboard as a role (the view-as picker in view mode) adds that
@@ -265,11 +290,32 @@ and *to*, or drag the slider over the column's values. Both ends are included:
 
 ### Filter dates
 
-`↔` opens a calendar on the data's latest month: click the first day, then the
-last (or type them under **Start** and **End**), and the chart follows those
-days. `=` and `≠` tick single days.
+`↔` opens a range on the data's latest month. To change a date filter that
+is set, click its row: the range opens.
 
-![Filtering dates: the first two weeks of June](../media/filter-date.webp)
+- Click a **quick option**, such as **Last 7 days**. The range then moves with
+  the clock: tomorrow it is tomorrow's last 7 days, also in a link.
+- Or click a day on the **left** calendar for the start, and on the **right**
+  one for the end. Each calendar has its own arrows, month and year.
+- Or type the start and the end: a date (`2026-06-01`), or a relative value
+  such as `day-13d` (13 days ago), `month` (the 1st) or `now-24h`.
+
+Both ends are in, to the minute: a start day begins at 00:00 and an end day
+stops at 23:59. The days are those of the zone beside the fields. **Auto** is
+your zone; if you pick another, the filter and its link keep it. Apply the
+range with **+**. A date takes a range only: to filter one day, pick it as
+the start and the end.
+
+Every date shows in your time zone. To show every viewer the same days, give
+the dashboard a business zone in code mode:
+
+```yaml
+zone: Europe/Kyiv
+```
+
+A link with `z=America/New_York` in it shows that zone instead.
+
+![Filtering dates: the default range changed to the last 7 days, then to two weeks picked on the calendars](../media/filter-date.webp)
 
 ### Filter yes / no
 

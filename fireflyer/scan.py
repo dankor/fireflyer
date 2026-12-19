@@ -17,6 +17,11 @@ A chart reads through `scan_chart`, never `scan` itself: it hands the chart only
 the columns its params declare (`params.columns_read`), so using one it didn't
 declare fails at once — and the dataset page's per-column Dashboards can trust the
 declarations. (tests/test_chart_columns.py holds every chart to it.)
+
+**Time.** Every date and time a chart reads is an instant in the viewer's zone
+(`when.zone()`): a Date is 00:00 UTC, a Datetime with no zone is UTC (both how
+Parquet built before 0.38.0 holds them), and each is then shown in the zone —
+so a bar buckets by the viewer's days, and a table shows their times.
 """
 
 from __future__ import annotations
@@ -39,7 +44,28 @@ def scan(dataset: str, resolve=None, calcs=None) -> pl.LazyFrame:
     lf = pl.scan_parquet(uri, storage_options=storage_options)
     if len(resolved) > 2:
         lf = narrow(lf, resolved[2])
-    return calcs.attach(lf) if calcs is not None else lf
+    if calcs is not None:
+        lf = calcs.attach(lf)
+    return in_zone(lf)
+
+
+def in_zone(lf: pl.LazyFrame, zone: str = "") -> pl.LazyFrame:
+    """`lf` with each date and time column as an instant shown in `zone`
+    (else the viewer's)."""
+    from fireflyer import when
+
+    zone = zone or when.zone()
+    changed = []
+    for name, dtype in lf.collect_schema().items():
+        column = pl.col(name)
+        if dtype == pl.Date:
+            column = column.cast(pl.Datetime("us")).dt.replace_time_zone(when.UTC)
+        elif isinstance(dtype, pl.Datetime) and dtype.time_zone is None:
+            column = column.dt.replace_time_zone(when.UTC)
+        elif not isinstance(dtype, pl.Datetime) or dtype.time_zone == zone:
+            continue
+        changed.append(column.dt.convert_time_zone(zone).alias(name))
+    return lf.with_columns(changed) if changed else lf
 
 
 def narrow(lf: pl.LazyFrame, rows: list[dict]) -> pl.LazyFrame:

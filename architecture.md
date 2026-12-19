@@ -195,6 +195,8 @@ A filter is a small declarative shape:
 * `column` — the dataset column to filter on.
 * `op` — one of `in`, `ni` (not-in), `between`.
 * `values` — a list of values to compare against; exactly two (low, high) for `between`.
+* `zone` — optional, on a date range: the time zone its relative values count
+  in (`Europe/Kyiv`). Without it, the viewer's (see **Time** below).
 
 **On a list column** (text read by `to_list()`, below) `in` keeps a row whose
 list **contains** any of the values and `ni` one whose list contains **none** of
@@ -243,7 +245,126 @@ holds a dictionary's ids. The dashboard changes the filter into one on `city`,
 on the names of the items whose `region` is in the values
 (`dictionaries.to_names`), before the chart reads the data.
 
-**`between` is half-open on dates** — `low <= v < high` — so adjacent ranges tile without double-counting. It's an **owner-approved addition** to the original in/not-in-only model, added because a bucketed axis is a *range*: a bar labelled `2026-06` covers every date in June, which no list of exact values can express. Half-open is what lets `2026-06` and `2026-07` sit next to each other cleanly. **On numbers it is inclusive** — `low <= v <= high` — an owner-approved refinement: nothing tiles numbers (the bar's buckets are always dates), and a number range is picked by a person — a price from 10 to 20 — who means 20 too. So `values: [10, 20]` on a number column includes 20. Bounds are compared as numbers when both parse as numbers, as text otherwise — text is correct for the case it exists for, since ISO-8601 dates sort chronologically as strings, but `"10" < "9"` lexicographically, so numeric bounds have to opt out of the stringify-both-sides rule the other ops use.
+**`between` takes both ends** — `low <= v <= high`. A price from 10 to 20
+takes 20; June 1 00:00 to June 30 23:59 takes all of June 30. Bounds compare as
+numbers when both are numbers, else as text — `"10" < "9"` as text, so numbers
+opt out. (Before 0.38.0 a date range was half-open; a person means both ends,
+and the picker now writes the end as its last minute.)
+
+**A date range** is a `between` whose bounds are instants. Each bound is:
+
+* **fixed** — a date, a time and an offset, always: `'2026-06-01 00:00+02:00'`
+  (`Z` for `+00:00`, `T` for the space). No seconds: a filter works to the
+  minute. A date alone (`2026-06-01`, also unquoted, which YAML reads as a
+  date) is an **error** with the right form in its message (`when.check`), and
+  a click token or a link of the old form is dropped. A fixed bound is one
+  instant for every viewer.
+* **relative** — an anchor and steps, resolved on every render (`when.resolve`):
+
+  | anchor | is |
+  |---|---|
+  | `now` | this minute |
+  | `day` | today, 00:00 |
+  | `week` | this Monday, 00:00 |
+  | `month` | the 1st, 00:00 |
+  | `year` | January 1st, 00:00 |
+  | `monday` … `sunday` | the last such day, on or before today, 00:00 |
+
+  A step is `±N` and a unit: `y`, `m` (month), `w`, `d`, `h`, `min`. `y m w d`
+  are **calendar steps** in the zone — `day-1d` is yesterday's 00:00, also
+  on a day of 23 hours — and `h min` are **exact** (`now-24h`). The calendar
+  steps go first. The last 7 days, today in: `[day-6d, now]`; last month:
+  `[month-1m, month-1min]`; yesterday: `[day-1d, day-1min]`.
+
+A date column compares **instants**: the row's time is cut to its minute and
+compared with the bounds as microseconds since 1970 (`filters._between`), so
+the zone the column is shown in does not matter. Dates kept as text (no
+`str2dt()`) compare as UTC wall times, `2026-06-01` as its 00:00. A relative
+range counts in the filter's `zone`, else the viewer's — `[day, now]` is
+another stretch of time in Kyiv and in New York. A role's `permissions:` take
+fixed dates only (`column_map._permissions`): the build counts the rows a role
+sees, and a range that moves would make the count wrong the next day.
+
+## Time
+
+**One type.** Every date and time is an **instant**, kept in UTC, and shown in
+the **viewer's time zone** (`fireflyer/when.py`). `str2dt()` always gives a
+UTC Datetime, a date with no time at 00:00 (see Calcs). Parquet built before
+0.38.0 can hold a Date or a Datetime with no zone: the scan reads both as UTC
+(`scan.in_zone`), so no dataset needs a new build.
+
+**The viewer's zone** is, in this order (`when.zone`):
+
+1. the link's **`z`**, when it has one — written by hand, so a link can show
+   another zone;
+2. the dashboard's top-level **`zone:`** — the business zone, so every
+   viewer sees the same days (`zone: Europe/Kyiv`; YAML only, no editor
+   control);
+3. the **browser's** zone;
+4. UTC.
+
+A browser sends no time zone; only a script can read it. Every page that shows
+a dashboard in the app is the editor page, whose `editor.js` sends, with each
+request, the link's `z` (header `X-FF-Zone`, empty for none) and the
+browser's zone (`X-FF-Browser-Zone`). It writes nothing into the URL. A
+middleware in `app.py` sets both for the request (`when.set_zone`); a route
+sets the dashboard's when it reads the YAML (`when.set_dashboard_zone`, in
+`_dashboard_for` and `_yaml_for`); a zone that does not exist is none.
+`to_html()` has no request: it uses the dashboard's `zone:`, else UTC
+(`when.dashboard_zone`). `scan.in_zone` converts each date
+and time column to the zone, so every chart works in the viewer's days with no
+code of its own: a bar buckets by them (`dt.truncate` on a zoned column), and
+its click carries the bucket's first and last minute with the zone's offset
+(`2026-06-01 00:00+03:00` – `2026-06-30 23:59+03:00`); a table shows a time as
+`2026-06-01 09:30`, and 00:00 as the date alone; the panel shows a date
+range's zone after its dates. A range that moves with the clock reads as
+written, a quick option's too (`day-6d – now`, not `Last 7 days`), and its
+title gives the days it is now
+(`Filter.written_text`). A click on a date that is not a bar's bucket —
+a pie's slice, a table's cell — carries the range of its minute
+(`filters.value_part`, `[t, t]`), as a date column takes `between` only. A test stops the clock with
+`when.viewing(zone, at)`; Polars runs a Python function in a thread of its own,
+so code there gets the clock as an argument.
+
+A local time that the clocks skip (03:30 when they go 03:00 → 04:00) moves
+forward by the gap, to 04:30; one they pass twice takes the earlier — the rule
+of RFC 5545 and `java.time` (`when.localize`; in `str2dt()` Polars' `ambiguous`
+and `non_existent` options).
+
+## Default filters
+
+A top-level `filters:` list holds the dashboard's **defaults**: the global
+filters a link with no filters opens with.
+
+```yaml
+filters:
+  - {column: status, op: ni, values: [cancelled]}
+  - {column: order_day, op: between, values: [day-29d, now]}
+```
+
+* Each one is a global filter (below): it applies to every chart whose dataset
+  has the column, and a chart without the column does not show it. A wrong
+  column is no error. A chart cannot opt out.
+* **A link with no `f`** opens with the defaults (`Dashboard.tokens_of`). A link
+  with `f` opens with its filters only. The URL keeps no `f` while the filters
+  are the defaults, and `f=-` (`filters.NO_FILTERS`) when a viewer removed every
+  filter of a dashboard that has defaults (`Dashboard.state_of`).
+* **The viewer** changes and removes a default as any global filter. Its row
+  in the panel has a pin (source `default`); once changed, it is a global
+  filter. The panel's header line has two icons for the whole page: **remove
+  all filters** (`/dashboard` `clear`) and **back to the defaults** (`reset`),
+  each shown only when it changes something.
+* **In edit mode** the global filters *are* the defaults. Entering edit mode
+  drops the link's `f`, so the page shows the defaults; `editor.js` sends
+  `edit_defaults` with each request there, and `/dashboard` then writes the
+  global filters into the YAML (`config_edit.set_default_filters`: one flow
+  item a line, after `description:`; an item that stays keeps its line and
+  its comment) and answers with `HX-Trigger-After-Settle: ff-defaults`, on
+  which the editor takes the new YAML. **Save** keeps it. A click still
+  filters there, but is no default.
+* A column rename of a dataset the dashboard reads rewrites the defaults too
+  (`rename_column_refs`).
+* `to_html()` draws the defaults when it is given no filters.
 
 ## Declared filters
 
@@ -263,7 +384,7 @@ charts:
 
 In a dashboard, clicking a chart element (e.g. a pie slice) emits a filter — `{column, op: in, values: [<clicked value>]}` — that is applied to every other chart on the page. This is the only built-in dashboard interaction in the MVP.
 
-A **bar segment is an (x, y) cell**, so clicking one emits *both* dimensions in a single token, and the pair toggles as a unit: clicking it again clears both halves, never one. A bucketed x contributes a `between` range rather than an exact value. A bar's **legend row** means "this series", so it stays one-dimensional.
+A **bar segment is an (x, y) cell**, so clicking one emits *both* dimensions in a single token, and the pair toggles as a unit: clicking it again clears both halves, never one. A bucketed x contributes a `between` range rather than an exact value: the bucket's first and last minute, in the viewer's zone (see **Time**). A bar's **legend row** means "this series", so it stays one-dimensional.
 
 A **table row is a combination of its dimension values**, so the same rule scales up: clicking one emits a part per dimension column in a single token, toggling as a unit. Which columns those are follows the table's mode — grouped, the `columns:` it groups by; raw, every column it shows, which makes a row click a drill to that one record. Measures are values, never filter terms. The token's values come from **Polars' string cast**, not Python's `str()`, because that is what `filters.predicates` compares against — the two disagree for temporal columns, where a hand-built token would match nothing at all.
 
@@ -277,7 +398,7 @@ Rules:
 
 ## Global quick filters
 
-Every chart's filter panel (the badge's click-to-open panel) ends in a **+** row: column, operator, values. Submitting it adds a **global quick filter** — a filter a viewer types rather than clicks, applied across the whole dashboard. The row is the chart builder's own filter fields (`params.filter_fields`, parsed by `params.parse_filters`), so a filter typed here reads exactly like one written in a chart's `filters:`; any of `in` / `ni` / `between` works.
+Every chart's filter panel (the badge's click-to-open panel; a click outside it closes it — while open, the badge's `summary::before` covers the page under the panel, so that click is a click on the badge, with no script) ends in a **+** row: column, operator, values. Submitting it adds a **global quick filter** — a filter a viewer types rather than clicks, applied across the whole dashboard. The row is the chart builder's own filter fields (`params.filter_fields`, parsed by `params.parse_filters`), so a filter typed here reads exactly like one written in a chart's `filters:`; any of `in` / `ni` / `between` works.
 
 Rules:
 
@@ -290,13 +411,14 @@ Rules:
   chart's or another's), a role (viewing as a role, see **Permissions**) — its
   tooltip naming which: Global, Built-in, the chart by its type icon and title,
   the role by its icon and name.
-* A global filter can also be **edited**: its row's pencil loads it into the panel's bottom row (`/filter/edit`, swapping only that row), the **+** becomes ✓ and a ✕ cancels back to a blank row. Saving replaces it **in place** — same position in the list — and stays viewer state. Click filters have no pencil: a click is undone by clicking.
+* A global filter can also be **edited**: a click on its row (any cell but the ✕) loads it into the panel's bottom row (`/filter/edit`, swapping only that row), and its row hides while it is edited (the row's number rides as `row` to the edit's `replace` input; the panel has a rule a row, `filter_panel.html`), the **+** becomes ✓ and a ✕ cancels back to a blank row. Saving replaces it **in place** — same position in the list — and stays viewer state. Click filters have no pencil: a click is undone by clicking.
+* The bottom row does not offer a column that has a global filter already (typed or a default): that filter is edited, not added twice. The panel passes the columns as `taken` (comma-separated) through its re-fetches; an edit keeps its own column.
 * Adding the same filter twice keeps one. A filter the model rejects (a `between` without exactly two bounds) is dropped.
 * **The fields follow the column's type** (`params.column_type`: number / boolean / date / text, a `str2dt()` column calc counting as a date). Each column in the picker — and in the panel's filter rows — carries the type glyph the dataset page uses (`#`, `✓`, `◷`, `T`).
-  * **Operators:** `in` / `not in` on every type; `between` on **dates and numbers**. An op a filter already has is always kept, so opening a hand-written YAML filter never changes what it says; switching to a column that can't take the current op falls back to `in`.
+  * **Operators:** `in` / `not in` on every type but dates; `between` on **dates and numbers**. A **date takes `between` only**: an instant is equal to another only to the minute, so `in` means nothing there. The panel offers `between` alone on a date column, and a YAML filter with `in` / `ni` on one makes that chart show an error (`filters.predicates`). On other types an op a filter already has is always kept, so opening a hand-written YAML filter never changes what it says; switching to a column that can't take the current op falls back to `in`.
   * **`in` / `not in`:** a checkbox list of the column's distinct values (as text, sorted), at most 100 at a time. Past 10 values a **search box** sits above it: case-insensitive substring, searched on the server so a high-cardinality column (cities, customers) is pickable too — a note says when there are more than are listed. Ticked values stay at the top, ticked, whatever the search, so narrowing never drops a pick. Only the list re-renders (250ms after typing stops), so the box keeps focus; the box sits outside the form, so Enter can't submit the **+** and its text is never saved.
   * **Before a column is picked** the op and values are disabled. In the panel the **+** shows only once the row is complete — a column, and a value typed, ticked or both dates picked — in pure CSS (`required` + `:has()`).
-  * **`between` on a date:** one field showing the range (`Jun 1 – Jun 30, 2026`) that opens a two-month calendar (`fireflyer/date_range.py`): the first click starts the range, the second ends it (an earlier day moves the start; a click on a complete range starts over), hovering previews the band, and it closes once complete. Its **Start** and **End** can also be typed (ISO `2026-06-01`; `/` or `.` accepted): Enter or leaving the field applies it — an End before the Start swaps them, text that isn't a date reverts — and the calendar follows to that month. The typed fields sit outside the form, like the value search, so Enter can't submit the **+**. It opens on the range's month, or for a new one on the latest month in the column's data. No JavaScript: the popover is a `<details>` and each click is an htmx GET to `/filter/range` carrying the picker's whole state, which the server applies and re-renders — a request that brings its own state never drags a surrounding form (or the dashboard's hidden inputs) along, so the one control serves the panel and the editor's modals alike. The last day is **inclusive**; the model stays half-open, so it's stored as the next day's start, and the panel shows whole-day ranges inclusively too (`2026-02-01–2026-02-28`). A range with a real time in it (an hourly bucket) stays a text input.
+  * **`between` on a date:** one field showing the range — a relative range as written, a quick option's too (`day-3d – now`), then faint the days it is now; or the dates (`Jun 1 – Jun 30, 2026`). Each of its text fields shows, faint at its right, the moment a relative value is now (`2026-12-17 00:00`), hidden while the field has the focus; typing redraws them out-of-band with the calendars (by the picker's `uid`) — that opens the picker (`fireflyer/date_range.py`). A click on a global date filter opens its row with the picker already open (`/filter/edit`, `open_picker`). Its **start** and **end** are text fields: a fixed value, a date alone (00:00 for the start, 23:59 for the end, in the picker's zone — `date_range.complete`) or a relative value (`day-6d`, `now`). Typing redraws the calendars alone (`part=body`), so the field keeps its focus. The **zone** is a dropdown with a search, as the column field is (a `<details>` and buttons): **Auto** first — labelled with the zone it is and where that comes from, `Europe/Kyiv · browser time zone` (`date_range.auto_label`) — then every zone (`date_range.zone_list`). Its list loads when it opens (`part=zones`, htmx `intersect once`), so a picker does not carry 400 zones, and its search narrows it on the server (`zone_q`, any case, a space for `_`). A pick is `pick_zone`. **Auto** (no zone) is the viewer's zone (link, dashboard, browser), carried as `auto_zone` and `auto_source`, so a request to the picker needs no dashboard; the fields are `hidden` text inputs, not `type="hidden"`, which every dashboard request carries. A new zone keeps the days (the wall time stays, the offset changes). The **quick options** — Today, Yesterday, Last 7 days, This month, Last month, This year (`date_range.PRESETS`) — write a relative range. A checkbox and its label (the field) open the picker, not a `<details>`, so the picker's parts can be the row's own (`.ff-range` is `display: contents`): the field stays on the filter's line, and the open calendar takes the line under it, **inside** the panel, as the column list does — the panel widens to 600px meanwhile, so nothing scrolls. In the chart builder it takes the row's second line. Two calendars, each with its own ‹ › and a month and a year select: a day of the **left** one sets the start (00:00), of the **right** one the end (23:59); a start after the end, or an end before the start, moves the other end to that day. Today has an accent ring. The picker stays open until the row's ✓ or **+** applies the filter. A zone picked (not Auto) stays with the filter as its `zone`, and so with the link (`params.parse_filters`); Auto writes none. It opens on the start's month, or for a new range on the latest month in the column's data. No JavaScript: a checkbox opens it, and each control is an htmx GET to `/filter/range` that carries the picker's fields (`hx-include` of the picker; the shared attributes sit once on `.ff-cal`, which htmx inherits) — never a surrounding form or the dashboard's hidden inputs — so the one control serves the panel and the editor's modals alike.
   * **`between` on a number:** a *from* and a *to* field over a long two-handle slider spanning the column's values (its min to max, read from the data), the chosen stretch shaded — as a shop filters on price (`fireflyer/number_range.py`). Both ends are **inclusive**. The fields are what's submitted; dragging a handle fills them on release (redrawing the whole picker), typing a number moves its handle (redrawing only the slider, so the field keeps focus). A handle lands on a round notch — 1 for whole numbers, about a hundredth of the span otherwise — rounding *from* down and *to* up so a dragged range never cuts off the rows under its handles, and a handle at an end takes the column's exact min or max. Same no-JavaScript pattern as the date picker: each change is an htmx GET to `/filter/number` carrying the picker's state.
   * Changing the column or op re-renders the row's fields from `/filter/fields`: over htmx in the panel, from the editor's JS in the chart builder and calcs manager — the same fields, ops, and pickers in all three.
 
@@ -304,9 +426,9 @@ On the wire it is a crossfilter token under the reserved emitter `*`, whose part
 
 ## Filter state in the URL
 
-All filter state — crossfilter clicks and global quick filters — rides in the page URL as one `f` query parameter, so reloading or sharing the page reopens the same view. It is the token list as JSON, zlib-compressed and base64url-encoded: always compressed, because typed values grow a URL fast and browsers and proxies cut long URLs off. A value that doesn't decode (a truncated link) opens the dashboard unfiltered rather than failing.
+All filter state — crossfilter clicks and global quick filters — rides in the page URL as one `f` query parameter, so reloading or sharing the page reopens the same view. It is the token list as JSON, zlib-compressed and base64url-encoded: always compressed, because typed values grow a URL fast and browsers and proxies cut long URLs off. A value that doesn't decode (a truncated link) opens the dashboard unfiltered rather than failing. **No `f`** opens with the dashboard's default filters, and **`f=-`** with none (see **Default filters**). A relative range stays relative in the state (`day-6d`), so a link opened tomorrow shows tomorrow's days. Beside it, **`z`** is a time zone for the whole page, when the link has one (see **Time**): the editor does not write it.
 
-A filter change redraws the dashboard by swapping `#fireflyer-dashboard` whole; the dashboard opts out of **scroll anchoring** (`overflow-anchor: none`), which — holding the old copy in place while the new one went in above it — threw a scrolled page to its bottom. The `/dashboard` route writes it back with htmx's `HX-Replace-Url` header after every filter change — no JavaScript — replacing the history entry rather than pushing one, so Back leaves the dashboard instead of replaying clicks. The dashboard root carries `hx-history="false"` so htmx doesn't snapshot the page (its YAML and inline data) into `localStorage` on the way. The editor reads `f` on every render, so a YAML edit keeps the filters too.
+A filter change redraws the dashboard by swapping `#fireflyer-dashboard` whole; the dashboard opts out of **scroll anchoring** (`overflow-anchor: none`), which — holding the old copy in place while the new one went in above it — threw a scrolled page to its bottom. The `/dashboard` route writes it back with htmx's `HX-Replace-Url` header after every filter change — no JavaScript — replacing the history entry rather than pushing one, so Back leaves the dashboard instead of replaying clicks. The dashboard root carries `hx-history="false"` so htmx doesn't snapshot the page (its YAML and inline data) into `localStorage` on the way. The editor reads `f` on every render, so a YAML edit keeps the filters too — except in edit mode, which shows the defaults.
 What the tree tables have open rides beside it as `t`, encoded the same way:
 the `/dashboard/cell` route writes it (`HX-Replace-Url`) after a + / − or a
 page of a tree, and `/execute` reads it.
@@ -336,11 +458,15 @@ The Python API (`ff.chart.table(...)`, `ff.chart.pie(...)`) stays for ad-hoc ren
 ## File shape
 
 A dashboard YAML has three required top-level sections, plus optional
-`description`, `calcs` and `datasets`:
+`description`, `zone`, `filters`, `calcs` and `datasets`:
 
 ```yaml
 name: <string>
 description: <string>   # optional
+zone: <IANA zone>       # optional; the business time zone (see Time)
+
+filters:            # optional; the default filters (see Default filters)
+  - <filter>
 
 calcs:              # optional; keyed by dataset name (see Calcs)
   <dataset>:
@@ -367,6 +493,8 @@ datasets:           # optional; inline CSV (see Datasets). Kept last by
   editor shows it when you click the name — editable, except read-only in view
   mode — and the dashboards list as a small line under its name. Anything but
   text is rejected.
+* `filters` — optional. The default filters: what a link with no filters
+  opens with (see **Default filters**).
 * `calcs` — optional. Named aggregations a chart references by key (see
   **Calcs**).
 * `charts` — mapping of chart id → chart config. Any chart may carry an
@@ -921,15 +1049,25 @@ empty cell missing, anything else that isn't a number null (a dataset mapping,
 which uses it to make a column numeric, checks first and fails the build naming
 the column and a bad value). And:
 
-**`str2dt(<column>, <pattern>)`** parses a text (or integer) column into a real
-`Date`/`Datetime`, which is what lets a `YYYYMMDD` string column be an axis. The
+**`str2dt(<column>, <pattern>[<zone>])`** parses a text (or integer) column
+into an **instant** — a UTC `Datetime` — which is what lets a `YYYYMMDD` string
+column be an axis. The
 pattern is written the way people write dates — `YYYY`, `YY`, `MM` (month),
 `DD`, `HH`, `mm` (minute), `ss`, `Z` (UTC offset) — and every other character is
 a literal separator: `str2dt(order_date, YYYYMMDD)`,
 `str2dt(created_at, YYYY-MM-DD HH:mm:ss)`, `str2dt(d, DD/MM/YYYY)`,
 `str2dt(ts, YYYY-MM-DD HH:mm:ssZ)` for `2024-06-26 17:14:03+03:00` (and
-`YYYY-MM-DDTHH:mm:ssZ` for the ISO form — `T` is just a literal). A pattern with
-a time part — `Z` counts — yields a `Datetime`, otherwise a `Date`.
+`YYYY-MM-DDTHH:mm:ssZ` for the ISO form — `T` is just a literal). A date with
+no time is 00:00: there is one type (see **Time**). Text with no offset is UTC,
+unless the pattern names its zone in brackets after it, as RFC 9557 writes a
+zone after a time: `str2dt(day, YYYY-MM-DD[Europe/Kyiv])` (an IANA name; with
+`Z` in the pattern it is an error, as the text says its offset). The third
+argument of 0.38.0's first form, `str2dt(day, YYYY-MM-DD, Europe/Kyiv)`, is an
+error whose message gives the new form. A cell may hold a **relative value** —
+`day-3d`, `now-2h` — which is resolved in that zone (else UTC) on every read:
+inline data that stays recent. The cache of inline data does not change, as
+the calc runs on each read. A dataset's mapping runs once, at its build, so
+there a relative cell is refused (`column_map._relative_dates`).
 
 Two tokens are deliberately forgiving, because the alternative is a pattern that
 silently nulls every row over a detail nobody knows their export has: **`ss`**
@@ -1333,16 +1471,21 @@ layout:
   cross into a tab. Rows, switches and items are numbered in **document
   order** through every tab, the hidden ones too (`_parse_layout`'s `count`,
   `_SkeletonWalk`), so the editor's numbers match the YAML's lines.
-* **Only the open tab** is read and rendered. The first tab is open at the
-  start. A click on a tab posts `/dashboard/switch` (`switch`, `tab` and the
-  hidden inputs) and swaps **that switch alone** (`render_skeleton(only_switch=)`);
-  the page's open tabs ride back out-of-band (`open_state_html`) and into the
-  URL after `#`.
+* **Every tab is in the page**, its charts too, and loads when the page
+  opens — more queries at the start, and a click on a tab shows it at once.
+  A **radio a tab** (`.fireflyer-switch-radio`, first in the switch) says which
+  one shows; a tab is the `<label>` of its radio. The rules that show the
+  checked tab's pane and mark the tab are made per page, one a tab up to the
+  most tabs a switch has (`dashboard.switch_css`) — CSS, no script. The first
+  tab is open at the start. A click on a tab also posts `/dashboard/switch`
+  (the radio's `change`, `hx-swap="none"`): the page's open tabs come back
+  out-of-band (`open_state_html`) and go into the URL after `#`, so a filter
+  click and a link keep the tab.
 * The tab bar is a smaller copy of the dashboard's, not sticky. When the tabs
-  do not fit, `dashboard.js` shows `<` `>` and a "…" menu (a `<details>`) of all
-  the tabs.
-* `to_html()` has no server: it shows the first tab of each switch, and its
-  tabs do nothing.
+  do not fit, they scroll sideways: the wheel, a touchpad, a thin scroll bar.
+  In edit mode they wrap, so a tab's tools are not cut off.
+* `to_html()` has no server: it holds every tab with the same radios, so its
+  tabs work.
 
 Editor gestures (editor-only, gated by `editing`), as the dashboard's tabs:
 
@@ -1436,7 +1579,7 @@ SVG may be used for visual charts.
 
 Charts are server-rendered. The browser sees HTML, SVG, CSS, and htmx attributes — nothing else. No Alpine, Stimulus, React, Vue, or hand-written JS in chart output. The only `<script>` tag a chart's host page should load is htmx itself.
 
-A dashboard has one script of its own, `fireflyer/dashboard.js`, put inline once in each dashboard as `dashboard.css` is. It does one job: it sees when the tabs of a switch do not fit, and then shows `<` `>` (which scroll the tabs) and the "…" menu. The tabs and the menu are htmx and HTML; with no script, the tabs scroll with the wheel or a touchpad. The editor puts the script in again after each render (a script put in with `innerHTML` does not run). Charts stay with no script.
+A dashboard has no script of its own either: a switch's tabs are radios and CSS (see **Switches**), and tabs that do not fit scroll sideways.
 
 Interactivity that needs no server roundtrip (hover, tooltips, row highlight) is built with CSS — `:hover`, `:has()`, attribute selectors, transitions. If a chart needs a piece of dynamic CSS (e.g. one rule per data row), the chart's template generates it inline before the markup. Browsers that support `:has()` are Chrome 105+, Firefox 121+, Safari 15.4+; we do not target older browsers.
 
@@ -2173,8 +2316,11 @@ dataset names its connection **by name only**, as a permission names a role.
 **The connection store** (`fireflyer/connections.py`, `ConnectionStore`) keeps
 the connections in the same database as roles and users: the portal's
 Postgres, or `<FIREFLYER_DATA>/fireflyer.db` in local mode. The table is
-`connections (name, description, url, password_env, created_by, created_at,
-updated_at)`. Fireflyer keeps **no password**:
+`connections (name, description, url, password_env, zone, created_by,
+created_at, updated_at)`. **`zone`** is the zone of the database's wall
+clock: a query's dates and times with no zone are in it (an IANA name; empty
+is UTC; a table from before gets the column, empty). Fireflyer keeps **no
+password**:
 
 - **The URL holds no password.** A URL with one (`user:pass@`, or
   `?password=`) is refused.
@@ -2229,7 +2375,7 @@ as a `with` block over a JSON literal. Nothing is written to the database.
 each connection: its name and description, its URL (no password), the
 datasets that read from it, and its last change. The **+** and the pencil open
 one dialog, with the fields or the same as YAML (`name`, `description`, `url`,
-`password_env`). The plug tests the connection (`select 1`): a check, or the
+`password_env`, `zone`). The plug tests the connection (`select 1`): a check, or the
 database's error. A rename changes the `source:` of each dataset that reads
 from it (a new mapping version). A connection that a dataset reads from cannot
 be removed (409, the datasets listed). Routes: `/connections/new`,
@@ -2281,7 +2427,9 @@ columns:
   formula that reads it back as its type (`column_map.typed_formula`): numbers
   `to_number()`, yes / no `to_bool()`, dates `str2dt(…, YYYY-MM-DD)`, times
   `str2dt(…, YYYY-MM-DD HH:mm:ss)` (with `Z` when the time has a zone), lists
-  `to_list()`.
+  `to_list()`. A date, or a time with no zone, is in the connection's
+  **`zone`** (below): `str2dt(day, YYYY-MM-DD[Europe/Kyiv])`. Change the
+  formula to change the zone of a column that exists.
 - **Errors come from the database.** Fireflyer does not check SQL. It shows the
   first line of the database's error, and the line of the query when the
   driver gives it (`(line 2)`). A failed refresh keeps the data and shows the

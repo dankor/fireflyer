@@ -1,5 +1,5 @@
-{#- One layout list. A switch shows its first tab: `to_html()` has no server,
-    so its tabs do nothing. -#}
+{#- One layout list. A switch holds every tab; a radio per tab shows one
+    (CSS, `switch_css`), so its tabs work with no server. -#}
 {%- macro render_items(items) -%}
   {%- for item in items %}
   {%- if item.kind == 'header' %}
@@ -8,15 +8,22 @@
   <hr class="fireflyer-dashboard-separator">
   {%- elif item.kind == 'switch' %}
   <div class="fireflyer-switch" data-switch="{{ item.index }}">
+    {%- for t in item.tabs %}
+    <input type="radio" class="fireflyer-switch-radio" id="ff-switch-{{ item.index }}-{{ t.index }}" name="ff-switch-{{ item.index }}" data-tab="{{ t.index }}" aria-label="{{ t.name }}"{% if t.open %} checked{% endif %}>
+    {%- endfor %}
     <div class="fireflyer-switch-bar">
       <div class="fireflyer-switch-tabs" role="tablist">
         {%- for t in item.tabs %}
-        <button type="button" role="tab" class="fireflyer-switch-tab{% if t.open %} is-active{% endif %}{% if t.flagged %} is-flagged{% endif %}">{{ t.name }}</button>
+        <label for="ff-switch-{{ item.index }}-{{ t.index }}" role="tab" class="fireflyer-switch-tab{% if t.flagged %} is-flagged{% endif %}" data-switch-tab="{{ t.index }}">{{ t.name }}</label>
         {%- endfor %}
       </div>
     </div>
     <div class="fireflyer-switch-body">
-      {{- render_items(item["items"]) }}
+      {%- for t in item.tabs %}
+      <div class="fireflyer-switch-pane" data-tab="{{ t.index }}" role="tabpanel">
+        {{- render_items(t["items"]) }}
+      </div>
+      {%- endfor %}
     </div>
   </div>
   {%- elif item.kind == 'row' %}
@@ -31,7 +38,7 @@
   {%- endif %}
   {%- endfor %}
 {%- endmacro -%}
-<style>{{ css|safe }}</style>
+<style>{{ css|safe }}{{ switch_css|safe }}</style>
 {#- hx-history="false": the filters write the page URL (HX-Replace-Url), and
     htmx would first snapshot the whole page into localStorage — this
     dashboard's YAML, inline data and all. This opts out; the URL still updates. -#}
@@ -61,4 +68,3 @@
   {%- endif %}
   {{- render_items(items) }}
 </div>
-<script>{{ js|safe }}</script>

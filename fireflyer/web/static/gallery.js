@@ -167,7 +167,7 @@ function openConnection(btn){
   var edit = !!btn;
   f.action = edit ? '/connections/' + encodeURIComponent(btn.dataset.name) + '/edit' : '/connections/new';
   document.getElementById('conn-title').textContent = edit ? 'Edit connection' : 'New connection';
-  ['name', 'description', 'url'].forEach(function(k){ f.elements[k].value = edit ? (btn.dataset[k] || '') : ''; });
+  ['name', 'description', 'url', 'zone'].forEach(function(k){ f.elements[k].value = edit ? (btn.dataset[k] || '') : ''; });
   connPassword(f, edit ? (btn.dataset.passwordEnv || '') : '');
   connMode(f, 'form');
   d.showModal(); f.elements.name.focus();
@@ -187,11 +187,12 @@ function connScalar(v){ return /^[\w.\/:@?=&%+-]*$/.test(v) && !/^(true|false|nu
 function connYaml(f){
   var out = ['name', 'description', 'url'].map(function(k){ return k + ': ' + connScalar(f.elements[k].value); });
   if (f.elements.password_env.value) out.push('password_env: ' + f.elements.password_env.value);
+  if (f.elements.zone.value) out.push('zone: ' + connScalar(f.elements.zone.value));
   return out.join('\n') + '\n';
 }
 function connFields(f, text){
   text.split('\n').forEach(function(line){
-    var m = /^(name|description|url|password_env):\s*(.*)$/.exec(line);
+    var m = /^(name|description|url|password_env|zone):\s*(.*)$/.exec(line);
     if (!m) return;
     var v = m[2].trim();
     try { if (/^["']/.test(v)) v = JSON.parse(v.replace(/^'(.*)'$/, '"$1"')); } catch (e) {}

@@ -5,7 +5,7 @@ from urllib.parse import quote_plus
 
 import pytest
 
-# Timezone data from the `tzdata` package (the `test` extra), never the
+# Timezone data from the `tzdata` package (a dependency), never the
 # machine's files: Polars computes datetimes with its own data, but hands them
 # to Python with a `ZoneInfo` — and a machine whose UTC file is wrong shifts
 # them (`14:14:03+03:00` for `14:14:03` UTC). The same result on every machine.

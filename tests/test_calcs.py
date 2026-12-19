@@ -186,10 +186,10 @@ def test_parse_block_rejects_non_mapping():
 @pytest.mark.parametrize(
     "pattern, raw, expected",
     [
-        ("YYYYMMDD", "20240115", "2024-01-15"),
-        ("YYYY-MM-DD", "2024-01-15", "2024-01-15"),
-        ("DD/MM/YYYY", "15/01/2024", "2024-01-15"),
-        ("YY-MM-DD", "24-01-15", "2024-01-15"),
+        ("YYYYMMDD", "20240115", "2024-01-15 00:00:00+00:00"),
+        ("YYYY-MM-DD", "2024-01-15", "2024-01-15 00:00:00+00:00"),
+        ("DD/MM/YYYY", "15/01/2024", "2024-01-15 00:00:00+00:00"),
+        ("YY-MM-DD", "24-01-15", "2024-01-15 00:00:00+00:00"),
     ],
 )
 def test_str2dt_parses_pattern(pattern, raw, expected):
@@ -202,16 +202,51 @@ def test_str2dt_on_integer_column():
     """A `YYYYMMDD` column stored as an integer parses too (cast to text first)."""
     df = pl.DataFrame({"d": [20240115]})
     expr, _ = M.compile_formula("str2dt(d, YYYYMMDD)", pl.col)
-    assert str(df.select(expr.alias("out"))["out"][0]) == "2024-01-15"
+    assert str(df.select(expr.alias("out"))["out"][0]) == "2024-01-15 00:00:00+00:00"
 
 
-def test_str2dt_with_time_yields_datetime():
-    """A pattern with HH/mm/ss keeps the time — the result is a Datetime."""
+def test_str2dt_yields_an_instant_in_utc():
+    """One type: a date and a time, in UTC — a date alone is 00:00."""
     df = pl.DataFrame({"t": ["2024-01-15 10:30:05"]})
     expr, _ = M.compile_formula("str2dt(t, YYYY-MM-DD HH:mm:ss)", pl.col)
     out = df.select(expr.alias("out"))["out"]
-    assert out.dtype == pl.Datetime
-    assert str(out[0]) == "2024-01-15 10:30:05"
+    assert out.dtype == pl.Datetime("us", "UTC")
+    assert str(out[0]) == "2024-01-15 10:30:05+00:00"
+
+
+def test_str2dt_takes_the_zone_of_the_text():
+    """Text with no offset is UTC unless the pattern names its zone, in
+    brackets (RFC 9557). A time the clocks skip moves on by the gap; one
+    they pass twice takes the earlier."""
+    df = pl.DataFrame({"t": ["2026-12-10 09:00", "2027-03-28 03:30", "2026-10-25 03:30"]})
+    expr, _ = M.compile_formula("str2dt(t, YYYY-MM-DD HH:mm[Europe/Kyiv])", pl.col)
+    out = df.select(expr.alias("out"))["out"].to_list()
+    assert [str(v) for v in out] == [
+        "2026-12-10 07:00:00+00:00", "2027-03-28 01:30:00+00:00", "2026-10-25 00:30:00+00:00",
+    ]
+    with pytest.raises(M.CalcError, match="takes no zone"):
+        M.compile_formula("str2dt(t, YYYY-MM-DD HH:mmZ[Europe/Kyiv])", pl.col)
+    # The third argument of 0.38.0's first form: the message gives the new one.
+    with pytest.raises(M.CalcError, match=r"in brackets after the pattern: YYYY-MM-DD HH:mm\[Europe/Kyiv\]"):
+        M.compile_formula("str2dt(t, YYYY-MM-DD HH:mm, Europe/Kyiv)", pl.col)
+    with pytest.raises(M.CalcError, match="not a time zone"):
+        M.compile_formula("str2dt(t, YYYY-MM-DD[Mars/Base])", pl.col)
+
+
+def test_str2dt_reads_a_relative_cell():
+    """Inline data that stays recent: `day-3d` is read on every render, in the
+    zone of the call."""
+    import datetime
+
+    from fireflyer import when
+
+    df = pl.DataFrame({"d": ["day-3d", "2026-06-01", "now-2h", "nope"]})
+    with when.viewing("UTC", datetime.datetime(2026, 6, 17, 9, 30, tzinfo=datetime.timezone.utc)):
+        expr, _ = M.compile_formula("str2dt(d, YYYY-MM-DD[Europe/Kyiv])", pl.col)
+        out = df.select(expr.alias("out"))["out"].to_list()
+    assert [str(v) if v else v for v in out] == [
+        "2026-06-13 21:00:00+00:00", "2026-05-31 21:00:00+00:00", "2026-06-17 07:30:00+00:00", None,
+    ]
 
 
 def test_str2dt_parses_a_utc_offset():
@@ -307,8 +342,8 @@ def test_column_calc_attaches_to_scan(lf):
     })
     assert cs.get("order_day").is_column
     out = cs.aggregate(cs.attach(lf), ["order_day"], "revenue").sort("order_day")
-    assert out["order_day"].dtype == pl.Date
-    assert [str(d) for d in out["order_day"].to_list()] == [
+    assert out["order_day"].dtype == pl.Datetime("us", "UTC")
+    assert [str(d)[:10] for d in out["order_day"].to_list()] == [
         "2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04",
     ]
 

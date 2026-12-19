@@ -5,6 +5,8 @@
 #  bar's chips (code mode) jump to each section.
 #
 #    name / description   the title, and the line under it
+#    zone                 the time zone of the dates
+#    filters              the default filters
 #    calcs                named values and dimensions, per dataset
 #    charts               what to draw
 #    layout               where to draw it: rows, tabs, switches, headers, spans
@@ -13,6 +15,20 @@
 
 name: Orders overview
 description: Orders, revenue and where they come from - a tour of every chart type.
+
+# The business time zone: every viewer sees the days of Kyiv, where the shop
+# is. A link with `z=` in it shows another zone. Without this key, each
+# viewer sees the zone of their browser.
+zone: Europe/Kyiv
+
+# ---- DEFAULT FILTERS --------------------------------------------------------
+# What a link with no filters opens with, on every chart with the column. A
+# viewer changes or removes them in a chart's filter panel (the badge); in
+# edit mode, the filters you add there are written here. A date range can be
+# relative: it moves with the clock.
+filters:
+  - {column: status, op: ni, values: [cancelled]}
+  - {column: order_day, op: between, values: [month-1m, now]}   # from the 1st of last month
 
 # ---- CALCS -----------------------------------------------------------------
 # Keyed by DATASET, then by calc key. A chart names a calc instead of carrying
@@ -32,10 +48,11 @@ calcs:
       name: Order status
       description: How far the order got - paid, shipped, refunded...
       formula: status
-    # str2dt() makes text a real date: a time axis, with a grain picker.
+    # str2dt() makes text a real date: a time axis, with a grain picker. The
+    # zone in brackets is the zone of the text (no zone: UTC).
     order_day:
       name: Order day
-      formula: str2dt(day, YYYY-MM-DD)
+      formula: str2dt(day, YYYY-MM-DD[Europe/Kyiv])
     # to_list() makes text a list - `promo;repeat` - filtered on what it holds.
     tags:
       name: Tags
@@ -83,8 +100,9 @@ calcs:
 #   filters - BUILT-IN filters, part of the chart: always on, never removable
 #     {column: c, op: in,      values: [a, b]}    one of
 #     {column: c, op: ni,      values: [a, b]}    none of
-#     {column: c, op: between, values: [lo, hi]}  dates: lo <= v < hi
-#                                                 numbers: lo <= v <= hi
+#     {column: c, op: between, values: [lo, hi]}  lo <= v <= hi, both in
+#   A date has a time and an offset - '2026-05-01 00:00+02:00' - or is
+#   relative to now: [day-6d, now] is the last 7 days, today in.
 # Click a slice, bar or row to crossfilter the rest; the badge counts filters.
 charts:
   # NUMBER - one figure in its calc's format; hover for the exact value.
@@ -102,12 +120,14 @@ charts:
     title: Refunded orders
     calc: order_count
     filters: [{column: status, op: in, values: [refunded]}]
-  may_revenue:
+  # Relative to now: from the 1st of last month to the last minute before
+  # this month. Fixed dates have a time and an offset: '2026-05-01 00:00+02:00'.
+  last_month_revenue:
     type: number
     dataset: orders
-    title: Revenue in May
+    title: Revenue last month
     calc: revenue
-    filters: [{column: day, op: between, values: ['2026-05-01', '2026-06-01']}]
+    filters: [{column: order_day, op: between, values: [month-1m, month-1min]}]
   paid_share: {type: number, dataset: orders, title: Paid share, calc: paid_rate}
 
   # BAR - `x` groups, `y` (optional) stacks. A date `x` picks its own grain.
@@ -142,16 +162,16 @@ charts:
     title: Revenue by status
     column: status
     calc: revenue
-  # `ni` drops cancelled orders; `total: false` empties the centre. Eight
+  # `ni` drops refunded orders; `total: false` empties the centre. Eight
   # channels outgrow the legend, so it pages.
   channel_pie:
     type: pie
     dataset: orders
-    title: Orders by channel, not cancelled
+    title: Orders by channel, not refunded
     column: channel
     calc: order_count
     total: false
-    filters: [{column: status, op: ni, values: [cancelled]}]
+    filters: [{column: status, op: ni, values: [refunded]}]
 
   # MAP - a hex heatmap of lat/lng points; `grid_size` sets the hex size (and
   # `zoom` would pin the tile zoom, which otherwise fits the data).
@@ -206,7 +226,7 @@ layout:
     - "How the business is doing"
     - ["@20", "total_orders", "paid_kpi", "avg_order", "refunds"]
     - ["@40", "by_day:65", "status_pie:35"]
-    - ["@18", "may_revenue", "paid_share", "status_pie"]
+    - ["@18", "last_month_revenue", "paid_share", "status_pie"]
     - "-"
     - "Where the orders are"
     - ["@80", "density"]
@@ -244,126 +264,128 @@ datasets:
     2026-06-14,referral,455
     2026-06-14,marketplace,840
   orders:
-    description: One row per order, April to June 2026 - invented for the demo.
+    # `day-69d` is 69 days before today: relative dates keep the data recent
+    # (str2dt() reads them), so 'last month' always has orders.
+    description: One row per order, the last ten weeks - invented for the demo.
     csv: |
       id,day,status,channel,segment,qty,unit_price,amount,lat,lng,gift,tags
-      1,2026-04-06,pending,wholesale,enterprise,2,31.69,63.38,50.514622,30.47396,true,first order
-      2,2026-04-06,shipped,partner,business,4,69.25,277.0,50.424105,30.497742,false,repeat;bulk
-      3,2026-04-06,paid,mobile app,,1,22.62,22.62,50.436325,30.503082,true,promo;repeat
-      4,2026-04-07,shipped,partner,consumer,3,66.54,199.62,50.511851,30.561561,true,
-      5,2026-04-08,shipped,wholesale,consumer,2,62.78,125.56,50.469298,30.555402,false,promo;first order
-      6,2026-04-08,paid,partner,,1,8.88,8.88,50.412343,30.636681,true,
-      7,2026-04-09,cancelled,referral,enterprise,4,72.38,289.52,50.414505,30.450244,true,repeat;bulk
-      8,2026-04-09,pending,wholesale,business,1,27.63,27.63,50.426878,30.492299,true,
-      9,2026-04-09,refunded,partner,business,2,20.75,41.5,50.47905,30.466574,false,repeat
-      10,2026-04-10,paid,web,,1,79.36,79.36,50.410702,30.364388,false,promo;repeat
-      11,2026-04-11,refunded,mobile app,business,1,79.67,79.67,50.435517,30.557719,false,first order
-      12,2026-04-11,paid,mobile app,business,1,77.28,77.28,50.468706,30.536808,false,promo;first order
-      13,2026-04-11,shipped,retail,consumer,3,25.94,77.82,50.438043,30.509055,false,first order
-      14,2026-04-11,shipped,partner,consumer,3,56.85,170.55,50.442767,30.498301,true,promo
-      15,2026-04-12,pending,partner,,3,87.06,261.18,50.493714,30.57738,false,repeat
-      16,2026-04-12,shipped,wholesale,consumer,3,51.63,154.89,50.527239,30.655275,false,promo;first order
-      17,2026-04-13,cancelled,marketplace,consumer,1,35.4,35.4,50.488861,30.614526,false,first order
-      18,2026-04-14,paid,referral,business,1,17.89,17.89,50.442627,30.506183,false,first order
-      19,2026-04-15,paid,retail,consumer,3,52.09,156.27,50.404261,30.528246,false,repeat
-      20,2026-04-16,shipped,partner,enterprise,4,27.18,108.72,50.403286,30.568775,false,bulk
-      21,2026-04-17,paid,partner,consumer,2,86.94,173.88,50.497505,30.504119,true,promo;first order
-      22,2026-04-17,shipped,phone,consumer,1,66.48,66.48,50.424385,30.518512,true,repeat
-      23,2026-04-18,shipped,mobile app,business,4,20.64,82.56,50.456815,30.47264,false,repeat;bulk
-      24,2026-04-18,refunded,mobile app,consumer,5,13.21,66.05,50.461677,30.474148,false,repeat;bulk
-      25,2026-04-20,pending,retail,consumer,3,87.15,261.45,50.457448,30.51422,false,
-      26,2026-04-23,pending,mobile app,enterprise,5,15.22,76.1,50.492648,30.574639,false,promo;repeat;bulk
-      27,2026-04-24,shipped,wholesale,,3,59.19,177.57,50.455281,30.413182,false,repeat
-      28,2026-04-25,refunded,web,business,1,83.22,83.22,50.455084,30.548336,false,promo;first order
-      29,2026-04-25,pending,phone,business,3,67.86,203.58,50.453793,30.533732,false,promo;repeat
-      30,2026-04-25,paid,retail,business,4,23.69,94.76,50.529539,30.569363,false,first order;bulk
-      31,2026-04-25,paid,mobile app,business,1,17.47,17.47,50.474079,30.564899,false,first order
-      32,2026-04-25,refunded,phone,consumer,5,76.08,380.4,50.374242,30.446518,false,repeat;bulk
-      33,2026-04-26,paid,mobile app,enterprise,1,9.64,9.64,50.477878,30.5663,true,promo;repeat
-      34,2026-04-27,shipped,marketplace,enterprise,4,69.48,277.92,50.34116,30.50405,true,promo;repeat;bulk
-      35,2026-04-27,shipped,web,consumer,1,16.75,16.75,50.443166,30.57788,false,promo;repeat
-      36,2026-04-27,cancelled,referral,,5,88.61,443.05,50.515363,30.497129,false,promo;bulk
-      37,2026-04-28,paid,wholesale,enterprise,2,54.97,109.94,50.417481,30.72118,false,promo;repeat
-      38,2026-04-29,paid,marketplace,consumer,3,17.35,52.05,50.501154,30.531599,false,promo
-      39,2026-04-29,shipped,web,,4,20.43,81.72,50.494053,30.487521,true,repeat;bulk
-      40,2026-04-29,refunded,mobile app,enterprise,2,81.29,162.58,50.358787,30.457863,true,first order
-      41,2026-04-30,shipped,mobile app,business,2,87.49,174.98,50.469282,30.424195,false,promo
-      42,2026-04-30,pending,retail,enterprise,5,23.14,115.7,50.435124,30.655469,false,promo;repeat;bulk
-      43,2026-05-02,paid,wholesale,consumer,2,89.02,178.04,50.481987,30.512355,false,
-      44,2026-05-02,pending,wholesale,,1,71.25,71.25,50.422678,30.576613,false,promo;repeat
-      45,2026-05-02,paid,referral,business,1,13.22,13.22,50.457052,30.600079,false,repeat
-      46,2026-05-03,shipped,phone,enterprise,5,43.64,218.2,50.472243,30.498255,false,bulk
-      47,2026-05-04,paid,partner,,2,22.94,45.88,50.453988,30.479782,false,
-      48,2026-05-04,pending,partner,enterprise,4,52.66,210.64,50.482693,30.639391,true,promo;repeat;bulk
-      49,2026-05-04,shipped,referral,business,5,74.91,374.55,50.392719,30.425561,false,promo;repeat;bulk
-      50,2026-05-04,refunded,partner,enterprise,1,84.45,84.45,50.495401,30.503456,false,first order
-      51,2026-05-05,refunded,wholesale,,3,6.23,18.69,50.444037,30.551654,false,repeat
-      52,2026-05-05,paid,retail,business,1,72.98,72.98,50.395371,30.531942,false,promo;first order
-      53,2026-05-05,pending,marketplace,consumer,1,27.9,27.9,50.517658,30.432512,false,first order
-      54,2026-05-05,pending,partner,business,5,61.3,306.5,50.40261,30.443559,false,promo;first order;bulk
-      55,2026-05-06,paid,mobile app,business,1,12.19,12.19,50.472602,30.521657,false,repeat
-      56,2026-05-07,cancelled,marketplace,enterprise,1,66.13,66.13,50.429836,30.454864,false,
-      57,2026-05-09,shipped,phone,business,2,60.66,121.32,50.419476,30.497705,false,first order
-      58,2026-05-09,pending,wholesale,consumer,1,86.36,86.36,50.490263,30.647008,false,promo;repeat
-      59,2026-05-09,paid,referral,consumer,2,84.54,169.08,50.445935,30.621777,false,first order
-      60,2026-05-09,paid,web,enterprise,1,78.12,78.12,50.482445,30.342715,true,first order
-      61,2026-05-11,cancelled,mobile app,business,5,60.49,302.45,50.481262,30.595727,false,promo;bulk
-      62,2026-05-11,shipped,marketplace,enterprise,1,47.38,47.38,50.479405,30.495547,false,
-      63,2026-05-11,pending,retail,business,3,20.93,62.79,50.435088,30.594094,false,
-      64,2026-05-13,shipped,phone,business,1,53.61,53.61,50.407522,30.521978,false,promo;repeat
-      65,2026-05-13,paid,web,enterprise,4,33.39,133.56,50.562065,30.489311,false,promo;repeat;bulk
-      66,2026-05-13,paid,wholesale,business,4,26.52,106.08,50.514435,30.520154,false,first order;bulk
-      67,2026-05-13,shipped,phone,consumer,2,30.27,60.54,50.422659,30.590034,false,
-      68,2026-05-14,shipped,partner,enterprise,3,7.52,22.56,50.356795,30.582245,false,repeat
-      69,2026-05-14,pending,mobile app,consumer,2,71.8,143.6,50.453368,30.608357,true,promo;first order
-      70,2026-05-15,refunded,phone,enterprise,2,84.99,169.98,50.462959,30.705777,false,first order
-      71,2026-05-15,cancelled,phone,business,1,89.22,89.22,50.358975,30.51476,true,first order
-      72,2026-05-15,shipped,referral,business,2,75.45,150.9,50.480311,30.458413,false,repeat
-      73,2026-05-15,pending,mobile app,business,1,84.46,84.46,50.404028,30.573867,false,first order
-      74,2026-05-16,paid,wholesale,consumer,3,37.08,111.24,50.382297,30.50985,false,first order
-      75,2026-05-17,paid,wholesale,consumer,1,13.2,13.2,50.33684,30.610687,false,first order
-      76,2026-05-17,shipped,marketplace,,2,19.62,39.24,50.469336,30.520496,false,first order
-      77,2026-05-18,shipped,mobile app,consumer,2,64.53,129.06,50.421872,30.526292,false,promo;first order
-      78,2026-05-18,paid,web,business,2,33.25,66.5,50.460045,30.554011,true,promo;repeat
-      79,2026-05-18,shipped,phone,business,2,31.24,62.48,50.417152,30.518017,false,promo;first order
-      80,2026-05-20,shipped,phone,business,2,60.22,120.44,50.425571,30.520492,false,first order
-      81,2026-05-22,paid,retail,business,1,35.84,35.84,50.428034,30.572555,false,promo
-      82,2026-05-22,cancelled,retail,consumer,5,29.0,145.0,50.468267,30.526529,false,promo;bulk
-      83,2026-05-23,refunded,marketplace,business,1,18.6,18.6,50.418496,30.536452,false,
-      84,2026-05-24,shipped,web,business,3,88.19,264.57,50.438205,30.51865,false,promo;first order
-      85,2026-05-24,refunded,marketplace,business,2,75.6,151.2,50.500859,30.552371,true,promo;first order
-      86,2026-05-24,shipped,referral,business,1,71.87,71.87,50.490302,30.589213,false,repeat
-      87,2026-05-24,shipped,web,consumer,2,38.52,77.04,50.51845,30.480088,false,repeat
-      88,2026-05-25,paid,phone,business,1,6.07,6.07,50.501988,30.480386,true,
-      89,2026-05-27,shipped,wholesale,enterprise,2,80.62,161.24,50.471501,30.492252,false,promo;first order
-      90,2026-05-27,refunded,partner,enterprise,2,61.04,122.08,50.45366,30.560615,false,promo;first order
-      91,2026-05-28,shipped,mobile app,business,1,35.55,35.55,50.431164,30.633676,false,promo;first order
-      92,2026-05-30,paid,marketplace,business,1,11.4,11.4,50.432564,30.559327,false,repeat
-      93,2026-05-30,shipped,referral,business,1,66.36,66.36,50.523788,30.451367,false,first order
-      94,2026-05-31,paid,referral,,1,48.96,48.96,50.448173,30.447391,true,first order
-      95,2026-06-01,shipped,web,business,1,60.43,60.43,50.473805,30.531194,false,repeat
-      96,2026-06-01,refunded,marketplace,,1,23.76,23.76,50.47105,30.423138,false,repeat
-      97,2026-06-02,pending,mobile app,consumer,1,69.0,69.0,50.456113,30.512493,true,promo;repeat
-      98,2026-06-02,paid,wholesale,enterprise,3,50.71,152.13,50.405561,30.507132,false,promo;repeat
-      99,2026-06-03,refunded,mobile app,consumer,1,69.15,69.15,50.406048,30.495127,false,promo;repeat
-      100,2026-06-03,shipped,referral,,3,63.12,189.36,50.512429,30.563916,false,promo;repeat
-      101,2026-06-03,refunded,retail,consumer,3,72.96,218.88,50.456787,30.534148,false,first order
-      102,2026-06-03,refunded,retail,,2,61.72,123.44,50.50917,30.513061,false,promo
-      103,2026-06-04,shipped,phone,business,3,66.45,199.35,50.483585,30.563888,false,
-      104,2026-06-04,refunded,web,business,1,46.87,46.87,50.369797,30.623822,false,first order
-      105,2026-06-04,shipped,marketplace,,1,52.72,52.72,50.395165,30.5573,false,first order
-      106,2026-06-05,pending,partner,business,1,26.86,26.86,50.459272,30.523891,true,repeat
-      107,2026-06-05,refunded,partner,consumer,4,19.42,77.68,50.453124,30.516923,true,repeat;bulk
-      108,2026-06-05,cancelled,phone,,1,17.25,17.25,50.487567,30.503846,false,
-      109,2026-06-07,shipped,referral,enterprise,3,27.83,83.49,50.449004,30.507966,false,promo;repeat
-      110,2026-06-07,shipped,mobile app,,1,66.8,66.8,50.419049,30.401447,false,promo;repeat
-      111,2026-06-08,pending,mobile app,consumer,1,13.75,13.75,50.413747,30.516756,false,repeat
-      112,2026-06-08,paid,referral,business,5,36.98,184.9,50.497008,30.580199,false,repeat;bulk
-      113,2026-06-10,paid,mobile app,,5,39.37,196.85,50.418761,30.470602,false,repeat;bulk
-      114,2026-06-11,shipped,marketplace,enterprise,1,34.17,34.17,50.391045,30.438169,false,promo;repeat
-      115,2026-06-11,pending,referral,consumer,2,21.18,42.36,50.399066,30.52526,false,promo;repeat
-      116,2026-06-13,shipped,partner,enterprise,1,32.49,32.49,50.432476,30.502238,false,first order
-      117,2026-06-13,shipped,phone,business,1,40.33,40.33,50.41336,30.580718,false,
-      118,2026-06-13,pending,referral,enterprise,1,66.2,66.2,50.441513,30.461491,true,
-      119,2026-06-14,paid,mobile app,consumer,1,52.35,52.35,50.378372,30.53615,false,repeat
-      120,2026-06-14,pending,marketplace,consumer,5,27.05,135.25,50.548595,30.500813,false,first order;bulk
+      1,day-69d,pending,wholesale,enterprise,2,31.69,63.38,50.514622,30.47396,true,first order
+      2,day-69d,shipped,partner,business,4,69.25,277.0,50.424105,30.497742,false,repeat;bulk
+      3,day-69d,paid,mobile app,,1,22.62,22.62,50.436325,30.503082,true,promo;repeat
+      4,day-68d,shipped,partner,consumer,3,66.54,199.62,50.511851,30.561561,true,
+      5,day-67d,shipped,wholesale,consumer,2,62.78,125.56,50.469298,30.555402,false,promo;first order
+      6,day-67d,paid,partner,,1,8.88,8.88,50.412343,30.636681,true,
+      7,day-66d,cancelled,referral,enterprise,4,72.38,289.52,50.414505,30.450244,true,repeat;bulk
+      8,day-66d,pending,wholesale,business,1,27.63,27.63,50.426878,30.492299,true,
+      9,day-66d,refunded,partner,business,2,20.75,41.5,50.47905,30.466574,false,repeat
+      10,day-65d,paid,web,,1,79.36,79.36,50.410702,30.364388,false,promo;repeat
+      11,day-64d,refunded,mobile app,business,1,79.67,79.67,50.435517,30.557719,false,first order
+      12,day-64d,paid,mobile app,business,1,77.28,77.28,50.468706,30.536808,false,promo;first order
+      13,day-64d,shipped,retail,consumer,3,25.94,77.82,50.438043,30.509055,false,first order
+      14,day-64d,shipped,partner,consumer,3,56.85,170.55,50.442767,30.498301,true,promo
+      15,day-63d,pending,partner,,3,87.06,261.18,50.493714,30.57738,false,repeat
+      16,day-63d,shipped,wholesale,consumer,3,51.63,154.89,50.527239,30.655275,false,promo;first order
+      17,day-62d,cancelled,marketplace,consumer,1,35.4,35.4,50.488861,30.614526,false,first order
+      18,day-61d,paid,referral,business,1,17.89,17.89,50.442627,30.506183,false,first order
+      19,day-60d,paid,retail,consumer,3,52.09,156.27,50.404261,30.528246,false,repeat
+      20,day-59d,shipped,partner,enterprise,4,27.18,108.72,50.403286,30.568775,false,bulk
+      21,day-58d,paid,partner,consumer,2,86.94,173.88,50.497505,30.504119,true,promo;first order
+      22,day-58d,shipped,phone,consumer,1,66.48,66.48,50.424385,30.518512,true,repeat
+      23,day-57d,shipped,mobile app,business,4,20.64,82.56,50.456815,30.47264,false,repeat;bulk
+      24,day-57d,refunded,mobile app,consumer,5,13.21,66.05,50.461677,30.474148,false,repeat;bulk
+      25,day-55d,pending,retail,consumer,3,87.15,261.45,50.457448,30.51422,false,
+      26,day-52d,pending,mobile app,enterprise,5,15.22,76.1,50.492648,30.574639,false,promo;repeat;bulk
+      27,day-51d,shipped,wholesale,,3,59.19,177.57,50.455281,30.413182,false,repeat
+      28,day-50d,refunded,web,business,1,83.22,83.22,50.455084,30.548336,false,promo;first order
+      29,day-50d,pending,phone,business,3,67.86,203.58,50.453793,30.533732,false,promo;repeat
+      30,day-50d,paid,retail,business,4,23.69,94.76,50.529539,30.569363,false,first order;bulk
+      31,day-50d,paid,mobile app,business,1,17.47,17.47,50.474079,30.564899,false,first order
+      32,day-50d,refunded,phone,consumer,5,76.08,380.4,50.374242,30.446518,false,repeat;bulk
+      33,day-49d,paid,mobile app,enterprise,1,9.64,9.64,50.477878,30.5663,true,promo;repeat
+      34,day-48d,shipped,marketplace,enterprise,4,69.48,277.92,50.34116,30.50405,true,promo;repeat;bulk
+      35,day-48d,shipped,web,consumer,1,16.75,16.75,50.443166,30.57788,false,promo;repeat
+      36,day-48d,cancelled,referral,,5,88.61,443.05,50.515363,30.497129,false,promo;bulk
+      37,day-47d,paid,wholesale,enterprise,2,54.97,109.94,50.417481,30.72118,false,promo;repeat
+      38,day-46d,paid,marketplace,consumer,3,17.35,52.05,50.501154,30.531599,false,promo
+      39,day-46d,shipped,web,,4,20.43,81.72,50.494053,30.487521,true,repeat;bulk
+      40,day-46d,refunded,mobile app,enterprise,2,81.29,162.58,50.358787,30.457863,true,first order
+      41,day-45d,shipped,mobile app,business,2,87.49,174.98,50.469282,30.424195,false,promo
+      42,day-45d,pending,retail,enterprise,5,23.14,115.7,50.435124,30.655469,false,promo;repeat;bulk
+      43,day-43d,paid,wholesale,consumer,2,89.02,178.04,50.481987,30.512355,false,
+      44,day-43d,pending,wholesale,,1,71.25,71.25,50.422678,30.576613,false,promo;repeat
+      45,day-43d,paid,referral,business,1,13.22,13.22,50.457052,30.600079,false,repeat
+      46,day-42d,shipped,phone,enterprise,5,43.64,218.2,50.472243,30.498255,false,bulk
+      47,day-41d,paid,partner,,2,22.94,45.88,50.453988,30.479782,false,
+      48,day-41d,pending,partner,enterprise,4,52.66,210.64,50.482693,30.639391,true,promo;repeat;bulk
+      49,day-41d,shipped,referral,business,5,74.91,374.55,50.392719,30.425561,false,promo;repeat;bulk
+      50,day-41d,refunded,partner,enterprise,1,84.45,84.45,50.495401,30.503456,false,first order
+      51,day-40d,refunded,wholesale,,3,6.23,18.69,50.444037,30.551654,false,repeat
+      52,day-40d,paid,retail,business,1,72.98,72.98,50.395371,30.531942,false,promo;first order
+      53,day-40d,pending,marketplace,consumer,1,27.9,27.9,50.517658,30.432512,false,first order
+      54,day-40d,pending,partner,business,5,61.3,306.5,50.40261,30.443559,false,promo;first order;bulk
+      55,day-39d,paid,mobile app,business,1,12.19,12.19,50.472602,30.521657,false,repeat
+      56,day-38d,cancelled,marketplace,enterprise,1,66.13,66.13,50.429836,30.454864,false,
+      57,day-36d,shipped,phone,business,2,60.66,121.32,50.419476,30.497705,false,first order
+      58,day-36d,pending,wholesale,consumer,1,86.36,86.36,50.490263,30.647008,false,promo;repeat
+      59,day-36d,paid,referral,consumer,2,84.54,169.08,50.445935,30.621777,false,first order
+      60,day-36d,paid,web,enterprise,1,78.12,78.12,50.482445,30.342715,true,first order
+      61,day-34d,cancelled,mobile app,business,5,60.49,302.45,50.481262,30.595727,false,promo;bulk
+      62,day-34d,shipped,marketplace,enterprise,1,47.38,47.38,50.479405,30.495547,false,
+      63,day-34d,pending,retail,business,3,20.93,62.79,50.435088,30.594094,false,
+      64,day-32d,shipped,phone,business,1,53.61,53.61,50.407522,30.521978,false,promo;repeat
+      65,day-32d,paid,web,enterprise,4,33.39,133.56,50.562065,30.489311,false,promo;repeat;bulk
+      66,day-32d,paid,wholesale,business,4,26.52,106.08,50.514435,30.520154,false,first order;bulk
+      67,day-32d,shipped,phone,consumer,2,30.27,60.54,50.422659,30.590034,false,
+      68,day-31d,shipped,partner,enterprise,3,7.52,22.56,50.356795,30.582245,false,repeat
+      69,day-31d,pending,mobile app,consumer,2,71.8,143.6,50.453368,30.608357,true,promo;first order
+      70,day-30d,refunded,phone,enterprise,2,84.99,169.98,50.462959,30.705777,false,first order
+      71,day-30d,cancelled,phone,business,1,89.22,89.22,50.358975,30.51476,true,first order
+      72,day-30d,shipped,referral,business,2,75.45,150.9,50.480311,30.458413,false,repeat
+      73,day-30d,pending,mobile app,business,1,84.46,84.46,50.404028,30.573867,false,first order
+      74,day-29d,paid,wholesale,consumer,3,37.08,111.24,50.382297,30.50985,false,first order
+      75,day-28d,paid,wholesale,consumer,1,13.2,13.2,50.33684,30.610687,false,first order
+      76,day-28d,shipped,marketplace,,2,19.62,39.24,50.469336,30.520496,false,first order
+      77,day-27d,shipped,mobile app,consumer,2,64.53,129.06,50.421872,30.526292,false,promo;first order
+      78,day-27d,paid,web,business,2,33.25,66.5,50.460045,30.554011,true,promo;repeat
+      79,day-27d,shipped,phone,business,2,31.24,62.48,50.417152,30.518017,false,promo;first order
+      80,day-25d,shipped,phone,business,2,60.22,120.44,50.425571,30.520492,false,first order
+      81,day-23d,paid,retail,business,1,35.84,35.84,50.428034,30.572555,false,promo
+      82,day-23d,cancelled,retail,consumer,5,29.0,145.0,50.468267,30.526529,false,promo;bulk
+      83,day-22d,refunded,marketplace,business,1,18.6,18.6,50.418496,30.536452,false,
+      84,day-21d,shipped,web,business,3,88.19,264.57,50.438205,30.51865,false,promo;first order
+      85,day-21d,refunded,marketplace,business,2,75.6,151.2,50.500859,30.552371,true,promo;first order
+      86,day-21d,shipped,referral,business,1,71.87,71.87,50.490302,30.589213,false,repeat
+      87,day-21d,shipped,web,consumer,2,38.52,77.04,50.51845,30.480088,false,repeat
+      88,day-20d,paid,phone,business,1,6.07,6.07,50.501988,30.480386,true,
+      89,day-18d,shipped,wholesale,enterprise,2,80.62,161.24,50.471501,30.492252,false,promo;first order
+      90,day-18d,refunded,partner,enterprise,2,61.04,122.08,50.45366,30.560615,false,promo;first order
+      91,day-17d,shipped,mobile app,business,1,35.55,35.55,50.431164,30.633676,false,promo;first order
+      92,day-15d,paid,marketplace,business,1,11.4,11.4,50.432564,30.559327,false,repeat
+      93,day-15d,shipped,referral,business,1,66.36,66.36,50.523788,30.451367,false,first order
+      94,day-14d,paid,referral,,1,48.96,48.96,50.448173,30.447391,true,first order
+      95,day-13d,shipped,web,business,1,60.43,60.43,50.473805,30.531194,false,repeat
+      96,day-13d,refunded,marketplace,,1,23.76,23.76,50.47105,30.423138,false,repeat
+      97,day-12d,pending,mobile app,consumer,1,69.0,69.0,50.456113,30.512493,true,promo;repeat
+      98,day-12d,paid,wholesale,enterprise,3,50.71,152.13,50.405561,30.507132,false,promo;repeat
+      99,day-11d,refunded,mobile app,consumer,1,69.15,69.15,50.406048,30.495127,false,promo;repeat
+      100,day-11d,shipped,referral,,3,63.12,189.36,50.512429,30.563916,false,promo;repeat
+      101,day-11d,refunded,retail,consumer,3,72.96,218.88,50.456787,30.534148,false,first order
+      102,day-11d,refunded,retail,,2,61.72,123.44,50.50917,30.513061,false,promo
+      103,day-10d,shipped,phone,business,3,66.45,199.35,50.483585,30.563888,false,
+      104,day-10d,refunded,web,business,1,46.87,46.87,50.369797,30.623822,false,first order
+      105,day-10d,shipped,marketplace,,1,52.72,52.72,50.395165,30.5573,false,first order
+      106,day-9d,pending,partner,business,1,26.86,26.86,50.459272,30.523891,true,repeat
+      107,day-9d,refunded,partner,consumer,4,19.42,77.68,50.453124,30.516923,true,repeat;bulk
+      108,day-9d,cancelled,phone,,1,17.25,17.25,50.487567,30.503846,false,
+      109,day-7d,shipped,referral,enterprise,3,27.83,83.49,50.449004,30.507966,false,promo;repeat
+      110,day-7d,shipped,mobile app,,1,66.8,66.8,50.419049,30.401447,false,promo;repeat
+      111,day-6d,pending,mobile app,consumer,1,13.75,13.75,50.413747,30.516756,false,repeat
+      112,day-6d,paid,referral,business,5,36.98,184.9,50.497008,30.580199,false,repeat;bulk
+      113,day-4d,paid,mobile app,,5,39.37,196.85,50.418761,30.470602,false,repeat;bulk
+      114,day-3d,shipped,marketplace,enterprise,1,34.17,34.17,50.391045,30.438169,false,promo;repeat
+      115,day-3d,pending,referral,consumer,2,21.18,42.36,50.399066,30.52526,false,promo;repeat
+      116,day-1d,shipped,partner,enterprise,1,32.49,32.49,50.432476,30.502238,false,first order
+      117,day-1d,shipped,phone,business,1,40.33,40.33,50.41336,30.580718,false,
+      118,day-1d,pending,referral,enterprise,1,66.2,66.2,50.441513,30.461491,true,
+      119,day,paid,mobile app,consumer,1,52.35,52.35,50.378372,30.53615,false,repeat
+      120,day,pending,marketplace,consumer,5,27.05,135.25,50.548595,30.500813,false,first order;bulk

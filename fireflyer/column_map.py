@@ -90,6 +90,7 @@ import polars as pl
 import yaml
 
 from fireflyer import filters as filters_mod
+from fireflyer import when
 from fireflyer.calcs import (CalcError, Lookup, column_name_error, compile_formula, formula_names, lookup_of,
                              lookup_order_error)
 
@@ -107,6 +108,7 @@ DEFAULT_ROW_LIMIT = 100_000
 REQUIRED = ("id", "name")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TO_NUMBER_ARG = re.compile(r"\bto_number\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)")
+_STR2DT_ARG = re.compile(r"\bstr2dt\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,")
 
 
 class MappingError(ValueError):
@@ -125,14 +127,15 @@ class Rule:
 
 def default(sources: list[str], previous: list[Rule] | None = None,
             previous_sources: list[str] | None = None,
-            dtypes: dict[str, str] | None = None) -> list[Rule]:
+            dtypes: dict[str, str] | None = None, zone: str = "") -> list[Rule]:
     """The mapping for a fresh upload: every uploaded column as it is — or,
     re-uploading, the previous mapping carried forward: its columns whose
     formulas still find what they read, then the upload's new columns as they
     are (one dropped before stays dropped). `dtypes`: a typed upload's (a
-    query's) — a new column then reads back as its type (`typed_formula`)."""
+    query's) — a new column then reads back as its type (`typed_formula`),
+    a date with no zone in `zone` (its connection's)."""
     def fresh(s: str) -> Rule:
-        return Rule(s, typed_formula(s, dtypes[s]) if dtypes and s in dtypes else s)
+        return Rule(s, typed_formula(s, dtypes[s], zone) if dtypes and s in dtypes else s)
 
     if previous is None:
         return _named([fresh(s) for s in sources])
@@ -160,10 +163,12 @@ def from_dtypes(columns: list[tuple[str, str]]) -> list[Rule]:
     return [Rule(n, typed_formula(n, d)) for n, d in columns]
 
 
-def typed_formula(name: str, dtype: str) -> str:
+def typed_formula(name: str, dtype: str, zone: str = "") -> str:
     """The formula that reads `name`, a `dtype` column turned to text, back
     as that type: numbers `to_number()`, yes / no `to_bool()`, dates and times
-    `str2dt()` with the pattern Polars writes them in, lists `to_list()`."""
+    `str2dt()` with the pattern Polars writes them in, lists `to_list()`. A
+    date or a time with no zone is in `zone` (a connection's; "" is UTC)."""
+    in_zone = f"[{zone}]" if zone and zone != "UTC" else ""
     if dtype.startswith(_NUMERIC_DTYPES):
         return f"to_number({name})"
     if not _NAME.fullmatch(name):
@@ -171,10 +176,11 @@ def typed_formula(name: str, dtype: str) -> str:
     if dtype == "Boolean":
         return f"to_bool({name})"
     if dtype == "Date":
-        return f"str2dt({name}, YYYY-MM-DD)"
+        return f"str2dt({name}, YYYY-MM-DD{in_zone})"
     if dtype.startswith("Datetime"):
-        zone = "time_zone=None" not in dtype
-        return f"str2dt({name}, YYYY-MM-DD HH:mm:ss{'Z' if zone else ''})"
+        if "time_zone=None" not in dtype:
+            return f"str2dt({name}, YYYY-MM-DD HH:mm:ssZ)"
+        return f"str2dt({name}, YYYY-MM-DD HH:mm:ss{in_zone})"
     if dtype.startswith(("List", "Array")):
         return f"to_list({name})"
     return name
@@ -399,9 +405,15 @@ def _permissions(raw) -> dict[str, list[dict]]:
             out[str(role)] = []
             continue
         try:
-            out[str(role)] = [f.as_dict() for f in filters_mod.normalize(spec)]
+            found = filters_mod.normalize(spec)
         except filters_mod.FilterError as exc:
             raise MappingError(f"permissions of {role!r}: {exc}") from exc
+        # The build counts the rows a role sees: a range that moves with the
+        # clock would make that count wrong the next day.
+        moving = next((v for f in found for v in f.values if when.is_relative(str(v))), None)
+        if moving is not None:
+            raise MappingError(f"permissions of {role!r}: a role's dates are fixed, not relative ({moving})")
+        out[str(role)] = [f.as_dict() for f in found]
     return out
 
 
@@ -510,7 +522,7 @@ def apply(df: pl.DataFrame, rules: list[Rule]) -> pl.DataFrame:
     A value `to_number()` can't read is an error, not a quiet null — the message
     names the column, how many values and one of them — and so is a formula
     that can't work on what it's given (arithmetic on text)."""
-    problems = _unreadable_numbers(df, rules)
+    problems = _unreadable_numbers(df, rules) + _relative_dates(df, rules)
     if problems:
         raise MappingError("; ".join(problems[:3]))
     columns = []
@@ -546,6 +558,23 @@ def _unreadable_numbers(df: pl.DataFrame, rules: list[Rule]) -> list[str]:
         if bad.any():
             sample = df.get_column(source).filter(bad).head(1).item()
             out.append(f"column {source!r}: {int(bad.sum())} value(s) aren't numbers — e.g. {sample!r}")
+    return out
+
+
+def _relative_dates(df: pl.DataFrame, rules: list[Rule]) -> list[str]:
+    """For each column `str2dt()` reads, a relative value (`day-6d`): a
+    dataset is built once, so it would stop at the build. Relative cells
+    are for a dashboard's inline data."""
+    out = []
+    for source in sorted({m for r in rules for m in _STR2DT_ARG.findall(r.formula)}):
+        if source not in df.columns:
+            continue
+        text = df.get_column(source).cast(pl.String).str.strip_chars()
+        found = text.str.contains(when.RELATIVE_PATTERN).fill_null(False)
+        if found.any():
+            sample = text.filter(found).head(1).item()
+            out.append(f"column {source!r}: {sample!r} is a relative date — a dataset keeps fixed dates; "
+                       "relative ones are for a dashboard's inline data")
     return out
 
 

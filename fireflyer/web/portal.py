@@ -34,6 +34,7 @@ from fireflyer import connections as connections_mod
 from fireflyer import filters as filters_mod
 from fireflyer import pg
 from fireflyer import groups
+from fireflyer import when
 from fireflyer.dashboard import Dashboard, DashboardError
 from fireflyer.datasets import Dataset, Version
 from fireflyer.params import COLUMN_TYPES, DICT_KIND, column_type, type_icon_svg
@@ -2009,7 +2010,7 @@ def _connection_row(c, datasets: list[tuple[str, str]]) -> str:
             f'<span class="t-idle">{_icon("plug")}</span><span class="t-busy ds-spin"></span>'
             f'<span class="t-ok">{_icon("check")}</span><span class="t-fail">{_icon("cross")}</span></button>')
     fields = "".join(f' data-{k.replace("_", "-")}="{escape(getattr(c, k), quote=True)}"'
-                     for k in ("name", "description", "url", "password_env"))
+                     for k in ("name", "description", "url", "password_env", "zone"))
     guard = (f"return confirm('Remove this connection?')" if not datasets
              else f"alert({escape(json.dumps('Datasets read from it: ' + ', '.join(l for _, l in datasets)), quote=True)}); return false")
     actions = (
@@ -2072,6 +2073,10 @@ def _connection_dialog(passwords: list[str]) -> str:
              placeholder="postgresql+psycopg://user@host:5432/database">
       <label>Password variable</label>
       <select name="password_env" class="mono">{_password_options(passwords)}</select>
+      <label>Time zone</label>
+      <input name="zone" class="mono" list="conn-zones" autocomplete="off" placeholder="UTC"
+             title="The zone of the database's times that have no zone">
+      <datalist id="conn-zones">{"".join(f'<option value="{z}">' for z in when.zones())}</datalist>
     </div>
     <textarea name="yaml" class="ff-sql conn-yaml" rows="7" spellcheck="false" hidden disabled></textarea>
     <div class="dialog-actions">

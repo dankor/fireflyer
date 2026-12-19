@@ -594,15 +594,17 @@ class DatasetStore:
         return self._finish(name, build)
 
     def create_query(self, name: str, frame: pl.DataFrame, source: dict, *, description: str = "",
-                     author: str = "", build: bool = True, dictionary: int | None = None) -> Dataset:
+                     author: str = "", build: bool = True, dictionary: int | None = None,
+                     zone: str = "") -> Dataset:
         """A new dataset from a query's result (`frame`), version 1.0: each
-        column read back as its type, `source` — `{connection, query}` — kept
-        in the mapping for the next refresh. `dictionary`: as `create`'s —
-        a dictionary's columns stay text."""
+        column read back as its type (a date with no zone in `zone`, the
+        connection's), `source` — `{connection, query}` — kept in the
+        mapping for the next refresh. `dictionary`: as `create`'s — a
+        dictionary's columns stay text."""
         name = _check_name(name)
         if self._load(name) is not None:
             raise DatasetError(f"a dataset named {name!r} already exists")
-        rules = _default(frame.columns, dtypes=None if dictionary is not None else _dtypes(frame))
+        rules = _default(frame.columns, dtypes=None if dictionary is not None else _dtypes(frame), zone=zone)
         if dictionary is not None:
             _check_dictionary(frame, rules, dictionary)
         data = _parquet(frame)
@@ -619,12 +621,13 @@ class DatasetStore:
         return self._finish(name, build)
 
     def refresh(self, name: str, frame: pl.DataFrame, *, mapping: str | None = None,
-                author: str = "", build: bool = True) -> Dataset:
+                author: str = "", build: bool = True, zone: str = "") -> Dataset:
         """A query's new result (`frame`): the next major, as an upload is.
         `mapping`: the YAML to carry forward — the latest version's unless a
         changed one comes with it (a new query, saved with its columns); its
         columns whose formulas still find what they read are kept, the
-        result's new ones read back as their type."""
+        result's new ones read back as their type (a date with no zone in
+        `zone`, the connection's)."""
         doc = self._require(name)
         latest = _latest(doc)
         text = mapping if mapping is not None else latest["mapping"]
@@ -636,7 +639,8 @@ class DatasetStore:
             kind = column_map.dictionary(text)
         except column_map.MappingError as exc:
             raise DatasetError(str(exc)) from exc
-        rules = _default(frame.columns, previous, latest["sources"], None if kind is not None else _dtypes(frame))
+        rules = _default(frame.columns, previous, latest["sources"], None if kind is not None else _dtypes(frame),
+                         zone=zone)
         if not rules:
             raise DatasetError("none of the mapping's columns are in the query's result")
         data = _parquet(frame)

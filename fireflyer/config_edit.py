@@ -337,13 +337,15 @@ def filter_values_for(
 
 
 def filter_fields_for(
-    text: str, dataset, column="", op="in", values=(), resolve=None, live=False
+    text: str, dataset, column="", op="in", values=(), resolve=None, live=False, zone="", open_picker=False,
+    taken=(),
 ) -> str:
     """A filter row's fields, re-rendered after its column or op changed (the
     `/filter/fields` route, for both the chart builder and the dashboard's
     filter panel). Ticked values that the new column doesn't have are dropped:
     they belonged to the column you just switched away from. `values` arrive
-    as the model stores them — a picked date range already half-open."""
+    as the model stores them; `zone` is a date range's own; `taken`, the
+    columns the panel has a global filter on already, are not offered."""
     config = _config_or_empty(text)
     column_keys, _ = _calc_keys(config, dataset)
     columns = _column_list(config, dataset, column_keys, resolve)
@@ -365,7 +367,8 @@ def filter_fields_for(
     extent = _extent(config, dataset, column, resolve) if kind == "number" and op == "between" else None
     return filter_fields(
         columns, column, op, values, choices,
-        live=dataset if live else None, types=types, anchor=anchor, extent=extent,
+        live=dataset if live else None, types=types, anchor=anchor, extent=extent, zone=zone,
+        open_picker=open_picker, taken=taken,
     )
 
 
@@ -1881,3 +1884,53 @@ def add_chart(text: str, form) -> str:
 
     Dashboard.from_yaml(text)
     return text
+
+
+# --- the dashboard's default filters ---------------------------------------------
+
+
+def _filter_line(f: dict) -> str:
+    """One default as the flow item it is written as:
+    `{column: day, op: between, values: [day-6d, now]}`."""
+    return yaml.safe_dump(f, default_flow_style=True, sort_keys=False, width=10_000).strip()
+
+
+def _top_block(lines: list[str], i: int) -> int:
+    """The end (exclusive) of the top-level key at line `i`: up to the next
+    line at the left edge, a comment there too, past any blank lines."""
+    end = i + 1
+    while end < len(lines) and (lines[end].strip() == "" or lines[end][:1] in (" ", "\t")):
+        end += 1
+    while end > i + 1 and lines[end - 1].strip() == "":
+        end -= 1
+    return end
+
+
+def set_default_filters(text: str, filters: list[dict]) -> str:
+    """`text` with its top-level `filters:` — the dashboard's defaults — set
+    to `filters` (`{column, op, values[, zone]}` each); none removes the key.
+    A new one goes after `description:` (or `name:`). An item that stays as
+    it was keeps its line, and so its comment."""
+    lines = text.split("\n")
+    at = next((i for i, ln in enumerate(lines) if re.match(r"filters:(\s|$)", ln)), None)
+    old = {}
+    if at is not None:
+        end = _top_block(lines, at)
+        for ln in lines[at + 1:end]:
+            body = _strip_comment(ln).strip()
+            if body.startswith("- "):
+                old.setdefault(body[2:].strip(), ln)
+    items = [old.get(_filter_line(f)) or f"  - {_filter_line(f)}" for f in filters]
+    block = ["filters:", *items] if filters else []
+    if at is not None:
+        if not block and at > 0 and lines[at - 1].strip() == "" and end < len(lines) and lines[end].strip() == "":
+            end += 1                              # no blank line left behind twice
+        return "\n".join(lines[:at] + block + lines[end:])
+    if not block:
+        return text
+    after = next((i for key in ("description", "name") for i, ln in enumerate(lines)
+                  if re.match(rf"{key}:(\s|$)", ln)), None)
+    if after is None:
+        return "\n".join(block + [""] + lines)
+    end = _top_block(lines, after)
+    return "\n".join(lines[:end] + ["", *block] + lines[end:])

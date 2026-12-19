@@ -1,60 +1,110 @@
-{#- One-field date-range picker; see date_range.py. Every button is an htmx GET
-    carrying the picker's whole state. `hx-include="this"` + `hx-params` keep it
-    to that state: inside the dashboard's filter panel the buttons would
-    otherwise inherit the panel form's include — every hidden input on the
-    dashboard, its YAML among them — into the URL.
-
-    `hx-params` names exactly what the element sends — its `hx-vals` keys, plus
-    its own field for a typed date — and nothing more: htmx sends a listed name
-    it doesn't have as the string "undefined", which the server then took for a
-    typed date and every calendar click was lost. -#}
-{%- macro hx(vals, own="") -%}
-hx-get="{{ endpoint }}" hx-vals='{{ vals|tojson }}' hx-include="this" hx-params="{{ (vals|list + ([own] if own else []))|join(',') }}" hx-target="closest .ff-range" hx-swap="outerHTML"
+{#- The date-range picker; see date_range.py. Every control is an htmx GET
+    with its own action (`hx-vals`); what they share — the picker's fields
+    (`hx-include`), where the answer goes — is set once on `.ff-cal`, and
+    htmx inherits it. `hx-params="not open_filter"`: inside the dashboard's
+    filter panel the controls inherit the panel form's `hx-vals` too, which
+    this request has no use for. -#}
+{%- macro hx(vals={}) -%}
+hx-get="{{ endpoint }}"{% if vals %} hx-vals='{{ vals|tojson }}'{% endif %}
 {%- endmacro -%}
-{#- A typeable end of the range. Outside the form (`form` names none), like the
-    value search: Enter re-renders the picker instead of submitting the panel's
-    +, and the text itself is never submitted — `filter_from` / `filter_to` are.
-    Sent on change (blur) or Enter, with the picker's state. -#}
-{%- macro typed(name, label, value) -%}
-<label class="ff-cal-typed"><span>{{ label }}</span><input class="ff-input" name="{{ name }}" value="{{ value }}" form="ff-none" placeholder="YYYY-MM-DD" inputmode="numeric" autocomplete="off" aria-label="{{ label }} date" hx-trigger="change, keyup[key=='Enter']" {{ hx(state, name) }}></label>
-{%- endmacro -%}
-<details class="ff-range{% if complete %} is-complete{% elif picking %} is-picking{% endif %}"{% if is_open %} open{% endif %}>
-  <summary class="ff-input ff-range-field" aria-label="Date range">
-    {%- if label %}<span class="ff-range-label">{{ label }}</span>{% else %}<span class="ff-placeholder">Pick dates</span>{% endif -%}
-    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/></svg>
-  </summary>
-  {#- Submitted, so not `type="hidden"`: those are what every crossfilter click
-      sweeps up from the dashboard. A `hidden` text field also still takes part
-      in validation, so `required` holds the panel's + back until both are set. -#}
-  <input name="filter_from" value="{{ first }}" hidden{% if required %} required{% endif %}>
-  <input name="filter_to" value="{{ last }}" hidden{% if required %} required{% endif %}>
-  <div class="ff-cal" role="group" aria-label="Choose a date range">
-    <div class="ff-cal-inputs">
-      {{ typed("typed_from", "Start", first) }}
-      <span class="ff-cal-dash" aria-hidden="true">–</span>
-      {{ typed("typed_to", "End", last) }}
-    </div>
-    <div class="ff-cal-head">
-      <button type="button" class="ff-cal-nav" aria-label="Previous month" {{ hx(prev) }}>
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-      <span class="ff-cal-hint">{{ hint }}</span>
-      <button type="button" class="ff-cal-nav" aria-label="Next month" {{ hx(next) }}>
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-    </div>
-    <div class="ff-cal-months">
-      {%- for m in months %}
-      <div class="ff-cal-month">
-        <div class="ff-cal-title">{{ m.title }}</div>
-        <div class="ff-cal-grid">
-          {%- for w in weekdays %}<span class="ff-cal-wd">{{ w }}</span>{% endfor %}
-          {%- for d in m.days %}
-          {%- if d %}<button type="button" class="ff-cal-day{% if d.classes %} {{ d.classes }}{% endif %}" aria-label="{{ d.label }}" {{ hx(d.vals) }}>{{ d.num }}</button>{% else %}<span class="ff-cal-pad"></span>{% endif %}
-          {%- endfor %}
-        </div>
-      </div>
-      {%- endfor %}
-    </div>
+{%- macro body() -%}
+<div class="ff-cal-body">
+  {#- Words, not icons: the name of a range is the content. -#}
+  <div class="ff-cal-presets" role="group" aria-label="Quick ranges">
+    {%- for p in presets %}
+    <button type="button" class="ff-cal-preset{% if p.active %} is-active{% endif %}" {{ hx({"preset": p.name}) }}>{{ p.name }}</button>
+    {%- endfor %}
   </div>
-</details>
+  <div class="ff-cal-months">
+    {%- for m in months %}
+    <div class="ff-cal-month" data-side="{{ m.side }}">
+      <div class="ff-cal-head">
+        <button type="button" class="ff-cal-nav" aria-label="Previous month" {{ hx({"step": m.side ~ ":-1"}) }}>
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <select class="ff-cal-select" name="{{ m.side }}_month" aria-label="Month" form="ff-none" hx-trigger="change" {{ hx() }}>
+          {%- for n, name in m.months %}<option value="{{ n }}"{% if n == m.month %} selected{% endif %}>{{ name }}</option>{% endfor -%}
+        </select>
+        <select class="ff-cal-select" name="{{ m.side }}_year" aria-label="Year" form="ff-none" hx-trigger="change" {{ hx() }}>
+          {%- for y in m.years %}<option value="{{ y }}"{% if y == m.year %} selected{% endif %}>{{ y }}</option>{% endfor -%}
+        </select>
+        <button type="button" class="ff-cal-nav" aria-label="Next month" {{ hx({"step": m.side ~ ":1"}) }}>
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="ff-cal-grid" aria-label="{{ 'Start' if m.side == 'left' else 'End' }}">
+        {%- for w in weekdays %}<span class="ff-cal-wd">{{ w }}</span>{% endfor %}
+        {%- for d in m.days %}
+        {%- if d %}<button type="button" class="ff-cal-day{% if d.classes %} {{ d.classes }}{% endif %}" aria-label="{{ d.label }}" {{ hx({("pick_from" if m.side == "left" else "pick_to"): d.pick}) }}>{{ d.num }}</button>{% else %}<span class="ff-cal-pad"></span>{% endif %}
+        {%- endfor %}
+      </div>
+    </div>
+    {%- endfor %}
+  </div>
+</div>
+{%- endmacro -%}
+{#- The days a relative field (or the range) is now: faint, beside the
+    formula. Typing redraws the calendars alone, so these come with them
+    out-of-band, by the picker's `uid`. -#}
+{%- macro now_is() -%}
+<span class="ff-cal-resolved" id="{{ uid }}-from"{% if oob %} hx-swap-oob="true"{% endif %}>{{ low_at }}</span>
+{%- endmacro -%}
+{%- macro now_is_to() -%}
+<span class="ff-cal-resolved" id="{{ uid }}-to"{% if oob %} hx-swap-oob="true"{% endif %}>{{ high_at }}</span>
+{%- endmacro -%}
+{%- macro field_label() -%}
+<span class="ff-range-label" id="{{ uid }}-label"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if label %}{{ label }}{% if dates and dates != label %}<span class="ff-range-dates">{{ dates }}</span>{% endif %}{% else %}<span class="ff-placeholder">Pick dates</span>{% endif -%}
+</span>
+{%- endmacro -%}
+{%- if part == "body" -%}
+{{ body() }}
+{%- set oob = true %}
+{{ now_is() }}{{ now_is_to() }}{{ field_label() }}
+{%- else -%}
+{#- Open and shut by a checkbox and its label, not a `<details>`: the parts
+    can then be the filter row's own (`.ff-range` is `display: contents`
+    there), so the field stays on the row and the calendar opens under it. -#}
+<div class="ff-range{% if complete %} is-complete{% endif %}">
+  <input type="checkbox" class="ff-range-toggle" id="{{ uid }}" aria-label="Date range"{% if is_open %} checked{% endif %}>
+  <label for="{{ uid }}" class="ff-input ff-range-field">
+    {{- field_label() -}}
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/></svg>
+  </label>
+  <div class="ff-cal" role="group" aria-label="Choose a date range" hx-include="closest .ff-range" hx-params="not open_filter" hx-vals='{{ {"required": req}|tojson }}' hx-target="closest .ff-range" hx-swap="outerHTML">
+    {#- The start and the end are what is submitted: a date, a time and an
+        offset, or a relative value. Typing redraws the calendars alone, so
+        the field keeps its focus. -#}
+    <div class="ff-cal-inputs">
+      <span class="ff-cal-typed-wrap">
+        <input class="ff-input ff-cal-typed" name="filter_from" value="{{ low }}" placeholder="day-6d" aria-label="Start" title="A date, or relative: day-6d, month, now-24h" autocomplete="off"{% if required %} required{% endif %} hx-trigger="input changed delay:300ms" {{ hx({"part": "body", "uid": uid}) }} hx-target="next .ff-cal-body">
+        {{- now_is() }}
+      </span>
+      <span class="ff-cal-dash" aria-hidden="true">–</span>
+      <span class="ff-cal-typed-wrap">
+        <input class="ff-input ff-cal-typed" name="filter_to" value="{{ high }}" placeholder="now" aria-label="End" title="A date, or relative: day, now" autocomplete="off"{% if required %} required{% endif %} hx-trigger="input changed delay:300ms" {{ hx({"part": "body", "uid": uid}) }} hx-target="next .ff-cal-body">
+        {{- now_is_to() }}
+      </span>
+      {#- The zone: a dropdown with a search. Its list loads when it opens
+          (`intersect`), and the search narrows it on the server. Empty is
+          Auto, the viewer's zone, carried as `auto_zone` / `auto_source`.
+          The fields are `hidden` text inputs, not `type="hidden"`: the
+          dashboard's requests carry every `type="hidden"` input. -#}
+      <details class="ff-zonepick">
+        <summary class="ff-input ff-colpick-field" aria-label="Time zone" title="Time zone">
+          {%- if picked %}<span class="ff-colpick-name">{{ picked }}</span>{% else %}<span class="ff-colpick-name">Auto</span><span class="ff-zonepick-note">{{ auto }}</span>{% endif -%}
+          <svg class="ff-colpick-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </summary>
+        <div class="ff-zonepick-menu">
+          <input type="search" class="ff-input ff-zonepick-search" name="zone_q" form="ff-none" placeholder="Search" aria-label="Search time zones" autocomplete="off" hx-trigger="input changed delay:200ms, search" {{ hx({"part": "zones"}) }} hx-target="next .ff-zonepick-items" hx-swap="outerHTML">
+          <div class="ff-zonepick-items" hx-trigger="intersect once" {{ hx({"part": "zones"}) }} hx-target="this" hx-swap="outerHTML"><span class="ff-zonepick-none">…</span></div>
+        </div>
+      </details>
+      <input name="filter_zone" value="{{ picked }}" hidden>
+      <input name="auto_zone" value="{{ auto }}" hidden>
+      <input name="auto_source" value="{{ auto_source }}" hidden>
+    </div>
+    {{ body() }}
+  </div>
+</div>
+{%- endif -%}

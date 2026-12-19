@@ -1,7 +1,9 @@
 """Switches: tabs inside the layout — a mapping item of a layout list (tab name
 -> layout list), at any depth. Covers parsing, the render (the open tab only,
 numbering, the open state, coloured tabs, the marked chart), the page's routes
-and the editor's line edits."""
+and the editor's line edits.
+
+Every tab is in the page; a radio a tab shows one (CSS, `switch_css`)."""
 
 import re
 
@@ -111,19 +113,31 @@ def test_the_dashboard_tab_comes_from_the_names_on_a_first_render(orders_parquet
 # --- render -----------------------------------------------------------------
 
 
-def test_only_the_open_tab_renders(orders_parquet):
+def _checked(html: str) -> list[str]:
+    """The tabs a radio shows: `<switch>-<tab>`."""
+    return re.findall(r'id="ff-switch-(\d+-\d+)"[^>]* checked', html)
+
+
+def test_every_tab_renders_and_the_open_one_is_checked(orders_parquet):
     d = ff.Dashboard.from_yaml(_yaml(orders_parquet))
-    assert _cells(d.render_skeleton()) == ["a", "b"]
-    assert _cells(d.render_skeleton(open="#Tables")) == ["a", "c"]
+    html = d.render_skeleton()
+    assert _cells(html) == ["a", "b", "c"]
+    assert _checked(html) == ["0-0", "1-0"]
+    assert _checked(d.render_skeleton(open="#Tables#Empty")) == ["0-1", "1-1"]
+    # The rules that show the checked tab: up to the most tabs a switch has.
+    assert '.fireflyer-switch-radio[data-tab="1"]:checked ~ .fireflyer-switch-body > ' \
+           '.fireflyer-switch-pane[data-tab="1"]' in html
+    assert 'data-tab="2"]:checked' not in html
+    # No script in the page.
+    assert "<script" not in html
 
 
 def test_gaps_are_numbered_as_the_yaml_items(orders_parquet):
     """Items: 0 a, 1 the switch, 2 b, 3 the inner switch, 4 c, 5 Notes."""
     d = ff.Dashboard.from_yaml(_yaml(orders_parquet))
-    html = d.render_skeleton(editing=True, open="#Tables")
-    assert _befores(html) == ["0", "1", "3", "4", "after:4", "after:3", "5", "end"]
-    html = d.render_skeleton(editing=True, open="#Tables#Empty")
-    assert "in:3:1" in _befores(html)
+    html = d.render_skeleton(editing=True)
+    # Every tab's gaps: Pies (2), Tables (3 with Inner's 4 and Empty's in:3:1).
+    assert _befores(html) == ["0", "1", "2", "after:2", "3", "4", "after:4", "in:3:1", "after:3", "5", "end"]
 
 
 def test_the_hidden_input_holds_the_open_tabs(orders_parquet):
@@ -136,9 +150,8 @@ def test_a_tab_with_a_hidden_chart_that_filters_is_coloured(orders_parquet):
     d = ff.Dashboard.from_yaml(_yaml(orders_parquet))
     html = d.render_skeleton(cf_tokens=["b|status=paid"], open="#Tables")
     assert re.search(r'class="fireflyer-switch-tab is-flagged"[^>]*data-tab-name="Pies"', html)
-    # On the screen, its tab is not coloured; its cell is marked.
-    html = d.render_skeleton(cf_tokens=["b|status=paid"])
-    assert not re.search(r'class="[^"]*is-flagged', html)
+    assert not re.search(r'class="fireflyer-switch-tab is-flagged"[^>]*data-tab-name="Tables"', html)
+    # Open, the CSS of the checked tab wins over the tint; its cell is marked.
     assert 'fireflyer-cell-loading is-filtering' in html
 
 
@@ -156,18 +169,13 @@ def test_the_cell_of_a_chart_that_filters_is_marked(orders_parquet):
     assert "is-filtering" not in d.render_cell("a", cf_tokens=["b|status=paid"])
 
 
-def test_one_switch_alone(orders_parquet):
-    d = ff.Dashboard.from_yaml(_yaml(orders_parquet))
-    html = d.render_skeleton(open="#Tables", only_switch=1)
-    assert html.startswith('<div class="fireflyer-switch" data-switch="1"')
-    assert _cells(html) == ["c"]
-    assert "<style>" not in html
-
-
-def test_to_html_shows_the_first_tab(orders_parquet):
+def test_to_html_holds_every_tab_and_its_tabs_work(orders_parquet):
+    """No server: every tab drawn, the first one checked, the CSS shows it."""
     html = ff.Dashboard.from_yaml(_yaml(orders_parquet)).to_html()
-    assert 'class="fireflyer-switch-tab is-active">Pies<' in html
-    assert "<script>" in html
+    assert re.findall(r'class="fireflyer-title"[^>]*>([^<]*)', html) == ["A", "B", "C"]
+    assert _checked(html) == ["0-0", "1-0"]
+    assert '<label for="ff-switch-0-1" role="tab" class="fireflyer-switch-tab" data-switch-tab="1">Tables<' in html
+    assert "<script" not in html and "hx-post" not in html.split('class="fireflyer-switch"')[1][:400]
 
 
 # --- routes -------------------------------------------------------------------
@@ -179,15 +187,21 @@ def test_url_keeps_or_sets_the_open_tabs():
     assert _url_with_state("http://x/d/a#Two", None, open="") == "/d/a"
 
 
-def test_a_click_on_a_switch_tab_renders_that_switch(orders_parquet):
+def test_a_click_on_a_switch_tab_keeps_the_open_state(orders_parquet):
+    """The page shows the tab already: the answer is the open state alone."""
     client = TestClient(app)
     r = client.post("/dashboard/switch", data={
         "yaml_text": _yaml(orders_parquet), "open": "", "switch": 0, "tab": 1,
     }, headers={"HX-Current-URL": "http://x/d/demo/s?f=abc"})
     assert r.headers["HX-Replace-Url"] == "/d/demo/s?f=abc#Tables"
-    assert r.text.startswith('<div class="fireflyer-switch" data-switch="0"')
-    assert 'id="ff-open-state" hx-swap-oob="true"' in r.text
-    assert _cells(r.text) == ["c"]
+    assert r.text == '<span id="ff-open-state" hx-swap-oob="true"><input type="hidden" name="open" value="#Tables"></span>'
+
+
+def test_a_tab_is_a_label_of_its_radio_which_tells_the_server(orders_parquet):
+    html = ff.Dashboard.from_yaml(_yaml(orders_parquet)).render_skeleton()
+    radio = re.search(r'<input type="radio" class="fireflyer-switch-radio" id="ff-switch-0-1"[^>]*>', html).group(0)
+    assert 'hx-trigger="change"' in radio and 'hx-swap="none"' in radio and '"tab": 1' in radio
+    assert '<label for="ff-switch-0-1" role="tab"' in html
 
 
 def test_execute_opens_the_named_tabs(orders_parquet):
@@ -195,7 +209,7 @@ def test_execute_opens_the_named_tabs(orders_parquet):
     r = client.post("/execute?open=%23Tables", content=_yaml(orders_parquet),
                     headers={"Content-Type": "application/yaml"}).json()
     assert r["open"] == "#Tables"
-    assert _cells(r["html"]) == ["a", "c"]
+    assert _checked(r["html"]) == ["0-1", "1-0"]
 
 
 # --- editor line edits ----------------------------------------------------------

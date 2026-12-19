@@ -401,9 +401,12 @@ def test_the_ops_follow_the_column_kind(client):
 
 
 def test_a_picked_day_range_adds_a_global_filter(client):
+    """Two days typed alone: the first minute of the one, the last of the
+    other, in the zone picked — which stays with the filter."""
     html = _filter(client, filter_column="at", filter_op="between",
-                   filter_from="2026-06-01", filter_to="2026-06-02").text
-    want = filters_mod.global_token("at", "between", ["2026-06-01", "2026-06-03"])
+                   filter_from="2026-06-01", filter_to="2026-06-02", filter_zone="Europe/Kyiv").text
+    want = filters_mod.global_token("at", "between", ["2026-06-01 00:00+03:00", "2026-06-02 23:59+03:00"],
+                                    "Europe/Kyiv")
     assert [html_mod.unescape(t) for t in _tokens(html)] == [want]
 
 
@@ -434,9 +437,9 @@ def test_the_search_route_returns_only_the_list(client):
 
 def test_the_range_route_applies_a_click(client):
     html = client.get("/filter/range", params={
-        "from": "2026-06-03", "to": "", "month": "2026-06", "pick": "2026-06-10",
+        "filter_from": "2026-06-03 00:00+00:00", "filter_zone": "UTC", "pick_to": "2026-06-10",
     }).text
-    assert '<input name="filter_to" value="2026-06-10" hidden>' in html
+    assert 'name="filter_to" value="2026-06-10 23:59+00:00"' in html
 
 
 def test_a_fresh_range_picker_opens_on_the_datas_latest_month(client):
@@ -444,13 +447,14 @@ def test_a_fresh_range_picker_opens_on_the_datas_latest_month(client):
         "yaml_text": _YAML, "filter_dataset": "orders",
         "filter_column": "at", "filter_op": "between",
     }).text
-    assert re.findall(r'class="ff-cal-title">([^<]+)<', html)[0] == "June 2026"
+    left = html.split('class="ff-cal-month"')[1]
+    assert re.search(r'<option value="6" selected>Jun', left) and re.search(r'<option value="2026" selected>', left)
 
 
-def test_a_picked_range_adds_a_global_filter_from_the_one_field(client):
+def test_a_relative_range_adds_a_global_filter_that_moves_with_the_clock(client):
     html = _filter(client, filter_column="at", filter_op="between",
-                   filter_from="2026-06-01", filter_to="2026-06-02").text
-    want = filters_mod.global_token("at", "between", ["2026-06-01", "2026-06-03"])
+                   filter_from="day-6d", filter_to="now", filter_zone="Asia/Tokyo").text
+    want = filters_mod.global_token("at", "between", ["day-6d", "now"], "Asia/Tokyo")
     assert [html_mod.unescape(t) for t in _tokens(html)] == [want]
 
 
@@ -462,7 +466,7 @@ def test_editing_loads_the_filter_into_the_bottom_row(client):
     }).text
     assert '<input name="filter_column" value="status" hidden required>' in html
     assert '<option value=\"ni\" selected ' in html and 'value="paid" checked' in html
-    replace = re.search(r'<input name="replace" value="([^"]*)" hidden>', html).group(1)
+    replace = re.search(r'<input name="replace" value="([^"]*)" data-row="[^"]*" hidden>', html).group(1)
     assert html_mod.unescape(replace) == token
     assert 'title="Save filter"' in html and 'title="Cancel edit"' in html
     blank = client.post("/filter/edit", data={
@@ -481,11 +485,13 @@ def test_saving_an_edit_replaces_the_filter_in_place(client):
     ]
 
 
-def test_the_range_route_takes_a_typed_date(client):
+def test_the_range_route_redraws_the_calendars_for_typed_text(client):
     html = client.get("/filter/range", params={
-        "from": "2026-06-03", "to": "", "month": "2026-06", "typed_to": "2026-06-10",
+        "filter_from": "2026-06-03 00:00+00:00", "filter_to": "2026-06-10", "filter_zone": "UTC",
+        "left_month": "6", "left_year": "2026", "right_month": "6", "right_year": "2026", "part": "body",
     }).text
-    assert '<input name="filter_to" value="2026-06-10" hidden>' in html
+    assert html.startswith('<div class="ff-cal-body">')
+    assert re.search(r'class="ff-cal-day is-start"[^>]*>3<', html)
 
 
 # --- icons -------------------------------------------------------------------

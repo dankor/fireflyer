@@ -7,6 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-19
+
+### Breaking
+
+- **A date in a filter has a time and an offset**: `'2026-06-01 00:00+02:00'`.
+  A date alone (`2026-06-01`) in a `between` is an error, and its message
+  gives the new form. Nothing rewrites a stored dashboard: change each one in
+  code mode. A link with a bar's click from before opens with no filter there.
+- **Both ends of a `between` are in**, also on dates: June is
+  `['2026-06-01 00:00+00:00', '2026-06-30 23:59+00:00']`. Before, a date range
+  was half-open.
+- **One type for dates and times.** `str2dt()` always gives an instant in UTC:
+  a date with no time is 00:00. A table shows a time to the minute, and 00:00
+  as the date alone. Parquet built before holds a Date or a time with no zone:
+  it is read as UTC, so no dataset needs a new build.
+- **A date column takes `between` only.** An instant is equal to another only
+  to the minute, so `in` and `not in` mean nothing on a date. The filter panel
+  offers `between` alone there, and a YAML filter with `in` or `ni` on a date
+  column makes that chart show an error. A click on a date — a pie's slice, a
+  table's cell — filters the range of its minute.
+- **A dataset keeps fixed dates.** A relative cell (`day-6d`) in a dataset's
+  mapping fails the build: a dataset is built once, so the date would stop
+  there. Relative cells are for a dashboard's inline data.
+- **The zone of `str2dt()` goes in brackets** after the pattern, as RFC 9557
+  writes a zone after a time: `str2dt(day, YYYY-MM-DD[Europe/Kyiv])`.
+
+### Changed
+
+- **A switch holds every tab.** Every tab's charts load with the page, and a
+  click on a tab shows it at once, with CSS (a radio for each tab). The tabs
+  work in `to_html()` too. Tabs that do not fit scroll sideways.
+  `fireflyer/dashboard.js` is gone: a dashboard has no script.
+
+### Added
+
+- **Default filters**: a top-level `filters:` list. A link with no filters
+  opens with them, on every chart with the column. See
+  [Open with default filters](docs/use-cases.md#open-with-default-filters).
+  - In a chart's panel a default has a pin. A viewer changes or removes it as
+    any global filter.
+  - Two icons at the right of the panel's line: **remove all filters**, and
+    **back to the defaults**. With none left, the link keeps `f=-`, so a
+    reload does not bring the defaults back.
+  - In edit mode the global filters *are* the defaults: what you add, change
+    or remove in a panel is written to `filters:`. Click **Save** to keep it.
+- **Relative dates**: an anchor and steps, resolved on each render —
+  `[day-6d, now]` (the last 7 days, today in), `[month-1m, month-1min]` (last
+  month), `now-24h`. Anchors: `now`, `day`, `week`, `month`, `year`, `monday` …
+  `sunday`. Units: `y`, `m`, `w`, `d`, `h`, `min`. They work in the defaults, a
+  chart's and a calc's `filters:`, and a global filter. A link keeps them
+  relative, and the filter panel and the date field show it as written
+  (`day-6d – now`, a quick option's too), with the days it is now beside it,
+  faint (in the panel, in the tooltip). A role's permissions
+  take fixed dates only.
+- **Time zones.** Every date shows in the viewer's zone: a bar's days, a
+  table's times, "today" in a filter. The viewer's zone is the link's `z`,
+  else the dashboard's top-level `zone:`, else the browser's.
+  - `zone: Europe/Kyiv` is the business zone: every viewer sees its days. It
+    is set in the YAML only.
+  - `str2dt(day, YYYY-MM-DD[Europe/Kyiv])` says the zone of text with no
+    offset. With no zone, the text is UTC.
+  - A connection has a time zone, for a database that keeps local times. A
+    query's dates and times with no zone get it in their `str2dt()`.
+  - A filter can name its own `zone:`.
+- **The date picker**, new: the start and the end as text (a date or a
+  relative value), a zone — a dropdown with a search, **Auto** (the viewer's
+  zone) first; a zone picked stays with the filter and its link — quick options (Today, Yesterday, Last 7 days, This
+  month, Last month, This year), and two calendars — the left one sets the
+  start, the right one the end — each with its own arrows and month and year
+  selects. Today is marked. It stays open until you apply the range. In a
+  chart's filter panel it opens inside the panel. A click on a date filter's row
+  opens it at once.
+- **Relative dates in inline data**: a cell `day-3d` is read by `str2dt()` on
+  each render, so sample data stays recent. The demo uses it, opens with two
+  default filters — one of them relative, from the 1st of last month — and
+  shows the days of Kyiv (`zone: Europe/Kyiv`).
+- `tzdata` is a dependency: a slim image has no time zones of its own.
+
 ## [0.37.0] - 2026-12-16
 
 ### Added
@@ -1795,7 +1873,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/dankor/fireflyer/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/dankor/fireflyer/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/dankor/fireflyer/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/dankor/fireflyer/compare/v0.34.0...v0.35.0

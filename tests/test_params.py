@@ -7,6 +7,8 @@ from html import unescape
 import polars as pl
 import pytest
 
+from fireflyer import when
+
 from fireflyer.params import (
     BoolParam,
     ChoiceParam,
@@ -202,7 +204,8 @@ def _ops(kind, column="c", op=""):
 
 
 def test_between_is_offered_only_on_a_date_column():
-    assert _ops(DATE_KIND) == ["in", "ni", "between"]
+    assert _ops(DATE_KIND) == ["between"]                   # a date takes a range only
+    assert _ops("number") == ["in", "ni", "between"]
     assert _ops("other") == ["in", "ni"]
     assert _ops(None, column="") == ["in", "ni"]            # nothing picked yet
     assert _ops(None) == ["in", "ni", "between"]            # unreadable: withhold nothing
@@ -214,30 +217,42 @@ def test_an_existing_op_is_never_dropped_from_the_list():
 
 
 def test_between_on_a_date_column_is_one_range_field():
-    """Stored half-open; the field shows — and submits — the days it covers."""
-    html = filter_fields(["d"], "d", "between", ["2026-06-01", "2026-07-01"], types={"d": DATE_KIND})
-    assert '<span class="ff-range-label">Jun 1 – Jun 30, 2026</span>' in html
-    assert '<input name="filter_from" value="2026-06-01" hidden>' in html
-    assert '<input name="filter_to" value="2026-06-30" hidden>' in html
-    assert 'name="filter_values"' not in html and 'type="date"' not in html
-
-
-def test_a_range_with_a_time_in_it_stays_text():
-    """An hourly bucket has no day-picker form; text keeps it intact."""
-    html = filter_fields(["d"], "d", "between", ["2026-06-01 10:00:00", "2026-06-01 11:00:00"],
+    """The field shows the range; the picker's fields hold its bounds as written."""
+    html = filter_fields(["d"], "d", "between", ["2026-06-01 00:00+00:00", "2026-06-30 23:59+00:00"],
                          types={"d": DATE_KIND})
-    assert 'type="date"' not in html and 'name="filter_values"' in html
+    assert re.search(r'<span class="ff-range-label" id="[^"]+">Jun 1 – Jun 30, 2026</span>', html)
+    assert 'name="filter_from" value="2026-06-01 00:00+00:00"' in html
+    assert 'name="filter_to" value="2026-06-30 23:59+00:00"' in html
+    assert 'name="filter_values"' not in html
 
 
-def test_picked_days_parse_back_half_open():
+def test_a_relative_range_shows_its_name_and_keeps_its_zone():
+    html = filter_fields(["d"], "d", "between", ["day-6d", "now"], types={"d": DATE_KIND}, zone="Asia/Tokyo")
+    assert re.search(r'<span class="ff-range-label" id="[^"]+">day-6d – now<span class="ff-range-dates">', html)
+    assert 'name="filter_zone" value="Asia/Tokyo"' in html
+
+
+def test_picked_ranges_parse_back():
+    """A date alone is its first minute, or its last for the end, in the zone
+    picked, else the viewer's (Auto). A zone picked stays with the filter;
+    Auto (empty, or the word) is none."""
     form = OrderedForm([
         ("filter_column", "d"), ("filter_op", "between"),
-        ("filter_from", "2026-06-01"), ("filter_to", "2026-06-30"),
+        ("filter_from", "2026-06-01"), ("filter_to", "2026-06-30"), ("filter_zone", "Europe/Kyiv"),
         ("filter_column", "e"), ("filter_op", "between"),
         ("filter_from", "2026-06-01"), ("filter_to", ""),          # unfinished
+        ("filter_column", "f"), ("filter_op", "between"),
+        ("filter_from", "day-6d"), ("filter_to", "now"), ("filter_zone", ""),
+        ("filter_column", "g"), ("filter_op", "between"),
+        ("filter_from", "2026-06-01"), ("filter_to", "2026-06-01"), ("filter_zone", "Auto"),
     ])
-    assert parse_filters(form) == [
-        {"column": "d", "op": "between", "values": ["2026-06-01", "2026-07-01"]},
+    with when.viewing("Asia/Tokyo"):
+        parsed = parse_filters(form)
+    assert parsed == [
+        {"column": "d", "op": "between", "values": ["2026-06-01 00:00+03:00", "2026-06-30 23:59+03:00"],
+         "zone": "Europe/Kyiv"},
+        {"column": "f", "op": "between", "values": ["day-6d", "now"]},
+        {"column": "g", "op": "between", "values": ["2026-06-01 00:00+09:00", "2026-06-01 23:59+09:00"]},
     ]
 
 

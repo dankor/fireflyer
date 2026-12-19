@@ -121,7 +121,8 @@ const context = {
   MutationObserver: class { observe() {} disconnect() {} },
   requestAnimationFrame: (fn) => fn(),
   setTimeout, clearTimeout, console,
-  location: { href: '', search: '' },
+  location: { href: 'http://127.0.0.1/', search: '', origin: 'http://127.0.0.1', hash: '' },
+  URL, URLSearchParams, Headers, Intl,
   history: { replaceState() {} },
   navigator: {},
 };
