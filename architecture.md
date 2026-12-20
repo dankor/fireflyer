@@ -1139,6 +1139,15 @@ name a **value**; a column calc is rejected at parse time, exactly as it is for
 optionally prefixed `-` (descending) or `+`/bare (ascending), naming either a
 grouping column or a measure.
 
+**The order of a table** (`Table._rows`, all on the lazy frame): its filters,
+the grouping (with `measures`), the viewer's search, the sort — then the
+first **1000 rows** (`MAX_ROWS`), then the page. A cap before the sort would
+rank an arbitrary thousand groups, and one before a filter or the search would
+hide the rows they find. The cost falls on a raw table that is sorted or
+searched: it reads every filtered row of its columns, in one top-k pass (2
+million rows: about 50 ms). With no sort and no search, the read stops once it
+has its rows; a grouped table reads every row anyway.
+
 Standalone (no dashboard), a chart's `calc` may instead be an inline definition
 dict (`None` = count) — but `measures:` cannot, since a key is only resolvable
 against a dashboard's `calcs:` block. See `fireflyer/calcs.py`.

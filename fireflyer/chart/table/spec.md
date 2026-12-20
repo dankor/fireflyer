@@ -6,8 +6,8 @@ Display the contents of a CSV as a tabular HTML view.
 ## Behavior
 - Reads the CSV.
 - **Two modes, chosen by whether `measures` is set.**
-  - **No measures — raw rows.** Row by row, no aggregation, at most the first
-    1000 rows. `columns` picks which columns to show and in what order; with no
+  - **No measures — raw rows.** Row by row, no aggregation, at most 1000
+    rows (the cap below). `columns` picks which columns to show and in what order; with no
     `columns`, every column shows, including the dataset's **column calcs** (they're
     materialized onto the scan, so a table on that dataset lists them too).
   - **With measures — grouped.** `columns` become the grouping keys and each
@@ -20,25 +20,24 @@ Display the contents of a CSV as a tabular HTML view.
 - A measure column is headed by the calc's **`name`** and formatted with the
   calc's own **`format`** token, so a figure reads the same as it would in a
   number KPI on that calc. Measure columns are always right-aligned.
-- **The 1000-row cap means different things per mode.** Raw: the rows *read*
-  (pushed into the scan). Grouped: the **groups returned** — the aggregation
-  reads the whole dataset, because totalling the first 1000 rows of a larger
-  file would report a number that is simply wrong.
+- **The 1000-row cap comes last**: the filters, the grouping, the search and
+  the sort apply first, then the first 1000 rows of that answer, then the page.
+  So a sort ranks every group (or row), and a filter or the search finds a row
+  past the first thousand. A sorted or searched raw table reads every filtered
+  row of its columns, in one top-k pass; with neither, the read stops once it
+  has its rows.
 - **A column calc relabels the column it overlays.** A dimension column headed
   by a column calc shows that calc's **`name`** and its `description` in the
   header card — so `status: {name: Order status, formula: status}` retitles the
   column without renaming it; `columns:`, filters and crossfilter tokens all keep
   using the key. A plain dataset column shows its own name (see architecture.md,
   "Calcs").
-- **A null grouping key is one group.** Polars' `group_by` already treats every
-  null as a single group; the join that brings the measures together is told to
-  as well (`nulls_equal`), because a join otherwise follows SQL, where null never
-  equals null — the null group failed to match itself and each measure landed on
-  its own row, one value per row down a diagonal. The cell renders blank, not
+- **A null grouping key is one group.** Polars' `group_by` treats every null as
+  a single group, and every measure is computed in that one `group_by`
+  (`CalcSet.aggregate_many`), so no join splits it. The cell renders blank, not
   `None`.
-- **Filters** apply before aggregating in grouped mode (a total over a
-  filtered-after-the-fact sample is meaningless). In raw mode they keep their
-  existing behaviour — applied after the 1000-row read.
+- **Filters** apply first, in both modes: before the grouping, and before the
+  cap.
 - **`sort`** is a list of keys, most significant first, each optionally prefixed
   `-` for descending or `+` for ascending (bare = ascending): `['-revenue',
   '+status']`. It can name a grouping column or a measure. A key the frame
@@ -172,7 +171,7 @@ Card, header, row stripes, hover highlight, borders, search input, and paginatio
   `['-revenue', '+status']`. Names a grouping column or a measure.
 - `search: bool = True` — render a search input above the table that filters rows by case-insensitive substring match across all columns.
 - `pagination: int = 5` — rows per page. `0` disables pagination (show everything in the 1000-row cap).
-- `filters: list = []` — declarative pre-filter applied after the 1000-row read and before search/pagination. Each entry is `{column, op (in|ni), values}`. Filters whose `column` is absent from the CSV are silently skipped. See architecture.md "Filters".
+- `filters: list = []` — declarative pre-filter applied first: before the grouping, the search, the sort and the 1000-row cap. Each entry is `{column, op (in|ni), values}`. Filters whose `column` is absent from the CSV are silently skipped. See architecture.md "Filters".
 
 ## Search + pagination
 - **Standalone**, controls hit `/chart/table` with `?q=...&page=N` and swap the

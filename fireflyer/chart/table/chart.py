@@ -22,10 +22,10 @@ from fireflyer.params import (
 from fireflyer.scan import scan_chart
 from fireflyer.chart.table import tree as tree_mod
 
-# Row cap. Without measures it bounds the rows *read* (pushed into the scan).
-# With measures it bounds the **groups returned** instead — the aggregation
-# still reads the whole dataset, because totalling the first 1000 rows of a
-# larger file would report a number that is simply wrong.
+# Row cap: the first this many rows of the answer — after the filters, the
+# grouping, the search and the sort (`_rows`), never before them, which would
+# rank or search an arbitrary sample. With no sort a raw table's read stops
+# once it has them; a sort reads every filtered row, in one top-k pass.
 MAX_ROWS = 1000
 
 # Header length past which we assume the two-line clamp in chart.css bites and
@@ -93,13 +93,14 @@ def _format(value, is_num: bool) -> str:
 _KEY_ID = f"{filters_mod.KEY_SEP}[^{filters_mod.KEY_SEP},]*"
 
 
-def _search(df: pl.DataFrame, query: str, measures=()) -> pl.DataFrame:
+def _search(df, query: str, measures=()):
     """Case-insensitive substring match across all columns, stringified — a
     list column's items included. It finds what a cell shows: Unknown for a
     dimension with no value, a dictionary's item by its name (not its id)."""
     needle = query.casefold()
-    columns = [filters_mod.as_text(c, df.schema[c]).str.replace_all(_KEY_ID, "").fill_null(
-        "" if c in measures else filters_mod.UNKNOWN) for c in df.columns]
+    schema = df.collect_schema()                  # a frame, or a lazy one
+    columns = [filters_mod.as_text(c, schema[c]).str.replace_all(_KEY_ID, "").fill_null(
+        "" if c in measures else filters_mod.UNKNOWN) for c in schema.names()]
     haystack = pl.concat_str(columns, separator="\t").str.to_lowercase()
     return df.filter(haystack.str.contains(needle, literal=True))
 
@@ -282,41 +283,50 @@ class Table:
             else self._calcs.column_label(column)
         )
 
-    def _rows(self) -> pl.DataFrame:
-        """The table's rows — raw or grouped, then sorted."""
+    def _rows(self, query: str = "") -> pl.DataFrame:
+        """The table's rows as a viewer reads them, in this order: the
+        filters, the grouping (with `measures`), the search, the sort — and
+        only then the first `MAX_ROWS`. A limit before the sort would rank an
+        arbitrary thousand groups, and one before a filter or the search
+        would hide the rows they find. All on the lazy frame: a sort and a
+        limit together are one top-k pass, and with no sort the limit stops
+        the read once it has its rows."""
         lf = scan_chart(self)
-        df = self._aggregate(lf) if self.measures else self._raw(lf)
+        lf = self._aggregate(lf) if self.measures else self._raw(lf)
+        if query:
+            lf = _search(lf, query, self.measures)
         names, descending = _sort_order(self.sort)
         # Sort by the keys the frame actually has. An unknown name is skipped
         # rather than raised on, matching how filters treat an absent column.
-        keep = [(n, d) for n, d in zip(names, descending) if n in df.columns]
+        have = lf.collect_schema()
+        keep = [(n, d) for n, d in zip(names, descending) if n in have]
         if keep:
             # Unknown (no value) last, in either direction.
-            df = df.sort([n for n, _ in keep], descending=[d for _, d in keep], nulls_last=True)
-        return df
+            lf = lf.sort([n for n, _ in keep], descending=[d for _, d in keep], nulls_last=True)
+        return lf.head(MAX_ROWS).collect()
 
-    def _raw(self, lf: pl.LazyFrame) -> pl.DataFrame:
-        """Row-by-row, no aggregation. `head()` pushes down into the scan, so
-        only ~MAX_ROWS are read from the Parquet, not the whole file."""
-        # Filtered before the columns are picked: a filter may be on a column
-        # the table doesn't show.
-        df = filters_mod.apply(lf.head(MAX_ROWS).collect(), self.filters)
+    def _raw(self, lf: pl.LazyFrame) -> pl.LazyFrame:
+        """Row-by-row, no aggregation: the chart's filters (on any column, so
+        before the columns are picked), then the columns shown."""
+        preds = filters_mod.predicates(self.filters, lf.collect_schema())
+        if preds:
+            lf = lf.filter(*preds)
         if self.columns:
-            df = df.select([c for c in self.columns if c in df.columns])
+            have = lf.collect_schema()
+            lf = lf.select([c for c in self.columns if c in have])
         # A tree column's list is never shown: a row shows its own unit.
-        trees = [c for c, d in (self._dicts or {}).items() if d.tree and c in df.columns]
-        return df.with_columns(pl.col(c).list.first() for c in trees) if trees else df
+        have = lf.collect_schema()
+        trees = [c for c, d in (self._dicts or {}).items() if d.tree and c in have]
+        return lf.with_columns(pl.col(c).list.first() for c in trees) if trees else lf
 
-    def _aggregate(self, lf: pl.LazyFrame) -> pl.DataFrame:
-        """Group by `columns` and compute one output column per measure.
+    def _aggregate(self, lf: pl.LazyFrame) -> pl.LazyFrame:
+        """Group by `columns` and compute one output column per measure —
+        every group, which the sort ranks before any limit.
 
-        Filters apply *before* aggregating — the raw path filters a
-        already-truncated slice, but a total over a filtered-after-the-fact
-        sample would just be wrong. Each measure is computed by the shared calc
+        Filters apply *before* aggregating: a total over rows a filter would
+        drop would be wrong. Each measure is computed by the shared calc
         engine (so a derived ratio and its own per-calc filters behave exactly
-        as they do on the other charts) and the results are joined on the
-        grouping columns.
-        """
+        as they do on the other charts), all in one pass."""
         if self._calcs is None:
             raise calcs_mod.CalcError(
                 "table `measures` are calc keys, so they need a dashboard's "
@@ -327,7 +337,7 @@ class Table:
         if preds:
             lf = lf.filter(*preds)
 
-        return self._measures(lf, [c for c in self.columns if c in schema]).head(MAX_ROWS)
+        return self._measures(lf, [c for c in self.columns if c in schema]).lazy()
 
     def _measures(self, lf: pl.LazyFrame, dims: list[str]) -> pl.DataFrame:
         """`dims`, then one column per measure, a row for each group — every
@@ -372,10 +382,7 @@ class Table:
 
     def _flat_view(self, page: int, query: str, crossfilter: dict | None) -> dict:
         """The rows of a table with no tree: one page of them."""
-        df = self._rows()
-        if query:
-            df = _search(df, query, self.measures)
-        df, page, total_pages = self._page(df, page)
+        df, page, total_pages = self._page(self._rows(query), page)
         measures = [m for m in self.measures if m in df.columns]
         columns = self._columns(df.columns, df.schema, measures)
         dims = [c for c in df.columns if c not in measures]
