@@ -94,7 +94,7 @@ layout:
     html = ce.build_form(doc, "b")
     x_field = html.split('data-param="x"')[1].split("</div>")[0]
     calc_field = html.split('data-param="calc"')[1].split("</div>")[0]
-    assert 'value="order_day" selected' in x_field
+    assert 'name="x" value="order_day" hidden' in x_field and 'data-column="order_day"' in x_field
     assert "order_day" not in calc_field
     assert 'value="revenue_m" selected' in calc_field
 
@@ -845,7 +845,7 @@ def test_the_add_form_lists_a_typed_datasets_calcs(orders_parquet):
     blank = build_add_form(text, "pie", "row", "end")
     assert '<select class="ff-input" name="calc"></select>' in blank
     typed = build_add_form(text, "pie", "row", "end", dataset=orders_parquet, title="By status")
-    assert 'value="n"' in typed and 'value="By status"' in typed and 'value="status"' in typed
+    assert 'value="n"' in typed and 'value="By status"' in typed and 'data-column="status"' in typed
 
 
 def test_the_edit_form_shows_a_left_out_key_as_the_charts_default(orders_parquet):

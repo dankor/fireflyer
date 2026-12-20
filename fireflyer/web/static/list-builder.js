@@ -57,6 +57,12 @@
       if (hit) shown++;
     }
     list.querySelector('.ff-list-none').hidden = shown > 0;
+    // A level found by the search shows: its column's fold opens.
+    if (q) {
+      for (const fold of list.querySelectorAll('.ff-colpick-levels')) {
+        fold.open = [...fold.querySelectorAll('.ff-list-option')].some(o => !o.hidden);
+      }
+    }
   }
 
   // The + only while there's something to add — none once every choice is

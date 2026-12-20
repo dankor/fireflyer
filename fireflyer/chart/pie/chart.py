@@ -263,7 +263,7 @@ class Pie:
         DatasetParam("dataset", "Dataset"),
         TextParam("title", "Title"),
         TextParam("description", "Description"),
-        ColumnParam("column", "Column"),
+        ColumnParam("column", "Column", levels=True),
         CalcParam("calc", "Calc"),
         BoolParam("total", "Show total in centre"),
         FilterListParam("filters", "Filters"),

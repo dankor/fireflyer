@@ -212,21 +212,26 @@ class ColumnParam(Param):
     kind = "column"
     reads = "column"
 
-    def __init__(self, name: str, label: str, optional: bool = False):
+    def __init__(self, name: str, label: str, optional: bool = False, levels: bool = False):
         super().__init__(name, label)
         self.optional = optional
+        # A dimension may be a dictionary's level (`product.group_name`), folded
+        # under its column; a coordinate (the map's) may not.
+        self.levels = levels
 
     def render(self, value, ctx: ParamContext) -> str:
         # One value per row: a list column is no axis or slice (`LIST_KIND`).
         choices = [c for c in ctx.columns if ctx.column_types.get(c) != LIST_KIND]
-        if value not in choices and value not in (None, ""):
-            choices = [str(value), *choices]
-        if self.optional:
-            choices = [("", "—"), *choices]
-        return self._wrap(
-            f'<select class="ff-input" name="{escape(self.name, quote=True)}">'
-            f'{_options(choices, value)}</select>'
-        )
+        if self.levels:
+            choices = with_levels(choices, ctx.column_types)
+        value = str(value or "")
+        if value and value not in choices:
+            choices = [value, *choices]
+        # The filter's column picker, so levels fold under their column; the
+        # editor's script applies a pick (`filter-builder.js`).
+        picker = _column_picker(choices, value, ctx.column_types, name=self.name,
+                                blank="—" if self.optional else "")
+        return self._wrap(f'<span class="ff-param-colpick">{picker}</span>')
 
     def parse(self, form):
         return (form.get(self.name) or "").strip()
@@ -375,11 +380,14 @@ class ListParam(Param):
     def _choices(self, ctx: ParamContext) -> list[str]:
         """What the + offers. A list fed by its siblings is given every column
         and calc here; the script narrows it to the siblings' entries."""
+        # A dictionary's levels (`product.group_name`) right after their column:
+        # a table groups by them and sorts on them.
+        columns = with_levels(ctx.columns, ctx.column_types)
         if self.reads == "columns":
-            return list(ctx.columns)
+            return columns
         if self.reads == "calcs":
             return list(ctx.calcs)
-        return list(dict.fromkeys([*ctx.columns, *ctx.calcs]))
+        return list(dict.fromkeys([*columns, *ctx.calcs]))
 
     def _row(self, entry: str, types: dict) -> str:
         """One entry: the grip, its name (type icon for a column), a direction
@@ -405,10 +413,21 @@ class ListParam(Param):
         script; with nothing left to add there's no + at all (decided here
         when the list's own choices are all it needs — the script keeps it so,
         and decides for a list fed by its siblings)."""
+        def option(c, extra=""):
+            return (f'<button type="button" class="ff-colpick-item ff-list-option{extra}" data-value="{escape(c, quote=True)}">'
+                    f'{type_glyph(types.get(c))}<span>{escape(c)}</span></button>')
+
+        # A column's levels fold under it (+/−), as in the filter's column
+        # picker; the search opens a fold it finds a match in.
+        levels = {c: [k for k in choices if k.startswith(c + ".")] for c in choices}
+        nested = {k for ks in levels.values() for k in ks}
         items = "".join(
-            f'<button type="button" class="ff-colpick-item ff-list-option" data-value="{escape(c, quote=True)}">'
-            f'{type_glyph(types.get(c))}<span>{escape(c)}</span></button>'
-            for c in choices
+            option(c) if not levels[c] else (
+                '<div class="ff-colpick-group">' + option(c)
+                + '<details class="ff-colpick-levels"><summary class="ff-colpick-more" title="Levels"'
+                ' aria-label="Levels"></summary>'
+                + "".join(option(k, " ff-colpick-level") for k in levels[c]) + "</details></div>")
+            for c in choices if c not in nested
         )
         listed = {e.lstrip("+-") if self.directions else e for e in entries}
         spent = not self.options_from and not set(choices) - listed
@@ -700,7 +719,7 @@ def _op_options(ops, current) -> str:
     )
 
 
-def _column_picker(columns, current, types, need="", pick=None) -> str:
+def _column_picker(columns, current, types, need="", pick=None, name="filter_column", blank="") -> str:
     """The column field: the chosen column with its type icon, opening a list
     of every column, each led by its icon. Not a <select>: only Chrome/Edge
     135+ can draw an icon inside one — everywhere else a native menu shows the
@@ -711,7 +730,8 @@ def _column_picker(columns, current, types, need="", pick=None) -> str:
 
     The pick is submitted from a `hidden` text input, not `type="hidden"`: a
     `hidden` field still validates, so `required` (`need`) holds the panel's +
-    back until a column is chosen."""
+    back until a column is chosen. `name` is that input's (a chart param's,
+    for a `ColumnParam`); `blank`, the label of a first entry that clears it."""
     if current:
         shown = f'{type_glyph(types.get(current))}<span class="ff-colpick-name">{escape(current)}</span>'
     else:
@@ -743,6 +763,9 @@ def _column_picker(columns, current, types, need="", pick=None) -> str:
             + '</details></div>'
         )
     items = "".join(parts)
+    if blank:
+        items = (f'<button type="button" class="ff-colpick-item{" is-selected" if not current else ""}"'
+                 f' data-column="">{escape(blank)}</button>') + items
     chevron = (
         '<svg class="ff-colpick-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">'
         '<path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"'
@@ -751,7 +774,7 @@ def _column_picker(columns, current, types, need="", pick=None) -> str:
     return (
         '<details class="ff-colpick">'
         f'<summary class="ff-input ff-colpick-field" aria-label="Column">{shown}{chevron}</summary>'
-        f'<input name="filter_column" value="{escape(current, quote=True)}" hidden{need}>'
+        f'<input name="{escape(name, quote=True)}" value="{escape(current, quote=True)}" hidden{need}>'
         f'<div class="ff-colpick-list" role="listbox" aria-label="Columns">{items}</div>'
         '</details>'
     )
@@ -941,12 +964,13 @@ def columns_read(params: list, values: dict, calcs=None) -> set[str] | None:
     has_calcs = False
     for p in params:
         value = values.get(p.name)
+        # A level (`product.group_name`) is read through its column.
         if p.reads == "column":
             if value:
-                names.add(str(value))
+                names.add(str(value).partition(".")[0])
         elif p.reads == "columns":
             if value:
-                names.update(str(v) for v in value)
+                names.update(str(v).partition(".")[0] for v in value)
             else:
                 every = True
         elif p.reads in ("calc", "calcs"):

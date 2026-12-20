@@ -85,6 +85,11 @@ name; its tooltip adds a muted `#7` after the name, and its legend item has
 the id as a `title`. An id the dictionary doesn't have is null, so it is in
 Unknown.
 
+A **level** of a dictionary as `column` (`city.region`, see `architecture.md`
+→ Dictionaries → A level as a dimension) is a column of its own when the
+chart reads it: a slice per region, Unknown for a city the dictionary lacks
+or one with no region. A click filters on the level.
+
 ## Tree column
 
 A tree column (see `architecture.md` → Dictionaries → Tree columns) needs no

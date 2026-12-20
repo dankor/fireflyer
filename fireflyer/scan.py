@@ -79,22 +79,56 @@ def narrow(lf: pl.LazyFrame, rows: list[dict]) -> pl.LazyFrame:
     return lf.filter(*preds) if preds else lf
 
 
+class ColumnError(ValueError):
+    """A chart names a column its dataset does not have."""
+
+
+def _missing_message(name: str, dataset, have) -> str:
+    base, dot, level = name.partition(".")
+    if dot and base in have:
+        return f"{base!r} has no dictionary, so {name!r} is not one of its levels"
+    return f"the dataset {dataset!r} has no column {name!r}"
+
+
+def _dimensions(chart, values: dict) -> list[str]:
+    """The columns `chart` groups by or shows: its params that read one
+    column, or a list of them."""
+    names = []
+    for p in chart.PARAMS:
+        value = values.get(p.name)
+        if p.reads == "column" and value:
+            names.append(str(value))
+        elif p.reads == "columns" and value:
+            names += [str(v) for v in value]
+    return names
+
+
 def scan_chart(chart) -> pl.LazyFrame:
     """`chart`'s dataset, cut to the columns its params say it reads. A
-    declared name the dataset lacks is left for the chart's own message."""
+    column it groups by or shows that the dataset lacks — a level of a
+    column with no dictionary too — is an error (`ColumnError`), not left
+    out."""
     from fireflyer.params import columns_read
 
     lf = scan(chart.dataset, chart._resolve, chart._calcs)
-    # A column of a dictionary's ids (set by the dashboard): the chart reads
-    # their names, and an id with no item as null (`dictionaries.py`).
-    dicts = getattr(chart, "_dicts", None) or {}
-    if dicts:
-        from fireflyer.dictionaries import with_names
-
-        lf = with_names(lf, dicts)
     values = {p.name: getattr(chart, p.name, None) for p in chart.PARAMS}
+    # A column of a dictionary's ids (set by the dashboard): the chart reads
+    # their names, and an id with no item as null (`dictionaries.py`). A
+    # level it groups by (`product.group_name`) is a column of its own, read
+    # from the ids first.
+    dicts = getattr(chart, "_dicts", None) or {}
+    levels = [name for name in _dimensions(chart, values) if "." in name]
+    if dicts:
+        from fireflyer.dictionaries import with_levels, with_names
+
+        lf = with_names(with_levels(lf, dicts, levels), dicts)
+    have = lf.collect_schema()
+    missing = [name for name in _dimensions(chart, values) if name not in have]
+    if missing:
+        raise ColumnError(_missing_message(missing[0], chart.dataset, have))
     used = columns_read(chart.PARAMS, values, chart._calcs)
     if used is not None:
+        used = used | set(levels)
         kept = [c for c in lf.collect_schema().names() if c in used]
         # A chart that reads no column — a bare count — still needs the rows: a
         # frame of no columns has none. One column keeps them, the cheapest kept.

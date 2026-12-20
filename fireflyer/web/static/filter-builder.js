@@ -59,6 +59,34 @@ window.ffFilterBuilder = {
     row.querySelector('.ff-filter-choices').outerHTML = await res.text();
   }
 
+  // The picked column in the field, and its name and icon on the closed
+  // picker; "" is the blank entry (`—`, a param that may be unset).
+  function pickColumn(param, item) {
+    const field = param.querySelector('input[hidden]');
+    field.value = item.dataset.column;
+    const shown = param.querySelector('.ff-colpick-field');
+    const chevron = shown.querySelector('.ff-colpick-chevron');
+    shown.replaceChildren();
+    if (item.dataset.column) {
+      const glyph = item.querySelector('.ff-type-glyph');
+      if (glyph) shown.append(glyph.cloneNode(true));
+      const name = document.createElement('span');
+      name.className = 'ff-colpick-name';
+      name.textContent = item.dataset.column;
+      shown.append(name);
+    } else {
+      const none = document.createElement('span');
+      none.className = 'ff-placeholder';
+      none.textContent = 'Column';
+      shown.append(none);
+    }
+    if (chevron) shown.append(chevron);
+    for (const other of param.querySelectorAll('.ff-colpick-item')) other.classList.toggle('is-selected', other === item);
+    item.closest('.ff-colpick').open = false;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
   document.addEventListener('click', e => {
     const add = e.target.closest('.ff-filters .ff-filter-add');
     if (add) {
@@ -71,6 +99,13 @@ window.ffFilterBuilder = {
     // does it over htmx. An entry that isn't a column (a page's own, as the
     // permissions' Full) is the page's to handle.
     const item = e.target.closest('.ff-colpick-item');
+    // A chart's column param (`ColumnParam`): the pick goes in its field,
+    // and the chart form's own listeners redraw the preview.
+    const param = item && item.closest('.ff-param-colpick');
+    if (param && item.dataset.column !== undefined) {
+      e.preventDefault();
+      pickColumn(param, item);
+    }
     const row = item && item.closest('.ff-filter-row');
     if (row && item.dataset.column !== undefined) {
       e.preventDefault();

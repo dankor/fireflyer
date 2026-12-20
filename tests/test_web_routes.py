@@ -777,7 +777,7 @@ def test_a_form_that_wouldnt_save_previews_why(client):
 def test_a_chart_that_cant_draw_previews_as_the_dashboard_would(client):
     """It would save — the chart's own error shows in its card, as on the dashboard."""
     html = _preview(client, cid="b", type="bar", dataset="orders", title="T", x="nope", calc="n")
-    assert "ff-preview-board" in html and "unable to find column" in html
+    assert "ff-preview-board" in html and "the dataset &#x27;orders&#x27; has no column &#x27;nope&#x27;" in html
 
 
 def test_the_previews_own_controls_redraw_just_its_cell(client):

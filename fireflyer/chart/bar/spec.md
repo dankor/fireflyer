@@ -173,6 +173,11 @@ its tooltip adds a muted `#7` after the name (of the bucket and of the
 series), and a legend item has the id as a `title`. An id the dictionary
 doesn't have is null, so it is in Unknown.
 
+A dictionary's **level** as `x` or `y` (`city.region`, see `architecture.md`
+→ Dictionaries → A level as a dimension) is a column of its own: a bar (or a
+segment) per region, Unknown for a city the dictionary lacks or one with no
+region. A click filters on the level.
+
 A tree column as `x` or `y` (see `architecture.md` → Dictionaries → Tree
 columns) gives a bar for each unit of its first level: the root, or each unit
 a filter picks. A row under two picks counts in both bars.

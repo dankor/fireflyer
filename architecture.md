@@ -879,11 +879,27 @@ Unknown (`config_edit._dictionary_choices`); each item has its id as a
 tooltip (`params._id_title`), so two items with one name are two lines. A filter on a dashboard can choose
 a **level** — every column of the dictionary but `id` — written
 `city.region`; the column list folds the levels under their column behind a
-+/− (`params.with_levels`, `_column_picker`). A chart's own column fields
-(`x`, `column`) don't take a level. A role's filters (a dataset's
++/− (`params.with_levels`, `_column_picker`). A role's filters (a dataset's
 permissions) name ids only: no levels, no Unknown — a filter row with no
 dashboard behind it offers neither. In a column calc's formula the column
 gives the id (it is made before the names); in an aggregate calc's, the name.
+
+**A level as a dimension.** A chart groups by a level as by any column: a
+table's `columns: [product.group_name]`, a pie's `column:`, a bar's `x:` or
+`y:`. `scan_chart` makes it a column of that name, the level of the row's item,
+read from the ids before they become names (`dictionaries.with_levels`): an id
+with no item, or an item with no value at the level, is null — **Unknown**.
+What a chart reads (`params.columns_read`, the uses index) is its column, never
+the level. A click on a level's value is a filter on the level
+(`product.group_name = X`); Unknown keeps the rows of both kinds (`ids_where`
+with null). A level a dictionary lacks, a "level" of a column with no
+dictionary, and a tree column's level are errors in the chart, as is any
+column a chart groups by or shows that its dataset lacks (`scan.ColumnError`)
+— a table no longer leaves one out without a word. A calc's formula does not
+read a level. In the chart form, the pie's and the bar's column fields
+(`ColumnParam(levels=True)`, the filter's column picker, `filter-builder.js`
+applies a pick) and the table's lists (`ListParam`, `list-builder.js`) fold
+each column's levels under it (+/−); the search opens a fold it finds a match in.
 
 **Tree columns.** A fact column can hold, for each row, a **list** of a
 dictionary's ids, from the row's own unit to the root: `[5, 2, 1]` is Kyiv,
@@ -954,8 +970,7 @@ also when you compare or restore an older version of the fact.
 as `dict(<dictionary>)` and a tree column as `tree(<dictionary>)`, and its
 prompt has a Dictionaries section.
 
-For later: grouping a chart by a level (`city.region` as a bar's `x`: the
-same swap as the names, `with_names`, with the level's values), a dictionary as a chart's dataset (a tree or a
+For later: a dictionary as a chart's dataset (a tree or a
 table can show its levels), `city.name` in a formula, and a history of builds
 with their errors.
 
