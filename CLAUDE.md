@@ -4,7 +4,7 @@ Guidance for Claude Code (claude.ai/code) and human contributors working in this
 
 ## What Fireflyer is
 
-A Python library that turns a CSV into an HTML visualization in a few lines of code. The user imports `fireflyer as ff`, calls `ff.chart.table(...)`, `ff.chart.pie(...)`, `ff.chart.bar(...)`, `ff.chart.map(...)`, or `ff.chart.number(...)`, and gets HTML back. Dashboards compose charts from a single YAML file. Polars is an internal implementation detail — the user never touches it.
+A Python library that turns a CSV into an HTML visualization in a few lines of code. The user imports `fireflyer as ff`, calls `ff.chart.table(...)`, `ff.chart.pie(...)`, `ff.chart.bar(...)`, `ff.chart.heat(...)`, `ff.chart.map(...)`, or `ff.chart.number(...)`, and gets HTML back. Dashboards compose charts from a single YAML file. Polars is an internal implementation detail — the user never touches it.
 
 Core flow, kept deliberately flat:
 
@@ -23,8 +23,8 @@ Charts are declarations, not stateful objects. Every render re-scans the Parquet
 ```
 fireflyer/
 ├── chart/
-│   ├── table/  pie/  bar/  map/  number/   # each: chart.py, chart.html, chart.css, icon.svg, spec.md
-│   └── __init__.py                         # exposes table/pie/bar/map/number as ff.chart.*
+│   ├── table/  pie/  bar/  heat/  map/  number/   # each: chart.py, chart.html, chart.css, icon.svg, spec.md
+│   └── __init__.py                         # exposes table/pie/bar/heat/map/number as ff.chart.*
 ├── dashboard.py                        # YAML dashboard: parse, validate, render
 ├── groups.py                           # groups: name rules, `group:dataset` references, URL escaping
 ├── datasets.py                         # DatasetStore: versioned uploads -> Parquet; a YAML doc per dataset

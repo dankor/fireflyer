@@ -1,0 +1,272 @@
+/* ── Theme tokens ───────────────────────────────────────────────────────────
+   Light + dark palettes as CSS custom properties. Selection is automatic
+   (prefers-color-scheme) unless a `data-ff-theme="light|dark"` attribute on this
+   chart, its `.fireflyer-chart-root` wrapper, or any ancestor (e.g. the
+   dashboard, or <html> in the editor) overrides it. Mirrored across every
+   chart.css and dashboard.css — no shared stylesheet by design (architecture.md,
+   "Theming"). Keep the palettes in sync. */
+.fireflyer-chart {
+  --ff-ink: #20242b;
+  --ff-title: #323232;
+  --ff-muted: #5e6975;
+  --ff-faint: #8a929c;
+  --ff-panel: #ffffff;
+  --ff-border: #e0e0e0;
+  --ff-border-strong: #d6d8dc;
+  --ff-accent: #20a7c9;
+  --ff-tooltip-bg: #20242b;
+  --ff-tooltip-ink: #ffffff;
+  --ff-shadow: rgba(0, 0, 0, 0.04);
+  --ff-shadow-strong: rgba(0, 0, 0, 0.18);
+}
+@media (prefers-color-scheme: dark) {
+  .fireflyer-chart {
+    --ff-ink: #e6e8ec;
+    --ff-title: #f2f4f7;
+    --ff-muted: #a3adbd;
+    --ff-faint: #7f8a99;
+    --ff-panel: #1b2635;
+    --ff-border: #2c384a;
+    --ff-border-strong: #3a475c;
+    --ff-accent: #20a7c9;
+    --ff-tooltip-bg: #0c1320;
+    --ff-tooltip-ink: #e6e8ec;
+    --ff-shadow: rgba(0, 0, 0, 0.4);
+    --ff-shadow-strong: rgba(0, 0, 0, 0.55);
+  }
+}
+[data-ff-theme="light"] .fireflyer-chart,
+.fireflyer-chart[data-ff-theme="light"] {
+  --ff-ink: #20242b;
+  --ff-title: #323232;
+  --ff-muted: #5e6975;
+  --ff-faint: #8a929c;
+  --ff-panel: #ffffff;
+  --ff-border: #e0e0e0;
+  --ff-border-strong: #d6d8dc;
+  --ff-accent: #20a7c9;
+  --ff-tooltip-bg: #20242b;
+  --ff-tooltip-ink: #ffffff;
+  --ff-shadow: rgba(0, 0, 0, 0.04);
+  --ff-shadow-strong: rgba(0, 0, 0, 0.18);
+}
+[data-ff-theme="dark"] .fireflyer-chart,
+.fireflyer-chart[data-ff-theme="dark"] {
+  --ff-ink: #e6e8ec;
+  --ff-title: #f2f4f7;
+  --ff-muted: #a3adbd;
+  --ff-faint: #7f8a99;
+  --ff-panel: #1b2635;
+  --ff-border: #2c384a;
+  --ff-border-strong: #3a475c;
+  --ff-accent: #20a7c9;
+  --ff-tooltip-bg: #0c1320;
+  --ff-tooltip-ink: #e6e8ec;
+  --ff-shadow: rgba(0, 0, 0, 0.4);
+  --ff-shadow-strong: rgba(0, 0, 0, 0.55);
+}
+
+.fireflyer-chart {
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Helvetica, Arial, sans-serif;
+  color: var(--ff-ink);
+  background: var(--ff-panel);
+  border: 1px solid var(--ff-border);
+  border-radius: 4px;
+  padding: 16px 20px;
+  box-shadow: 0 1px 2px var(--ff-shadow);
+  margin: 0 0 16px 0;
+}
+.fireflyer-chart .fireflyer-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ff-title);
+  letter-spacing: -0.01em;
+  margin: 0 0 12px 0;
+}
+/* ── The heat map ──────────────────────────────────────────────────────────
+   A grid of cells (`chart.html`): a cell's colour is the accent mixed into the
+   card's colour, by the cell's share of the ramp (`--ff-heat-mix`, set inline
+   from the value) — so it follows the theme: light cells on a light card,
+   dark ones on a dark card, the highest value the full accent. */
+.fireflyer-heat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The grid scrolls inside the card: it fills the room the card has, and a
+   cell keeps its smallest size (the grid's tracks) past that. */
+.fireflyer-heat-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.fireflyer-heat-grid {
+  display: grid;
+  gap: 3px;
+  height: 100%;
+  min-height: 0;
+}
+.fireflyer-heat-cell {
+  position: relative;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ff-accent) var(--ff-heat-mix), var(--ff-panel));
+  color: var(--ff-ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.fireflyer-heat-cell.is-strong { color: #ffffff; }
+/* A pair with no rows: an outline, no colour — "no data" is not 0. */
+.fireflyer-heat-cell.is-empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--ff-border);
+}
+.fireflyer-heat-cell[role="button"] { cursor: pointer; }
+.fireflyer-heat-cell[role="button"]:hover { box-shadow: inset 0 0 0 2px var(--ff-title); }
+/* The value, centred; the container its width is measured on (the rule a
+   length in `chart.html` hides one that doesn't fit). */
+.fireflyer-heat-fit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  container: ff-heat-cell / inline-size;
+  pointer-events: none;
+}
+.fireflyer-heat-val { white-space: nowrap; }
+/* The names: the rows' on the left, the columns' along the bottom, kept in
+   view while the grid scrolls. A click on one filters on it. */
+.fireflyer-heat-name {
+  font-size: 11.5px;
+  color: var(--ff-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--ff-panel);
+}
+.fireflyer-heat-row {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  max-width: 220px;
+  display: flex;
+  align-items: center;
+  padding-right: 10px;
+}
+.fireflyer-heat-col {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+.fireflyer-heat-col > span { overflow: hidden; text-overflow: ellipsis; }
+/* Long column names (dates) read from the bottom up, so a narrow cell holds
+   them. */
+.fireflyer-heat-tall .fireflyer-heat-col > span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  max-height: 96px;
+}
+.fireflyer-heat-corner {
+  position: sticky;
+  left: 0;
+  bottom: 0;
+  z-index: 2;
+  background: var(--ff-panel);
+}
+.fireflyer-heat-name[role="button"] { cursor: pointer; }
+.fireflyer-heat-name[role="button"]:hover { color: var(--ff-title); }
+.fireflyer-heat-name.is-active { color: var(--ff-accent); font-weight: 600; }
+.fireflyer-heat .is-unknown { font-style: italic; }
+/* A selection: the rest fades, as the other charts do. */
+.fireflyer-heat.has-selection .fireflyer-heat-cell:not(.is-active):not(.is-empty) { opacity: 0.35; }
+/* The cell's card: hidden, then over the cell on hover. Anchored to the cell
+   (a real CSS box) where the browser can, so the grid's scroll can't cut it
+   off; else above the cell, in it. */
+.fireflyer-heat-tip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  min-width: 140px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--ff-tooltip-bg);
+  color: var(--ff-tooltip-ink);
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px var(--ff-shadow-strong);
+  pointer-events: none;
+}
+@supports (anchor-name: --x) {
+  /* Under its cell — over a top row it would meet the page's top bar — and
+     above it where there is no room below. */
+  .fireflyer-heat-tip {
+    position: fixed;
+    top: anchor(bottom);
+    bottom: auto;
+    left: anchor(center);
+    margin-top: 6px;
+    position-try-fallbacks: flip-block;
+  }
+}
+.fireflyer-heat-cell:hover > .fireflyer-heat-tip { display: block; }
+.fireflyer-heat-tip-head { font-weight: 600; margin-bottom: 3px; }
+.fireflyer-heat-tip-row { display: flex; gap: 12px; }
+.fireflyer-heat-tip-val { margin-left: auto; font-variant-numeric: tabular-nums; }
+.fireflyer-heat-tip-desc { margin-top: 3px; opacity: 0.75; white-space: normal; max-width: 260px; }
+/* Under the grid: the ramp with its two ends, and what `limit` left out. */
+.fireflyer-heat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+.fireflyer-heat-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  max-width: 420px;
+  font-size: 11px;
+  color: var(--ff-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fireflyer-heat-ramp {
+  flex: 1 1 auto;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right,
+    color-mix(in srgb, var(--ff-accent) var(--ff-heat-low), var(--ff-panel)),
+    var(--ff-accent));
+}
+.fireflyer-heat-more { font-size: 11px; color: var(--ff-faint); white-space: nowrap; margin-left: auto; }
+.fireflyer-heat-none { color: var(--ff-muted); font-size: 13px; padding: 24px 0; text-align: center; }
+/* The time grain of a date on `x`: the bar's picker. */
+.fireflyer-heat-grain {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--ff-border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.fireflyer-heat-grain-seg {
+  appearance: none;
+  border: 0;
+  border-left: 1px solid var(--ff-border);
+  background: transparent;
+  color: var(--ff-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 5px;
+  cursor: pointer;
+}
+.fireflyer-heat-grain-seg:first-child { border-left: 0; }
+.fireflyer-heat-grain-seg:hover { color: var(--ff-title); background: color-mix(in srgb, var(--ff-border) 45%, transparent); }
+.fireflyer-heat-grain-seg.is-active { color: var(--ff-title); background: var(--ff-border); font-weight: 600; }

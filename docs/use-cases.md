@@ -24,6 +24,7 @@ column of every type to filter.
   - [Arrange the layout with code](#arrange-the-layout-with-code)
   - [Arrange the layout with AI](#arrange-the-layout-with-ai)
   - [Switch between charts](#switch-between-charts)
+  - [Show two dimensions in a heat map](#show-two-dimensions-in-a-heat-map)
   - [Compare versions](#compare-versions)
 - [Filters](#filters)
   - [Filter with a built-in filter](#filter-with-a-built-in-filter)
@@ -180,6 +181,34 @@ you cannot see filters the page, its tab is coloured. The chart has a thin
 line at its top.
 
 ![Switching tabs, a filtered tab, and a chart moved into a new tab](../media/switch.webp)
+
+### Show two dimensions in a heat map
+
+A **heat map** is a grid: the values of one column down, the values of
+another across, and each cell coloured by a calc's value for that pair. The
+darker the cell, the bigger the value; the bar under the grid gives the two
+ends. A pair with no rows is an empty outline.
+
+```yaml
+channel_week:
+  type: heat
+  dataset: orders
+  title: Revenue by channel over time
+  y: channel            # the rows
+  x: order_day          # the columns: a date, so in time order
+  calc: revenue
+  sort: [-revenue]      # optional: each axis by its total, the biggest first
+  limit: 100            # the most rows, and the most columns
+```
+
+Hover a cell to read its value. A value also shows in the cell when the cell
+is wide enough. A date buckets to a grain that fits; pick another with the
+**A Y Q M W D** buttons under the grid. Click a cell to filter the page on
+both its row and its column, or click a row's or a column's name to filter on
+that one. When the grid is bigger than the chart, it scrolls, and the names
+stay in view.
+
+![A heat map: a cell's value, the weeks, then a channel picked](../media/heat.webp)
 
 ### Compare versions
 

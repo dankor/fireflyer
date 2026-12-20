@@ -703,6 +703,39 @@ def filter_level(clip: Clip) -> None:
     _look(clip, badge, 3.0)
 
 
+def heat(clip: Clip) -> None:
+    """docs/use-cases.md → "Show two dimensions in a heat map": the demo's
+    "Revenue by channel over time" — a cell's card on hover, the grain picker
+    to weeks, then a click on a cell and on a row's name, which filter the
+    rest of the page."""
+    page = clip.page
+    chart = ".fireflyer-dashboard-cell[data-cid=channel_week]"
+    clip.goto("/d/demo/orders-overview#Breakdowns")
+    clip.hold(1.0)
+    page.locator(chart).evaluate("e => e.scrollIntoView({block: 'start'})")
+    clip.hold(1.0)
+    cells = f"{chart} .fireflyer-heat-cell:not(.is-empty)"
+    for i in (3, 9, 14):
+        clip.move(f"{cells} >> nth={i}")
+        clip.hold(1.0)                                              # its card
+    def settled(seconds: float) -> None:
+        """A click redraws the page: wait for it, and keep the chart in view."""
+        page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
+        page.locator(chart).evaluate("e => e.scrollIntoView({block: 'start'})")
+        clip.hold(seconds)
+
+    clip.click(f"{chart} .fireflyer-heat-grain-seg[title=Week]", settle=0.3)
+    settled(1.4)
+    clip.move(f"{cells} >> nth=6")
+    clip.hold(0.8)
+    clip.click(f"{cells} >> nth=6", settle=0.3)                     # both dimensions
+    settled(2.2)
+    clip.click(f"{cells} >> nth=6", settle=0.3)                     # off again
+    settled(1.2)
+    clip.click(f"{chart} .fireflyer-heat-row >> nth=0", settle=0.3)  # one channel
+    settled(2.6)
+
+
 def group_level(clip: Clip) -> None:
     """docs/use-cases.md → "Group a chart by a dictionary level": in edit mode
     the pie's column becomes `channel.kind` (+ under `channel`), the preview
@@ -876,7 +909,7 @@ SCENES = {
     "filter-yes-no": filter_yes_no, "filter-list": filter_list,
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
-    "filter-level": filter_level, "group-level": group_level, "tree": tree, "filter-tree": filter_tree,
+    "filter-level": filter_level, "group-level": group_level, "heat": heat, "tree": tree, "filter-tree": filter_tree,
     "same-name": same_name, "switch": switch,
 }
 

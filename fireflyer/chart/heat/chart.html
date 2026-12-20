@@ -1,0 +1,71 @@
+<style>{{ css|safe }}</style>
+{#- A cell's value shows only when the cell is wide enough for it: one rule a
+    length of value, on the cell's own width (a container query). -#}
+{%- if fits %}
+<style>
+{%- for n, px in fits %}
+@container ff-heat-cell (max-width: {{ px - 1 }}px) { .fireflyer-heat-val[data-len="{{ n }}"] { display: none; } }
+{%- endfor %}
+</style>
+{%- endif %}
+{%- macro click(token) -%}
+{%- if crossfilter and token %} hx-post="{{ crossfilter.endpoint }}" hx-target="{{ crossfilter.target }}" hx-swap="outerHTML" hx-include="{{ crossfilter.include }}" hx-vals='{{ {"toggle": token}|tojson }}' role="button" tabindex="0"{% endif -%}
+{%- endmacro -%}
+<article class="fireflyer-chart fireflyer-heat{% if has_selection %} has-selection{% endif %}"{% if ff_theme %} data-ff-theme="{{ ff_theme }}"{% endif %}>
+  <div class="fireflyer-title">{{ title }}</div>
+  {%- if empty %}
+  <div class="fireflyer-heat-none">No data</div>
+  {%- else %}
+  {#- The grid scrolls inside the card; the row names (left) and the column
+      names (bottom) stay in view. -#}
+  <div class="fireflyer-heat-scroll">
+    <div class="fireflyer-heat-grid{% if tall %} fireflyer-heat-tall{% endif %}" style="grid-template-columns: max-content repeat({{ cols|length }}, minmax(36px, 1fr)); grid-template-rows: repeat({{ rows|length }}, minmax(24px, 1fr)) max-content;">
+      {%- for row in rows %}
+      {%- set r = loop.index0 %}
+      <div class="fireflyer-heat-name fireflyer-heat-row{% if row.is_unknown %} is-unknown{% endif %}{% if row.is_active %} is-active{% endif %}"{% if row.id %} title="#{{ row.id }}"{% endif %}{{ click(row.token) }}>{{ row.text }}</div>
+      {%- for cell in grid[r] %}
+      {%- if cell.empty %}
+      <div class="fireflyer-heat-cell is-empty" title="{{ cell.row }} · {{ cell.col }}"></div>
+      {%- else %}
+      <div class="fireflyer-heat-cell{% if cell.strong %} is-strong{% endif %}{% if cell.is_active %} is-active{% endif %}" style="--ff-heat-mix: {{ cell.mix }}%; anchor-name: {{ cell.anchor }}" aria-label="{{ cell.row }} · {{ cell.col }}: {{ cell.text }}"{{ click(cell.token) }}>
+        <span class="fireflyer-heat-fit"><span class="fireflyer-heat-val" data-len="{{ cell.len }}">{{ cell.text }}</span></span>
+        <div class="fireflyer-heat-tip" role="tooltip" style="position-anchor: {{ cell.anchor }}">
+          <div class="fireflyer-heat-tip-head"><span{% if cell.row_unknown %} class="is-unknown"{% endif %}>{{ cell.row }}</span> · <span{% if cell.col_unknown %} class="is-unknown"{% endif %}>{{ cell.col }}</span></div>
+          <div class="fireflyer-heat-tip-row">
+            {%- if calc_name %}<span class="fireflyer-heat-tip-name">{{ calc_name }}</span>{% endif %}
+            <span class="fireflyer-heat-tip-val">{{ cell.exact }}</span>
+          </div>
+          {%- if calc_desc %}<div class="fireflyer-heat-tip-desc">{{ calc_desc }}</div>{% endif %}
+        </div>
+      </div>
+      {%- endif %}
+      {%- endfor %}
+      {%- endfor %}
+      <div class="fireflyer-heat-corner"></div>
+      {%- for col in cols %}
+      <div class="fireflyer-heat-name fireflyer-heat-col{% if col.is_unknown %} is-unknown{% endif %}{% if col.is_active %} is-active{% endif %}" title="{{ col.text }}{% if col.id %} #{{ col.id }}{% endif %}"{{ click(col.token) }}><span>{{ col.text }}</span></div>
+      {%- endfor %}
+    </div>
+  </div>
+  <div class="fireflyer-heat-foot">
+    {#- The ramp, from the lowest value (or 0) to the highest. -#}
+    <div class="fireflyer-heat-legend">
+      <span class="fireflyer-heat-legend-end">{{ low }}</span>
+      <span class="fireflyer-heat-ramp" style="--ff-heat-low: {{ low_share }}%" aria-hidden="true"></span>
+      <span class="fireflyer-heat-legend-end">{{ high }}</span>
+    </div>
+    {%- if hidden_rows or hidden_cols %}
+    <span class="fireflyer-heat-more">
+      {%- if hidden_rows %}+{{ hidden_rows }} rows{% endif %}{% if hidden_rows and hidden_cols %} · {% endif %}{% if hidden_cols %}+{{ hidden_cols }} columns{% endif %} not shown
+    </span>
+    {%- endif %}
+    {%- if grain_options %}
+    <div class="fireflyer-heat-grain" role="group" aria-label="Time grain">
+      {%- for g in grain_options %}
+      <button type="button" class="fireflyer-heat-grain-seg{% if g.is_active %} is-active{% endif %}" title="{{ g.title }}" aria-pressed="{{ 'true' if g.is_active else 'false' }}" hx-post="{{ refresh.endpoint }}" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-vals='{"cid": "{{ refresh.cid }}", "col": "{{ refresh.col }}", "row": "{{ refresh.row }}", "set_grain": "{{ g.token }}"}'>{{ g.abbr }}</button>
+      {%- endfor %}
+    </div>
+    {%- endif %}
+  </div>
+  {%- endif %}
+</article>

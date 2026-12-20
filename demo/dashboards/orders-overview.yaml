@@ -147,6 +147,15 @@ charts:
     calc: revenue
     top: 5
     direction: vertical
+  # A heat map: `y` the rows, `x` the columns, each cell a calc's value. A
+  # date buckets to a grain picked to fit, with the bar's grain picker.
+  channel_week:
+    type: heat
+    dataset: orders
+    title: Revenue by channel over time
+    y: channel
+    x: order_day
+    calc: revenue
   # The other dataset: its own calc, its own filters.
   sessions:
     type: bar
@@ -236,6 +245,7 @@ layout:
         - ["@42", "top_channels:55", "channel_pie:45"]
       Statuses:
         - ["@36", "by_status:60", "totals:40"]
+    - ["@52", "channel_week"]
     - "Traffic, from a second dataset"
     - ["@30", "sessions"]
 

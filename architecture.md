@@ -1123,8 +1123,9 @@ intersect with the chart's own `filters` and any active crossfilter.
 
 Charts consume a calc by key: number (the scalar KPI, inheriting the calc's
 format — but keeping its own `title`), pie (slice size; the centre total is the
-calc re-aggregated over the whole dataset), bar (segment size per `x,y`), map
-(per-hex weight; `count`/`sum` only). Those take **one** calc, under `calc:`.
+calc re-aggregated over the whole dataset), bar (segment size per `x,y`), heat
+(a cell's colour per `y,x`), map (per-hex weight; `count`/`sum` only). Those
+take **one** calc, under `calc:`.
 
 The **table takes a list**, under `measures:` — one aggregated column per key,
 grouped by its `columns:`. With no `measures` it stays row-by-row and `columns`
@@ -1193,6 +1194,23 @@ charts:
 * Wherever a chart names a **column** (`x`, `y`, `column`, a filter's `column`), a **column calc** key works too — those are materialized onto the scan and are indistinguishable from real dataset columns downstream. See **Calcs**.
 * A **temporal** `x` on a bar chart is bucketed to a time grain the chart picks itself (finest grain whose bucket count fits the readable bar cap) and ordered chronologically. There is no YAML setting for it; a viewer can override the pick with the chart's grain picker (a segmented control under the axis), and a long axis is **windowed** to a bounded number of bars with a scale to move the window. Both live in one `<cid>|<grain>|<offset>` token in the page's hidden inputs beside the crossfilter tokens — per viewer, never persisted — and both move by plain htmx post, so neither needs JavaScript. Unlike crossfilter, they affect only their own chart, so they re-render **that cell alone** via `/dashboard/cell` and write the page-level token back with an out-of-band swap. See `fireflyer/chart/bar/spec.md`.
 * Remaining keys map directly to that chart's Python constructor arguments. A chart's YAML schema is its constructor — no extra translation layer.
+
+* A **heat map** (`type: heat`, `fireflyer/chart/heat/spec.md`) is a grid of
+  `y` (rows) by `x` (columns), each cell coloured by a calc's value: the theme's
+  accent mixed into the card's colour by the cell's share of the ramp (0, or
+  the smallest value below 0, to the largest), a legend bar under the grid with
+  its two ends. It is HTML — a CSS grid — not SVG, so its names stay in view
+  while it scrolls (`sticky`), each cell has its own tooltip card anchored to a
+  real box, and a value shows in a cell only when it fits (a container query).
+  The pairs come from one `CalcSet.aggregate(lf, [y, x], calc)`; a pair with no
+  rows is an empty outline. One `sort:` list orders both axes (each takes the
+  first key about it: its column by name, the calc by total; no key: rows by
+  total, columns by name); `limit` (100) caps each axis, the biggest — or, for
+  a date, the latest — kept, with a note of the rest. A date axis buckets with
+  the bar's grain helpers (`chart/bar` `pick_grain`, `grain_options`,
+  `label_expr`, shared), capped at `limit` buckets; a date on `x` has the grain
+  picker, which posts the same `<cid>|<grain>` token. A click on a cell filters
+  both dimensions in one token (the bar segment's shape), on a name its one.
 
 ## Chart params & editor modal
 

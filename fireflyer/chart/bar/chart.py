@@ -84,10 +84,10 @@ MAX_BARS = 52
 DIRECTIONS = ("horizontal", "vertical")
 
 # Time grains a temporal x-axis can bucket into, **finest first** (the order
-# `_pick_grain` walks): the Polars `dt.truncate` unit, the strftime pattern for
+# `pick_grain` walks): the Polars `dt.truncate` unit, the strftime pattern for
 # the axis label, and the picker's segment letter. Day is the floor — a bar per
 # hour is a different chart, not a grain of this one. Quarters have no strftime
-# code, so `_label_expr` composes them by hand.
+# code, so `label_expr` composes them by hand.
 GRAINS = (
     ("day", "1d", "%Y-%m-%d", "D"),
     ("week", "1w", "%Y-%m-%d", "W"),   # labelled by the week's Monday
@@ -97,9 +97,10 @@ GRAINS = (
 )
 
 
-def _pick_grain(lf: pl.LazyFrame, column: str, dtype):
-    """The finest grain whose bucket count fits `MAX_BARS`, or None when the
-    column isn't temporal (a categorical axis isn't bucketed at all).
+def pick_grain(lf: pl.LazyFrame, column: str, dtype, most: int = MAX_BARS):
+    """The finest grain whose bucket count fits `most` (`MAX_BARS`), or None
+    when the column isn't temporal (a categorical axis isn't bucketed at all).
+    Shared with the heat map, whose `limit` is its `most`.
 
     Counts the distinct buckets every candidate would produce in **one** pass
     rather than estimating from the calendar span, so sparse data — three days
@@ -113,12 +114,12 @@ def _pick_grain(lf: pl.LazyFrame, column: str, dtype):
         for name, every, _, _ in GRAINS
     ).collect()
     for grain in GRAINS:
-        if counts[grain[0]][0] <= MAX_BARS:
+        if counts[grain[0]][0] <= most:
             return grain
     return GRAINS[-1]  # even whole years overflow — nothing coarser to offer
 
 
-def _grain_options(chosen, override: str, emitter) -> list[dict]:
+def grain_options(chosen, override: str, emitter) -> list[dict]:
     """Segments for the in-chart grain picker: an `Auto` segment then every
     grain, **coarsest first** (Y Q M W D) so the strip reads left-to-right from
     the widest view down. Empty for a non-temporal axis, or outside a dashboard
@@ -173,7 +174,7 @@ def _relabel(bars: list[dict], legend: list[dict]) -> None:
         row["label"], row["is_unknown"] = filters_mod.label_of(row["label"])
 
 
-def _label_expr(column: str, grain) -> pl.Expr:
+def label_expr(column: str, grain) -> pl.Expr:
     """Axis label for each bucket, as a Polars expression so hundreds of them
     are formatted in one vectorized pass instead of a Python `strftime` per row:
     `2026-06-01`, `2026-06`, `2026 Q2`, `2026`. Quarters have no strftime code,
@@ -635,12 +636,12 @@ class Bar:
         # grain (rolling day-level values up in Python would break `avg`/`dcount`).
         # `grain` overrides that pick — the viewer clicked the in-chart picker.
         dtype = schema.get(self.x)
-        chosen = _pick_grain(lf, self.x, dtype)
+        chosen = pick_grain(lf, self.x, dtype)
         if chosen and grain:
             chosen = next((g for g in GRAINS if g[0] == grain), chosen)
         if chosen:
             lf = lf.with_columns(pl.col(self.x).dt.truncate(chosen[1]))
-        grain_options = _grain_options(chosen, grain, ctx.get("emitter"))
+        grain_segments = grain_options(chosen, grain, ctx.get("emitter"))
 
         calcs, key = self._resolve_calc()
         # `"_"` is the synthetic key for an inline/standalone calc with no real
@@ -660,7 +661,7 @@ class Bar:
             .drop_nulls(calcs_mod.VALUE)
             .filter(pl.col(calcs_mod.VALUE) != 0)
             .with_columns(
-                _label_expr(self.x, chosen).alias(_X_LABEL),
+                label_expr(self.x, chosen).alias(_X_LABEL),
                 # One synthetic, unnamed series when there's no `y`, so the
                 # stacking machinery below runs unchanged with a single layer.
                 (
@@ -837,7 +838,7 @@ class Bar:
             sideways=sideways,
             scrolls=scrolls,
             scale=_scale(len(all_x), window, grain, emitter, all_x),
-            grain_options=grain_options,
+            grain_options=grain_segments,
             refresh=refresh,
             has_selection=bool(selected),
             crossfilter=crossfilter,
