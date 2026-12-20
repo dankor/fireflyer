@@ -1001,7 +1001,7 @@ layout:
   - ["@30", "b:1"]
 """
     field = ce.build_form(doc, "b").split('data-param="y"')[1].split("</div>")[0]
-    assert '<option value=""' in field
+    assert 'data-column="">—</button>' in field
 
 
 # --- top N --------------------------------------------------------------------

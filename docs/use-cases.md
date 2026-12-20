@@ -47,6 +47,7 @@ column of every type to filter.
   - [Set dataset permissions](#set-dataset-permissions)
   - [Make a dictionary](#make-a-dictionary)
   - [Show names from a dictionary](#show-names-from-a-dictionary)
+  - [Group a chart by a dictionary level](#group-a-chart-by-a-dictionary-level)
   - [Show a tree of units](#show-a-tree-of-units)
   - [Show two items with one name](#show-two-items-with-one-name)
 - [Access](#access)
@@ -467,6 +468,24 @@ For inline data, write the lookup as a calc of the dashboard:
 `channel: {formula: 'lookup(channel, channels)'}`.
 
 ![Showing the names of the channels in place of their ids](../media/dictionary-lookup.webp)
+
+### Group a chart by a dictionary level
+
+A chart can group by a level too: a table's columns, a pie's column, a bar's
+`x` or `y`. In the chart form, click the **+** beside a column with a
+dictionary, then pick a level, for example `product.group_name`. Or write it
+in code mode:
+
+```yaml
+columns: [product.group_name]
+measures: [orders]
+```
+
+Each row counts under its product's group. A product that is not in the
+dictionary, or that has no group, counts under **Unknown**. A click on a group
+filters the other charts on it.
+
+![Grouping by a dictionary level: the pie by the kind of channel, then the online channels](../media/group-level.webp)
 
 ### Show a tree of units
 

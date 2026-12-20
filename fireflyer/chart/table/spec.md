@@ -105,6 +105,11 @@ Dictionaries) needs no code here: the table reads each item's key (its name
 and its id), so two items with one name are two rows. A cell shows the name,
 with the id as its `title` (`#7`); the table sorts by name, then by id, and
 its search reads the name only. An id the dictionary doesn't have is Unknown.
+A dictionary's **level** in `columns` (`product.group_name`, see
+`architecture.md` → Dictionaries → A level as a dimension) is a column of its
+own: the table groups by it, Unknown for an item the dictionary lacks or one
+with no value there. A name in `columns` that the dataset lacks is an error —
+the table no longer leaves it out.
 A tree row shows its unit's name, with the id as its `title`.
 
 ## Tree

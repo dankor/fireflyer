@@ -130,8 +130,10 @@ dataset can hold a dictionary's ids: it is listed as `dict(<dictionary>)`.
 - A filter on it keeps **ids**: `{column: city, op: in, values: ['1', '7']}`.
   The value `null` selects Unknown. A filter can also choose a **level**:
   `{column: city.region, op: in, values: [West]}` keeps the rows whose city is
-  in that region. Only filters take a level — a chart's `x`, `y` or `column`
-  takes the column itself (`city`), never `city.region`.
+  in that region. A chart can **group by a level** too: a pie's `column:
+  city.region`, a bar's `x`/`y`, a table's `columns: [city.region]` — each row
+  under its city's region; a city the dictionary lacks, or one with no
+  region, under Unknown. A calc's formula never names a level.
 - In a calc's formula the column gives the id (`{agg: dcount, formula: city}`
   counts distinct cities).
 

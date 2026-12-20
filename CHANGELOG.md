@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-20
+
+### Added
+
+- **A chart groups by a dictionary's level**: a table's
+  `columns: [product.group_name]`, a pie's `column:`, a bar's `x:` or `y:`.
+  Each row counts under its item's level; an id with no item, or an item with
+  no value at the level, counts under Unknown. A click on a value filters the
+  other charts on it. See
+  [Group a chart by a dictionary level](docs/use-cases.md#group-a-chart-by-a-dictionary-level).
+  - In the chart form, the column fields and the table's lists fold each
+    column's levels under it, as the filter's column list does.
+
+### Fixed
+
+- **A column a chart groups by or shows that its dataset lacks is an error.**
+  A table left it out without a word and showed one total; a pie and a bar
+  gave Polars' own message. Now each says which column, and when the name
+  looks like a level, that its column has no dictionary.
+- **A filter on a level's Unknown** keeps the rows whose id has no item and
+  those whose item has no value at the level. It kept none.
+
 ## [0.38.1] - 2026-12-20
 
 ### Fixed
@@ -1890,7 +1912,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.38.1...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/dankor/fireflyer/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/dankor/fireflyer/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/dankor/fireflyer/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/dankor/fireflyer/compare/v0.36.0...v0.37.0

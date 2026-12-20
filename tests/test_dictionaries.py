@@ -445,3 +445,87 @@ def test_a_dashboard_holds_the_dictionary_its_calcs_look_up():
     assert Dashboard.dataset_names(text, "sales") == {"orders", "common:cities"}
     # An inline dictionary is the dashboard's own: it holds nothing.
     assert "cities" not in Dashboard.dataset_names(INLINE)
+
+
+# --- a level as a chart's dimension ---------------------------------------------------
+
+_LEVELS = INLINE.replace(
+    "  t: {type: table, dataset: orders, title: T, columns: [city], measures: [total], sort: [city]}",
+    "  t: {type: table, dataset: orders, title: T, columns: [city.region], measures: [total], sort: [city.region]}\n"
+    "  lp: {type: pie, dataset: orders, title: LP, column: city.region, calc: total}\n"
+    "  lb: {type: bar, dataset: orders, title: LB, x: city.region, calc: total}",
+).replace('["@40", p, b, t]', '["@40", p, b, t, lp, lb]')
+
+
+def test_a_table_groups_by_a_level():
+    """`city.region` is a column of its own: each row's city's region. An id
+    with no city (9) and no id at all are Unknown."""
+    rows = _rows(Dashboard.from_yaml(_LEVELS).render_cell("t"))
+    assert rows == [["East", "17"], ["West", "25"], ["Unknown", "3"]]
+
+
+def test_a_pie_and_a_bar_group_by_a_level_and_a_click_filters_on_it():
+    dash = Dashboard.from_yaml(_LEVELS)
+    assert set(re.findall(r'class="label">([^<]*)', dash.render_cell("lp"))) >= {"East", "West"}
+    tokens = set(re.findall(r"lb\|[^\"']*", dash.render_cell("lb")))
+    assert {"lb|city.region=West", "lb|city.region=East", "lb|city.region=∅"} <= tokens
+    assert _rows(dash.render_cell("t", cf_tokens=["lb|city.region=West"])) == [["West", "25"]]
+    # Unknown: the ids with no city, and no id.
+    assert _rows(dash.render_cell("t", cf_tokens=["lb|city.region=∅"])) == [["Unknown", "3"]]
+
+
+def test_an_item_with_no_value_at_the_level_is_unknown():
+    text = _LEVELS.replace("    2,Lviv,West\n", "    2,Lviv,\n")
+    rows = _rows(Dashboard.from_yaml(text).render_cell("t"))
+    assert rows == [["East", "17"], ["West", "5"], ["Unknown", "23"]]
+
+
+def test_a_level_that_does_not_exist_is_an_error():
+    dash = Dashboard.from_yaml(_LEVELS.replace("columns: [city.region]", "columns: [city.country]")
+                               .replace("sort: [city.region]", "sort: []"))
+    assert "&#x27;city.country&#x27;: dictionary &#x27;cities&#x27; has no level &#x27;country&#x27;" \
+        in dash.render_cell("t")
+    no_dict = Dashboard.from_yaml(_LEVELS.replace("columns: [city.region]", "columns: [amount.region]")
+                                  .replace("sort: [city.region]", "sort: []"))
+    assert "&#x27;amount&#x27; has no dictionary" in no_dict.render_cell("t")
+
+
+def test_a_column_the_data_lacks_is_an_error_on_every_chart():
+    """It was dropped by a table without a word, which then showed one total."""
+    text = (_LEVELS.replace("columns: [city.region]", "columns: [nope]").replace("sort: [city.region]", "sort: []")
+            .replace("column: city.region", "column: nope"))
+    dash = Dashboard.from_yaml(text)
+    for cid in ("t", "lp"):
+        assert "the dataset &#x27;orders&#x27; has no column &#x27;nope&#x27;" in dash.render_cell(cid)
+
+
+def test_a_tree_column_has_no_levels():
+    import sys
+    sys.path.insert(0, "tests")
+    from test_tree import TREE
+
+    dash = Dashboard.from_yaml(TREE.replace("columns: [unit], measures: [total], sort: [-total]",
+                                            "columns: [unit.region], measures: [total]"))
+    assert "&#x27;unit.region&#x27;: a tree column has no levels" in dash.render_cell("t")
+
+
+def test_a_level_is_read_through_its_column():
+    """What a chart reads (the uses index's source, `columns_read`) is `city`
+    for `city.region` — and so `city_id`, behind it — never the level."""
+    from fireflyer.params import columns_read
+
+    dash = Dashboard.from_yaml(_LEVELS)
+    cfg, calcs_ = dash.chart_configs["t"], dash.calc_sets["orders"]
+    names = columns_read(cfg.cls.PARAMS, cfg.kwargs, calcs_)
+    assert "city" in names and not any("." in c for c in names)
+    assert "city_id" in calcs_.dataset_columns(names)
+
+
+def test_the_editor_folds_the_levels_under_their_column():
+    """A chart's dimension field and the table's lists offer a level, folded
+    under its column, as the filter's column picker does."""
+    pie = config_edit.build_form(_LEVELS, "lp").split('data-param="column"')[1]
+    assert 'name="column" value="city.region" hidden' in pie
+    assert re.search(r'data-column="city"[^>]*>.*?<details class="ff-colpick-levels".*?data-column="city.region"', pie, re.S)
+    table = config_edit.build_form(_LEVELS, "t").split('data-param="columns"')[1]
+    assert re.search(r'data-value="city"[^>]*>.*?<details class="ff-colpick-levels">.*?data-value="city.region"', table, re.S)

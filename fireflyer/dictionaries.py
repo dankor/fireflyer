@@ -172,7 +172,10 @@ class Dictionary:
         if level not in self.frame.columns:
             raise DictionaryError(f"dictionary {self.ref!r} has no column {level!r}")
         wanted = [str(v) for v in values if v is not None]
-        return self.frame.filter(pl.col(level).is_in(wanted))["id"].to_list()
+        hit = pl.col(level).is_in(wanted)
+        if None in values:                    # Unknown: an item with no value there
+            hit = hit | pl.col(level).is_null() | (pl.col(level) == "")
+        return self.frame.filter(hit)["id"].to_list()
 
     def choices(self, level: str = "name", query: str = "", limit: int = 100,
                 ids=None) -> tuple[list[tuple[str, str]], bool]:
@@ -325,6 +328,30 @@ def with_names(lf: pl.LazyFrame, dicts: dict[str, Dictionary]) -> pl.LazyFrame:
     return lf.with_columns(changes) if changes else lf
 
 
+def with_levels(lf: pl.LazyFrame, dicts: dict[str, Dictionary], wanted) -> pl.LazyFrame:
+    """`lf` with each level in `wanted` that a chart groups by
+    (`product.group_name`) as a column of that name: the level of the row's
+    item. An id with no item, or an item with no value there, is null — the
+    Unknown group. Read from the ids, so before `with_names`. A name whose
+    column has no dictionary is left for the chart's own message."""
+    schema = lf.collect_schema()
+    added = []
+    for name in dict.fromkeys(wanted):
+        base, level = split_level(name)
+        d = dicts.get(base)
+        if level is None or d is None or base not in schema:
+            continue
+        if d.tree:
+            raise DictionaryError(f"{name!r}: a tree column has no levels")
+        if level not in d.levels:
+            raise DictionaryError(f"{name!r}: dictionary {d.ref!r} has no level {level!r} — "
+                                  f"its levels: {', '.join(d.levels) or 'none'}")
+        values = [v if v else None for v in d.frame[level].to_list()]
+        added.append(pl.col(base).cast(pl.String)
+                     .replace_strict(d.ids, values, default=None, return_dtype=pl.String).alias(name))
+    return lf.with_columns(added) if added else lf
+
+
 def _names_expr(column: str, d: Dictionary, dtype) -> pl.Expr:
     names = [d.keys[i] for i in d.ids]
     if d.path:
@@ -381,7 +408,9 @@ def to_names(filters: list, dicts: dict[str, Dictionary]) -> list:
             # "" is no key.
             names = [None if v is None else d.keys.get(str(v), "") for v in f.values]
         else:
-            names = [d.keys[i] for i in d.ids_where(level, f.values)] or [""]
+            names = [d.keys[i] for i in d.ids_where(level, f.values)]
+            # Unknown on a level: an id with no item too, which is null.
+            names = names + [None] if None in f.values else names or [""]
         out.append(Filter(base, f.op, tuple(names)))
     return out
 

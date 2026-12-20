@@ -78,8 +78,9 @@ def test_dataset_param_without_a_list_is_a_text_field():
 def test_column_param_options_from_context():
     p = ColumnParam("column", "Column")
     html = p.render("status", CTX)
-    assert '<option value="status" selected>' in html
-    assert '<option value="amount">' in html
+    assert 'name="column" value="status" hidden' in html
+    assert 'class="ff-colpick-item is-selected" data-column="status"' in html
+    assert 'data-column="amount"' in html
 
 
 def test_column_param_keeps_unknown_current_value():
@@ -87,7 +88,7 @@ def test_column_param_keeps_unknown_current_value():
     chart never silently drops a hand-written column name."""
     p = ColumnParam("column", "Column")
     html = p.render("ghost", CTX)
-    assert '<option value="ghost" selected>' in html
+    assert 'name="column" value="ghost" hidden' in html and 'data-column="ghost"' in html
 
 
 def test_choice_param_render_and_parse():

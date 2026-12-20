@@ -16,8 +16,10 @@ whatever the scene creates, it removes again before it starts).
 """
 
 import argparse
+import datetime
 import io
 import os
+import re
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -573,8 +575,21 @@ def _upload(clip: Clip, name: str, csv: bytes, description: str, kind: str = "re
 
 
 def _orders_csv() -> bytes:
+    """The demo's orders as an upload: its relative days (`day-69d`, which
+    keep the demo recent) as the dates they are today — a dataset keeps
+    fixed dates."""
     demo = yaml.safe_load((SEEDS.parent.parent / "demo/dashboards/orders-overview.yaml").read_text())
-    return demo["datasets"]["orders"]["csv"].encode()
+    today = datetime.date.today()
+
+    lines = demo["datasets"]["orders"]["csv"].splitlines()
+    out = [lines[0]]
+    for line in lines[1:]:
+        order, day, rest = line.split(",", 2)          # `day` is the second column
+        back = re.fullmatch(r"day(?:-(\d+)d)?", day)
+        if back:
+            day = (today - datetime.timedelta(days=int(back.group(1) or 0))).isoformat()
+        out.append(f"{order},{day},{rest}")
+    return ("\n".join(out) + "\n").encode()
 
 
 def _channels(clip: Clip, seed: bool = True, lookup: bool = False) -> None:
@@ -588,7 +603,7 @@ def _channels(clip: Clip, seed: bool = True, lookup: bool = False) -> None:
         return
     _upload(clip, "channels", (SEEDS / "channels.csv").read_bytes(),
             "A name and a kind for each sales channel", "dictionary")
-    _upload(clip, "orders", _orders_csv(), "One row per order, April to June 2026")
+    _upload(clip, "orders", _orders_csv(), "One row per order, the last 70 days")
     mapping = (SEEDS / "orders.mapping.yaml").read_text()
     if lookup:
         mapping = mapping.replace("  channel: channel", "  channel: lookup(channel, channels)")
@@ -686,6 +701,39 @@ def filter_level(clip: Clip) -> None:
     _tick(clip, badge, "Online")
     _add(clip, badge)
     _look(clip, badge, 3.0)
+
+
+def group_level(clip: Clip) -> None:
+    """docs/use-cases.md → "Group a chart by a dictionary level": in edit mode
+    the pie's column becomes `channel.kind` (+ under `channel`), the preview
+    and the dashboard show Online and Offline; a click on Online filters the
+    table to the online channels. Nothing is saved."""
+    page = clip.page
+    _channels(clip, lookup=True)
+    clip.goto(f"/d/_admin/{quote(_DASHBOARD)}")
+    clip.hold(1.6)
+    clip.click("#ff-modes button[data-mode=edit]", settle=0.6)
+    cell = ".fireflyer-dashboard-cell[data-cid=share]"
+    clip.move(cell)
+    clip.hold(0.3)
+    clip.move(f"{cell} .fireflyer-edit-btn")
+    page.locator(f"{cell} .fireflyer-edit-btn").dispatch_event("click")   # the end "+" strip covers it at 540px
+    page.wait_for_selector("#ff-modal-form [data-param=column]")
+    clip.hold(1.0)
+    field = "#ff-modal-form [data-param=column]"
+    more = f"{field} .ff-colpick-group:has([data-column=channel]) summary.ff-colpick-more"
+    level = f"{field} .ff-colpick-item[data-column='channel.kind']"
+    clip.tap(f"{field} .ff-colpick-field", settle=0.6)
+    page.locator(more).evaluate("e => e.scrollIntoView({block: 'center'})")    # within the modal
+    clip.hold(0.3)
+    clip.tap(more, settle=0.8)
+    page.locator(level).evaluate("e => e.scrollIntoView({block: 'center'})")
+    clip.tap(level, settle=2.0)                                       # the preview
+    clip.click("#ff-modal-form button[type=submit]", settle=2.0)
+    clip.click("#ff-modes button[data-mode=view]", settle=1.2)
+    clip.click(f"{cell} li:has(.label:text-is('Online'))", settle=1.0)   # Online: the table follows
+    page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(3.0)
 
 
 _SALES = "Sales by unit"
@@ -828,7 +876,7 @@ SCENES = {
     "filter-yes-no": filter_yes_no, "filter-list": filter_list,
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
-    "filter-level": filter_level, "tree": tree, "filter-tree": filter_tree,
+    "filter-level": filter_level, "group-level": group_level, "tree": tree, "filter-tree": filter_tree,
     "same-name": same_name, "switch": switch,
 }
 
