@@ -1,6 +1,6 @@
 ---
 name: chart
-description: Create a new Fireflyer chart type or update an existing one (table/pie/bar/map/number). Use when adding a chart, changing a chart's params/rendering/aggregation, or wiring a new `type:` into dashboards. Covers the folder layout, registry wiring, templates, tests, and demo YAML that must all move together.
+description: Create a new Fireflyer chart type or update an existing one (table/pie/bar/heat/map/number). Use when adding a chart, changing a chart's params/rendering/aggregation, or wiring a new `type:` into dashboards. Covers the folder layout, registry wiring, templates, tests, and demo YAML that must all move together.
 ---
 
 # Add or update a Fireflyer chart

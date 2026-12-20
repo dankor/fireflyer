@@ -429,8 +429,9 @@ charts:
   b: {{type: bar, dataset: {parquet}, title: Bar, x: cat, y: grp, calc: revenue}}
   p: {{type: pie, dataset: {parquet}, title: Pie, column: cat, calc: revenue}}
   n: {{type: number, dataset: {parquet}, title: KPI, calc: revenue}}
+  h: {{type: heat, dataset: {parquet}, title: Heat, y: cat, x: grp, calc: revenue}}
 layout:
-  - ["@30", "b", "p", "n"]
+  - ["@30", "b", "p", "n", "h"]
 """
     html = ff.Dashboard.from_yaml(yaml).to_html()
     grand = M.exact_value(1234567 + 987654)
@@ -439,6 +440,7 @@ layout:
     assert re.search(r'pie-tooltip-val">1,234,567<', html)
     assert re.search(rf'pie-total-tip-value">{grand}<', html)
     assert re.search(rf'number-tip-value">{grand}<', html)
+    assert re.search(r'heat-tip-val">1,234,567<', html)
 
 
 # --- relabelling a column (overlay) -------------------------------------------

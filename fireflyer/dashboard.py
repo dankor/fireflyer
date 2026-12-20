@@ -20,6 +20,7 @@ from fireflyer import when
 from fireflyer.params import DICT_KIND, TREE_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
 from fireflyer.scan import NoAccess, scan
 from fireflyer.chart.bar.chart import Bar
+from fireflyer.chart.heat.chart import Heat
 from fireflyer.chart.map.chart import Map
 from fireflyer.chart.number.chart import Number
 from fireflyer.chart.pie.chart import Pie
@@ -30,7 +31,7 @@ HEIGHT_UNIT_PX = 8
 
 # `type:` value in chart configs maps to the chart's Python class.
 CHART_TYPES: dict[str, type] = {
-    "table": Table, "pie": Pie, "bar": Bar, "map": Map, "number": Number,
+    "table": Table, "pie": Pie, "bar": Bar, "heat": Heat, "map": Map, "number": Number,
 }
 
 # Endpoint and target used by chart-level crossfilter clicks (pie slices today).
@@ -1072,6 +1073,21 @@ class Dashboard:
                     grain=grain,
                     offset=offset,
                     legend_page=legend_page,
+                    refresh=refresh,
+                )
+            elif isinstance(chart, Heat):
+                # Whole tokens, so a cell lights only for its own (x, y) pair,
+                # and a name for its own value. Its grain is a date `x`'s.
+                grain, _ = view_for(grain_tokens, cid)
+                chart_html = chart.to_html(
+                    crossfilter={
+                        "endpoint": CROSSFILTER_ENDPOINT,
+                        "target": CROSSFILTER_TARGET,
+                        "include": CROSSFILTER_INCLUDE,
+                        "emitter": cid,
+                        "selected": set(own),
+                    },
+                    grain=grain,
                     refresh=refresh,
                 )
             elif isinstance(chart, Table):

@@ -50,7 +50,7 @@ def test_a_tab_in_indentation_is_said_plainly_once():
 def test_the_schema_comes_from_the_charts_own_params():
     """A new chart type would complete with no change to the editor."""
     s = yaml_assist.schema("name: X\ncharts: {}\nlayout: []\n")
-    assert sorted(s["charts"]) == ["bar", "map", "number", "pie", "table"]
+    assert sorted(s["charts"]) == ["bar", "heat", "map", "number", "pie", "table"]
     assert s["charts"]["bar"]["direction"] == {"kind": "choice", "choices": ["horizontal", "vertical"]}
     assert s["charts"]["pie"]["column"] == {"kind": "column"}
     assert s["charts"]["pie"]["type"] == {"kind": "type"}

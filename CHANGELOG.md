@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-20
+
+### Added
+
+- **A heat map chart** (`type: heat`): a grid of `y` (rows) by `x` (columns),
+  each cell coloured by a calc's value on one ramp of the theme's accent, from
+  0 to the largest value, with a legend bar under the grid. See
+  [Show two dimensions in a heat map](docs/use-cases.md#show-two-dimensions-in-a-heat-map).
+  - A pair with no rows is an empty outline: no data is not 0.
+  - A cell shows its value when it is wide enough; a hover shows the card the
+    other charts show.
+  - One `sort:` list orders both axes: an axis's column by name, the calc by
+    total. With none, the rows go by total and the columns by name.
+  - `limit` (100) is the most rows and the most columns; a note says what it
+    left out. The grid scrolls, and the names stay in view.
+  - A date on an axis buckets as the bar's does, with the bar's grain picker
+    for a date on `x`.
+  - A click on a cell filters both dimensions; on a name, that one.
+  - The demo has one: revenue by channel over time.
+
 ## [0.39.1] - 2026-12-20
 
 ### Fixed
@@ -1923,7 +1943,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.39.1...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/dankor/fireflyer/compare/v0.39.1...v0.40.0
 [0.39.1]: https://github.com/dankor/fireflyer/compare/v0.39.0...v0.39.1
 [0.39.0]: https://github.com/dankor/fireflyer/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/dankor/fireflyer/compare/v0.38.0...v0.38.1
