@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-21
+
+### Changed
+
+- **A heat map's cell shows its share** of the cells drawn, as a pie's slice
+  does (`57.7%`, one decimal). The tooltip shows the value and the share. If a
+  value is below 0, or a tree column is on an axis, the cells do not add up:
+  the cell shows the value, with no share.
+
 ## [0.40.0] - 2026-12-20
 
 ### Added
@@ -1943,7 +1952,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.40.1...HEAD
+[0.40.1]: https://github.com/dankor/fireflyer/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/dankor/fireflyer/compare/v0.39.1...v0.40.0
 [0.39.1]: https://github.com/dankor/fireflyer/compare/v0.39.0...v0.39.1
 [0.39.0]: https://github.com/dankor/fireflyer/compare/v0.38.1...v0.39.0

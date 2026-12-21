@@ -30,14 +30,18 @@ what, and when".
   0) to the largest value. The lowest value is a faint tint, not the card's
   colour. A pair with **no rows** is an empty cell: an outline, no colour — no
   data is not 0. An undefined value (a division by zero) is empty too.
-- **The value in a cell** shows when the cell is wide enough for it: one rule
-  for each length of value, a container query on the cell's width. The text
-  is light on a strong cell (past the middle of the ramp), the ink colour on
-  a faint one.
+- **The text in a cell** is its share of the cells drawn, as a pie's slice:
+  `57.7%`, one decimal. When the cells do not add up — a value below 0, or a
+  tree column on an axis, where a row is in two cells (`chart/pie`
+  `overlaps`) — the text is the value in the calc's `format`, with no share.
+  It shows when the cell is wide enough for it: one rule for each length of
+  text, a container query on the cell's width. The text is light on a strong
+  cell (past the middle of the ramp), the ink colour on a faint one.
 - **The legend** under the grid: the ramp, its two ends in the calc's
   `format`.
-- **The tooltip** (on hover): the row and the column, the calc's name and its
-  exact value (`calcs.exact_value`), and its description when it has one —
+- **The tooltip** (on hover): the row and the column, the calc's name, its
+  exact value (`calcs.exact_value`) and the share, and its description when it
+  has one —
   the card the other charts show. It is anchored to its cell (a real CSS box)
   with `position: fixed`, so the grid's scroll can't cut it off; without CSS
   anchoring it sits above the cell.

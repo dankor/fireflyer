@@ -201,14 +201,15 @@ channel_week:
   limit: 100            # the most rows, and the most columns
 ```
 
-Hover a cell to read its value. A value also shows in the cell when the cell
-is wide enough. A date buckets to a grain that fits; pick another with the
+A cell shows its share of the cells in the grid, as a pie's slice does. Hover
+a cell to read its value and its share. The share shows in the cell only when
+the cell is wide enough. If a value is below 0, the cell shows the value. A date buckets to a grain that fits; pick another with the
 **A Y Q M W D** buttons under the grid. Click a cell to filter the page on
 both its row and its column, or click a row's or a column's name to filter on
 that one. When the grid is bigger than the chart, it scrolls, and the names
 stay in view.
 
-![A heat map: a cell's value, the weeks, then a channel picked](../media/heat.webp)
+![A heat map: a cell's value and share, the weeks, then a channel picked](../media/heat.webp)
 
 ### Compare versions
 
