@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0 to the largest value, with a legend bar under the grid. See
   [Show two dimensions in a heat map](docs/use-cases.md#show-two-dimensions-in-a-heat-map).
   - A pair with no rows is an empty outline: no data is not 0.
-  - A cell shows its value when it is wide enough; a hover shows the card the
-    other charts show.
+  - A cell shows its share of the cells drawn, as a pie's slice, when it is
+    wide enough; a hover shows the value and the share. With a value below 0,
+    the cell shows the value.
   - One `sort:` list orders both axes: an axis's column by name, the calc by
     total. With none, the rows go by total and the columns by name.
   - `limit` (100) is the most rows and the most columns; a note says what it

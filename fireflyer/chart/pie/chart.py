@@ -226,7 +226,7 @@ def _build_segments(
     return segments
 
 
-def _overlaps(lf: pl.LazyFrame, column: str) -> bool:
+def overlaps(lf: pl.LazyFrame, column: str) -> bool:
     """Whether a row is in more than one slice: `column` is a list (each row
     counts under each item — a tree column's units, `scan_chart`) and some
     row lists two."""
@@ -344,7 +344,7 @@ class Pie:
         emitter = ctx.get("emitter")
         segments = _build_segments(
             labels, values, shown_total, self.column, active, emitter,
-            lambda v: calcs.fmt(key, v), _overlaps(lf, self.column),
+            lambda v: calcs.fmt(key, v), overlaps(lf, self.column),
         )
 
         # `"_"` is the synthetic key for an inline/standalone calc with no real
