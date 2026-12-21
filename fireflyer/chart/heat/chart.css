@@ -218,6 +218,7 @@
 .fireflyer-heat-tip-head { font-weight: 600; margin-bottom: 3px; }
 .fireflyer-heat-tip-row { display: flex; gap: 12px; }
 .fireflyer-heat-tip-val { margin-left: auto; font-variant-numeric: tabular-nums; }
+.fireflyer-heat-tip-pct { opacity: 0.85; font-variant-numeric: tabular-nums; }
 .fireflyer-heat-tip-desc { margin-top: 3px; opacity: 0.75; white-space: normal; max-width: 260px; }
 /* Under the grid: the ramp with its two ends, and what `limit` left out. */
 .fireflyer-heat-foot {

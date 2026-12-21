@@ -18,6 +18,7 @@ from fireflyer import calcs as calcs_mod
 from fireflyer import filters as filters_mod
 from fireflyer import when
 from fireflyer.chart.bar.chart import GRAINS, grain_options, label_expr, pick_grain
+from fireflyer.chart.pie.chart import overlaps
 from fireflyer.params import (
     CalcParam,
     ColumnParam,
@@ -213,6 +214,11 @@ class Heat:
         low = min([0.0, *shown])
         high = max([low, *shown])
         span = (high - low) or 1.0
+        # A cell shows its share of the cells drawn, as a pie's slice does. A
+        # share means something only when the cells add up: no value below 0,
+        # and no row in two cells (a tree column's units). Else the value.
+        total = sum(shown)
+        shares = total > 0 and low >= 0 and not any(overlaps(lf, c) for c in (self.x, self.y))
         selected = set(ctx.get("selected") or ())
         for axis in (rows, cols):
             for label in axis.labels:
@@ -226,7 +232,8 @@ class Heat:
                     line.append({"empty": True, "row": row["text"], "col": col["text"]})
                     continue
                 share = (value - low) / span
-                text = calcs.fmt(key, value)
+                percent = f"{value / total * 100:.1f}%" if shares else ""
+                text = percent or calcs.fmt(key, value)
                 lengths.add(len(text))
                 token = f"{emitter}|{col['part']}|{row['part']}" if emitter else ""
                 line.append({
@@ -236,6 +243,7 @@ class Heat:
                     "text": text,
                     "len": len(text),
                     "exact": calcs_mod.exact_value(value),
+                    "percent": percent,
                     "row": row["text"], "col": col["text"],
                     "row_unknown": row["is_unknown"], "col_unknown": col["is_unknown"],
                     "token": token,

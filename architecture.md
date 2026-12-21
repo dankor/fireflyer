@@ -1201,7 +1201,11 @@ charts:
   the smallest value below 0, to the largest), a legend bar under the grid with
   its two ends. It is HTML — a CSS grid — not SVG, so its names stay in view
   while it scrolls (`sticky`), each cell has its own tooltip card anchored to a
-  real box, and a value shows in a cell only when it fits (a container query).
+  real box, and a cell's text shows only when it fits (a container query).
+  The text is the cell's share of the cells drawn, as a pie's slice (one
+  decimal); the tooltip gives the value and the share. With a value below 0,
+  or a tree column on an axis (a row in two cells), the cells do not add up:
+  the text is the value, with no share (`chart/pie` `overlaps`, shared).
   The pairs come from one `CalcSet.aggregate(lf, [y, x], calc)`; a pair with no
   rows is an empty outline. One `sort:` list orders both axes (each takes the
   first key about it: its column by name, the calc by total; no key: rows by

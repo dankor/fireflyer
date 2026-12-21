@@ -64,8 +64,24 @@ def test_rows_by_total_columns_by_name_unknown_last():
 def test_the_tooltip_names_the_pair_and_the_exact_value():
     html = _cell("y: unit, x: channel, calc: revenue")
     assert re.search(r'heat-tip-head"><span>North</span> · <span>web</span></div>', html)
-    assert re.search(r'heat-tip-name">Revenue</span>\s*<span class="fireflyer-heat-tip-val">15<', html)
+    assert re.search(r'heat-tip-name">Revenue</span>\s*<span class="fireflyer-heat-tip-val">15</span>'
+                     r'\s*<span class="fireflyer-heat-tip-pct">57.7%<', html)
     assert 'heat-tip-desc">Booked<' in html
+
+
+def _vals(html: str) -> list[str]:
+    return re.findall(r'class="fireflyer-heat-val" data-len="\d+">([^<]*)<', html)
+
+
+def test_a_cell_shows_its_share_of_the_cells_drawn():
+    """As a pie's slice: North·web is 15 of 26."""
+    assert _vals(_cell("y: unit, x: channel, calc: revenue")) == ["11.5%", "57.7%", "26.9%", "3.8%"]
+
+
+def test_a_value_below_0_shows_values_not_shares():
+    data = _DATA.replace("North,shop,2026-06-01,3", "North,shop,2026-06-01,-3")
+    html = _cell("y: unit, x: channel, calc: revenue", data=data)
+    assert "%" not in "".join(_vals(html)) and "heat-tip-pct" not in html.split("<article")[1]
 
 
 @pytest.mark.parametrize("sort, rows, cols", [
@@ -111,8 +127,8 @@ def test_a_click_on_a_cell_filters_both_and_on_a_name_one():
 
 def test_a_value_shows_in_a_cell_wide_enough_for_it():
     html = _cell("y: unit, x: channel, calc: revenue")
-    assert re.search(r'@container ff-heat-cell \(max-width: \d+px\) \{ \.fireflyer-heat-val\[data-len="2"\]', html)
-    assert '<span class="fireflyer-heat-val" data-len="2">15</span>' in html
+    assert re.search(r'@container ff-heat-cell \(max-width: \d+px\) \{ \.fireflyer-heat-val\[data-len="5"\]', html)
+    assert '<span class="fireflyer-heat-val" data-len="5">57.7%</span>' in html
 
 
 def test_a_heat_map_needs_two_axes():
