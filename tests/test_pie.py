@@ -235,7 +235,7 @@ name: Exact
 calcs:
   {parquet}:
     revenue: {{name: Revenue, description: Booked, agg: sum, formula: v,
-               format: '0.0a $'}}
+               format: '0.0<k> $'}}
 charts:
   p: {{type: pie, dataset: {parquet}, title: T, column: cat, calc: revenue}}
 layout:
@@ -256,7 +256,7 @@ def test_pie_centre_title_fallback_is_exact_too(csv_to_parquet):
 name: Exact
 calcs:
   {parquet}:
-    revenue: {{name: Revenue, agg: sum, formula: v, format: '0.0a $'}}
+    revenue: {{name: Revenue, agg: sum, formula: v, format: '0.0<k> $'}}
 charts:
   p: {{type: pie, dataset: {parquet}, title: T, column: cat, calc: revenue}}
 layout:
@@ -454,3 +454,14 @@ def test_pie_long_total_shrinks_to_fit_the_hole():
     long = "$20,549.80"
     assert _total_font(long) < TOTAL_FONT_MAX
     assert _total_font(long) * TOTAL_EM_PER_CHAR * len(long) <= 2 * R_IN
+
+
+def test_pie_centre_total_without_format_is_short(csv_to_parquet):
+    """A calc with no `format` shows its centre total as `0.0<k>`: short, so it
+    fits the hole, and cut, not rounded (2,222,221 → `2.2m`, 1,999 → `1.9k`)."""
+    for rows, shown in (("a,1234567\nb,987654", "2.2m"), ("a,1000\nb,999", "1.9k"), ("a,12\nb,30", "42")):
+        parquet = csv_to_parquet(f"cat,v\n{rows}\n", f"short_total_{shown}")
+        html = ff.chart.pie(dataset=parquet, title="t", column="cat",
+                            calc={"agg": "sum", "formula": "v"}).to_html()
+        total = re.search(r'class="fireflyer-pie-total"[^>]*>(?:<title>.*?</title>)?([^<]*)<', html).group(1)
+        assert total == shown

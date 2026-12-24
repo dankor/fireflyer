@@ -219,7 +219,7 @@ def test_number_tooltip_uses_the_shared_card_layout(orders_parquet):
     html = ff.chart.number(
         dataset=orders_parquet, title="T",
         calc={"agg": "sum", "formula": "amount", "name": "Revenue",
-              "description": "Booked revenue", "format": "0.0a"},
+              "description": "Booked revenue", "format": "0.0<k>"},
     ).to_html()
     card = re.search(
         r'<div class="fireflyer-number-tip".*?</div>\s*</div>', html, re.S
@@ -246,3 +246,38 @@ def test_a_long_figure_gets_a_width_for_its_length(orders_parquet):
     html = chart.to_html()
     value = re.search(r'class="fireflyer-number-value" style="--ff-chars: (\d+)"[^>]*>([^<]*)<', html)
     assert int(value.group(1)) == len(value.group(2)) == len("$333.00")
+
+
+def _tickets(tmp_path):
+    """Two queues of tickets with open and close times: queue a closes in
+    1h 2m 5s, queue b in 1d 2h 3m 4s."""
+    import datetime as dt
+
+    import polars as pl
+
+    opened = dt.datetime(2026, 1, 1, 10)
+    path = tmp_path / "tickets.parquet"
+    pl.DataFrame({
+        "queue": ["a", "b"],
+        "opened_at": [opened, opened],
+        "closed_at": [opened + dt.timedelta(seconds=3725), opened + dt.timedelta(seconds=93784)],
+    }).write_parquet(path)
+    return str(path)
+
+
+def test_number_date_difference_as_duration(tmp_path):
+    """A date difference is seconds, and `<s>` shows it as parts."""
+    html = ff.chart.number(
+        dataset=_tickets(tmp_path), title="Time to close",
+        calc={"agg": "max", "formula": "closed_at - opened_at", "format": "0.0<s>"},
+    ).to_html()
+    assert '>1d 2h</div>' in html
+    assert 'title="93,784"' in html  # the exact line stays the raw seconds
+
+
+def test_bar_date_difference_as_duration(tmp_path):
+    html = ff.chart.bar(
+        dataset=_tickets(tmp_path), title="Time to close", x="queue",
+        calc={"agg": "avg", "formula": "closed_at - opened_at", "format": "0.0<s>"},
+    ).to_html()
+    assert ": 1h 2m" in html and ": 1d 2h" in html

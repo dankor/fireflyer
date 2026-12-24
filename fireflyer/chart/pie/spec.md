@@ -62,7 +62,7 @@ Display category distribution as a donut.
   shown slices. So a `dcount` total is distinct-over-all (not the sum of
   per-slice dcounts), and a derived/ratio calc is recomputed at the grand
   level. It's shown in the calc's own `format` when it has one (as the slices'
-  values are), else as a short/compact figure (`1.4k`, `3m`), with the exact
+  values are), else in the format `0.0<k>` (`1.4k`, `3m`), with the exact
   number as the hover title, and reflects the current filters/crossfilter.
   It's 24px, smaller for a figure too long to fit the hole at that size
   (`$20,549.80`), so it never runs over the slices.

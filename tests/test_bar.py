@@ -1178,7 +1178,7 @@ calcs:
       description: Total booked revenue
       agg: sum
       formula: v
-      format: 0.0a
+      format: 0.0<k>
 charts:
   b: {{type: bar, dataset: {parquet}, title: T, x: cat, y: grp, calc: revenue}}
 layout:

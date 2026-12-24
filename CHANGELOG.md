@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-24
+
+### Added
+
+- **Units in a calc's format.** A unit in `<…>` straight after the number
+  pattern names the unit of the value. The number moves up to the biggest unit
+  that fits, and the value is cut, not rounded. A space before `<` puts a space
+  before the unit.
+  - `<k>`: a count or amount, `k` `m` `b` `t` (`0.0<k> $`: 23400 → `23.4k $`).
+  - `<s>`: seconds, shown as a **duration**. Each decimal adds one part:
+    `0<s>` → `1h`, `0.0<s>` → `1h 2m`, `0.00<s>` → `1h 2m 5s`.
+  - `<B>`: bytes, `KB` `MB` `GB` `TB`, 1024 for each step (`0.0 <B>` →
+    `1.2 MB`).
+  - `<m>`: metres, `km`. `<ft>`: feet, `mi`.
+- An unknown unit (`<sec>`), or a unit with no number pattern, is the calc's
+  error.
+
+### Changed
+
+- **Breaking: `a` is plain text.** `0.0a` does not shorten numbers any more;
+  use `0.0<k>`. `0a` now shows `23400a`, and `0am` shows `9am`. The demo, the
+  scenes and the docs use `<k>`.
+- **The pie's centre total** with no format uses `0.0<k>`: the value is cut,
+  not rounded (1,999 → `1.9k`).
+
+### Fixed
+
+- **A date difference** (`closed_at - opened_at`) in an aggregate calc is
+  seconds. Before, it was microseconds (an average of 1h 2m 5s showed as
+  `3,725,000,000`).
+
 ## [0.40.1] - 2026-12-21
 
 ### Changed
@@ -1952,7 +1983,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.40.1...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/dankor/fireflyer/compare/v0.40.1...v0.41.0
 [0.40.1]: https://github.com/dankor/fireflyer/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/dankor/fireflyer/compare/v0.39.1...v0.40.0
 [0.39.1]: https://github.com/dankor/fireflyer/compare/v0.39.0...v0.39.1

@@ -2,7 +2,7 @@ name: Orders by channel
 description: Revenue and orders for each sales channel.
 calcs:
   orders:
-    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0a $}
+    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0<k> $}
     order_count: {name: Orders, agg: count}
 charts:
   total: {type: number, dataset: orders, title: Revenue, calc: revenue}

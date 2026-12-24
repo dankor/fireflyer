@@ -39,7 +39,7 @@ filters:
 #   formula over columns          COLUMN     a dimension, usable as a column
 #
 # `name` is what a viewer reads; `description` is its tooltip; `format` is
-# `<prefix><0, 0.0, 0.00...>[a]<suffix>` - `a` abbreviates (24800 -> 24.8k).
+# `<prefix><0, 0.0, 0.00...>[<unit>]<suffix>` - `<k>` shortens (24800 -> 24.8k).
 calcs:
   orders:
     # COLUMN. Keyed like a real column, it relabels it in place: `status` is
@@ -66,7 +66,7 @@ calcs:
       description: Units times unit price, summed
       agg: sum
       formula: unit_price * qty       # a row-level expression, not just a column
-      format: 0.0a $
+      format: 0.0<k> $
     avg_unit_price: {name: Avg unit price, agg: avg, formula: unit_price, format: 0.00$}
     smallest_order: {name: Smallest, agg: min, formula: amount, format: 0.00$}
     biggest_order: {name: Biggest, agg: max, formula: amount, format: 0$}
@@ -76,7 +76,7 @@ calcs:
       name: Paid revenue
       agg: sum
       formula: amount
-      format: 0.0a $
+      format: 0.0<k> $
       filters: [{column: status, op: in, values: [paid]}]
     paid_count:
       name: Paid orders
@@ -92,7 +92,7 @@ calcs:
 
   # Calcs of another dataset live under its own key.
   visits:
-    sessions: {name: Sessions, agg: sum, formula: sessions, format: 0a}
+    sessions: {name: Sessions, agg: sum, formula: sessions, format: 0<k>}
 
 # ---- CHARTS ----------------------------------------------------------------
 # Each needs `type` and `dataset`; most take a `calc`. Optional on every one:

@@ -506,6 +506,8 @@ def _parse_calc(key: str, raw) -> Calc:
     name = str(raw.get("name") or key)
     description = str(raw.get("description") or "")
     fmt = str(raw.get("format") or "")
+    if format_error(fmt):
+        raise CalcError(f"calc {key!r}: {format_error(fmt)}")
 
     if "agg" in raw:
         agg = raw["agg"]
@@ -696,14 +698,15 @@ class CalcSet:
             return [key]
         return sorted(formula_names(m.formula))
 
-    def _agg_expr(self, m: Calc, flag: str = "") -> pl.Expr:
-        """The polars reduction for one aggregate calc. `flag`: the column that
-        says which rows its `filters` keep — the reduction reads those alone,
-        so a group with none of them is still a group (a count of 0)."""
+    def _agg_expr(self, m: Calc, lf: pl.LazyFrame, flag: str = "") -> pl.Expr:
+        """The polars reduction for one aggregate calc over `lf`. `flag`: the
+        column that says which rows its `filters` keep — the reduction reads
+        those alone, so a group with none of them is still a group (a count of
+        0)."""
         if m.agg == "count" and not m.formula.strip():
             rows = pl.col(flag).fill_null(False).sum() if flag else pl.len()
             return rows.cast(pl.Float64)
-        base, _ = compile_formula(m.formula, pl.col)
+        base = _in_seconds(compile_formula(m.formula, pl.col)[0], lf)
         if flag:
             base = base.filter(pl.col(flag).fill_null(False))
         reductions = {
@@ -756,7 +759,7 @@ class CalcSet:
         # item of its list, and an empty list under the group of no value.
         for column in [d for d in dims if isinstance(schema.get(d), pl.List)]:
             lf = lf.explode(column)
-        aggs = [self._agg_expr(self.get(leaf), flags.get(leaf, "")).alias(leaf) for leaf in leaves]
+        aggs = [self._agg_expr(self.get(leaf), lf, flags.get(leaf, "")).alias(leaf) for leaf in leaves]
         grouped = lf.group_by(dims).agg(aggs) if dims else lf.select(aggs)
         values = []
         for key in keys:
@@ -802,6 +805,15 @@ class CalcSet:
         return format_value(value, self.get(key).format)
 
 
+def _in_seconds(expr: pl.Expr, lf: pl.LazyFrame) -> pl.Expr:
+    """A date difference (`closed_at - opened_at`) is a Polars Duration; as a
+    calc's value it is float seconds, so every chart gets a number and a
+    `<s>` format reads it. Cast as it is, a Duration would be microseconds."""
+    if lf.select(expr.alias("_")).collect_schema()["_"] == pl.Duration:
+        return expr.dt.total_microseconds() / 1_000_000
+    return expr
+
+
 def parse_block(raw) -> dict[str, CalcSet]:
     """Parse the top-level `calcs:` block (dataset -> {key -> calc}) into a
     CalcSet per dataset. Absent block -> empty mapping."""
@@ -823,20 +835,47 @@ def single(calc=None) -> tuple[CalcSet, str]:
 
 # --- Formatting ---------------------------------------------------------------
 #
-# A format token is `<prefix><number-pattern>[a]<suffix>`: the number-pattern is
-# the contiguous run of `0 , .` (decimals from the digits after `.`, thousands if
-# a `,` sits in the integer part); text before/after is literal. An optional `a`
-# straight after the pattern **abbreviates** large numbers to ~compact form with
-# a lowercase `k`/`m`/`b`/`t` unit (`0a $` -> `23k $`, `0.0a` -> `1.4k`); numbers
-# under 1000 stay plain. The pattern's decimals are the **maximum** shown — the
-# abbreviated value is truncated to them and trailing zeros dropped, so `0.0a`
-# renders 1971 as `1.9k` and 2000 as `2k`. No auto-scaling of percentages — `%`
-# is a plain suffix, so a 0.25 ratio shown as 25% multiplies in the formula.
+# A format token is `<text><number pattern>[<unit>]<text>`. The number pattern
+# is the first run of `0 , .`: the digits after `.` are the decimals, a `,`
+# before the `.` turns on thousands. The text before and after is shown as
+# written. No auto-scaling of percentages: `%` is plain text, so a 0.25 ratio
+# shown as 25% multiplies in the formula.
+#
+# A **scale** — `<unit>` straight after the pattern, or after one space — names
+# the unit of the value, and the number moves up to the biggest unit that fits
+# (`0.0<k>`: 23400 -> `23.4k`). A space before `<` puts one between the number
+# and its unit (`0.0 <B>` -> `1.2 MB`). The value is cut to the decimals, never
+# rounded, and trailing zeros are dropped. For a duration (`<s>`) each decimal
+# is one more part instead: `0<s>` -> `1h`, `0.0<s>` -> `1h 2m`.
 
 _PATTERN_RE = re.compile(r"[0,.]+")
+_SCALE_RE = re.compile(r"( ?)<(\w+)>")
+_ANY_SCALE_RE = re.compile(r"<\w+>")
 
-# 10^3 steps, largest first, ending with the base (no unit) for < 1000.
-_ABBR_STEPS = ((1e12, "t"), (1e9, "b"), (1e6, "m"), (1e3, "k"), (1.0, ""))
+# Each scale: the value's unit -> its steps, smallest first, each the size of a
+# unit in the value's unit and its label. The value's unit is the smallest shown.
+SCALES = {
+    "k": ((1, ""), (1e3, "k"), (1e6, "m"), (1e9, "b"), (1e12, "t")),
+    "s": ((1, "s"), (60, "m"), (3600, "h"), (86400, "d")),
+    "B": ((1, "B"), (1024, "KB"), (1024**2, "MB"), (1024**3, "GB"), (1024**4, "TB")),
+    "m": ((1, "m"), (1e3, "km")),
+    "ft": ((1, "ft"), (5280, "mi")),
+}
+# The scales shown in parts (`1h 2m`) rather than one unit with decimals.
+_PARTS = {"s"}
+
+
+def format_error(token: str) -> str:
+    """Why a format token can't be used, or "" when it can: a unit the scales
+    don't know (`<sec>`), or a unit with no number pattern before it."""
+    match = _PATTERN_RE.search(token)
+    scale = _SCALE_RE.match(token, match.end()) if match else None
+    if scale and scale.group(2) not in SCALES:
+        known = " ".join(f"<{name}>" for name in SCALES)
+        return f"format {token!r}: unknown unit <{scale.group(2)}> (use one of {known})"
+    if not match and _ANY_SCALE_RE.search(token):
+        return f"format {token!r}: a unit needs a number pattern before it, as in 0.0<k>"
+    return ""
 
 
 def format_value(value, token: str = "") -> str:
@@ -853,24 +892,50 @@ def format_value(value, token: str = "") -> str:
     integer, _, frac = pattern.partition(".")
     decimals = len(frac)
     grouping = "," in integer
-    # An `a` immediately after the pattern turns on compact abbreviation.
-    if suffix[:1] in ("a", "A"):
-        body = _abbreviate(number, decimals, grouping)
-        suffix = suffix[1:]
+    scale = _SCALE_RE.match(suffix)
+    if scale and scale.group(2) in SCALES:
+        space, unit = scale.groups()
+        suffix = suffix[scale.end() :]
+        if unit in _PARTS:
+            body = _parts(number, SCALES[unit], decimals + 1, grouping, space)
+        else:
+            body = _scaled(number, SCALES[unit], decimals, grouping, space)
     else:
         body = f"{number:,.{decimals}f}" if grouping else f"{number:.{decimals}f}"
     return f"{prefix}{body}{suffix}"
 
 
-def _abbreviate(number: float, decimals: int, grouping: bool) -> str:
-    """Scale to the largest 10^3 step and append its unit: `23400 -> 23.4k`.
-    `decimals` is the max shown — the value is truncated to it and trailing zeros
-    dropped (`1971 -> 1.9k`, `2000 -> 2k`). Values under 1000 render plainly."""
-    magnitude = abs(number)
-    for step, unit in _ABBR_STEPS:
-        if magnitude >= step:
-            return _truncated(number / step, decimals, grouping) + unit
-    return _truncated(number, decimals, grouping)
+def _scaled(number: float, steps, decimals: int, grouping: bool, space: str) -> str:
+    """One unit: the biggest step that fits, the value cut to `decimals`
+    (`23400 -> 23.4k`, `1971 -> 1.9k`, `2000 -> 2k`)."""
+    size, label = _step(abs(number), steps)
+    body = _truncated(number / size, decimals, grouping)
+    return f"{body}{space}{label}" if label else body
+
+
+def _parts(number: float, steps, count: int, grouping: bool, space: str) -> str:
+    """Up to `count` parts: the biggest step that fits and the steps under it
+    (`3725 -> 1h 2m`). A zero part is dropped; the last one shown is cut."""
+    left = abs(number)
+    size, _ = _step(left, steps)
+    below = [step for step in reversed(steps) if step[0] <= size][:count]
+    shown = []
+    for size, label in below:
+        whole = int(left // size)
+        left -= whole * size
+        if whole or not shown:
+            shown.append((whole, label))
+    sign = "-" if number < 0 and any(whole for whole, _ in shown) else ""
+    return sign + " ".join(
+        f"{whole:,}{space}{label}" if grouping else f"{whole}{space}{label}"
+        for whole, label in shown
+    )
+
+
+def _step(magnitude: float, steps):
+    """The biggest step not bigger than `magnitude`; the smallest under it."""
+    fits = [step for step in steps if magnitude >= step[0]]
+    return fits[-1] if fits else steps[0]
 
 
 def _truncated(value: float, decimals: int, grouping: bool) -> str:

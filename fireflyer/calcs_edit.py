@@ -364,7 +364,7 @@ def render_form(
         ),
         _text_field("name", "Name", str(definition.get("name") or "")),
         _text_field("description", "Description", str(definition.get("description") or "")),
-        _text_field("format", "Format", str(definition.get("format") or ""), "e.g. 0.00$ · 0.0a $ (23.4k) · 0.0%"),
+        _text_field("format", "Format", str(definition.get("format") or ""), "e.g. 0.00$ · 0.0<k> $ (23.4k) · 0.0<s> (1h 2m) · 0.0%"),
         f'<div data-param-hide>{filters_widget}</div>',
     ]
     return (
