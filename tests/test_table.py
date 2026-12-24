@@ -89,7 +89,7 @@ _CALCS = """
 calcs:
   orders:
     order_count: {name: Orders, agg: count}
-    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0a $}
+    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0<k> $}
     big_revenue:
       name: Big revenue
       agg: sum
@@ -150,7 +150,7 @@ def test_table_groups_by_columns_and_computes_measures(orders_parquet):
     )
     headers, rows = _grid(dash.to_html())
     assert headers == ["status", "Orders", "Revenue"]
-    # Sorted by revenue descending, and the calc's `0.0a $` format applied.
+    # Sorted by revenue descending, and the calc's `0.0<k> $` format applied.
     assert rows == [["paid", "4", "276 $"], ["cancelled", "1", "30 $"],
                     ["pending", "2", "27 $"]]
 
@@ -185,7 +185,7 @@ def test_table_sort_precedence_is_left_to_right(orders_parquet):
     _, rows = _grid(dash.to_html())
     statuses = [r[0] for r in rows]
     assert statuses == sorted(statuses)
-    # Cells carry the calc's `0.0a $` formatting, so read the number back out.
+    # Cells carry the calc's `0.0<k> $` formatting, so read the number back out.
     paid = [float(re.match(r"[\d.,]+", r[2]).group().replace(",", ""))
             for r in rows if r[0] == "paid"]
     assert paid == sorted(paid, reverse=True)
@@ -374,7 +374,7 @@ def test_measure_cell_card_shows_the_exact_value(csv_to_parquet):
     )
     dash = ff.Dashboard.from_yaml(
         "name: T\ncalcs:\n  bigmoney:\n"
-        "    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0a $}\n"
+        "    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0<k> $}\n"
         "charts:\n  t: {type: table, dataset: bigmoney, title: T, "
         "columns: [status], measures: [revenue], pagination: 0}\n"
         'layout:\n  - ["@30", "t:1"]\n',

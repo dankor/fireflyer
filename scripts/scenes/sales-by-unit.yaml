@@ -2,7 +2,7 @@ name: Sales by unit
 description: Revenue for each unit of the company, and the units under it.
 calcs:
   sales:
-    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0a $}
+    revenue: {name: Revenue, agg: sum, formula: amount, format: 0.0<k> $}
     order_count: {name: Orders, agg: count}
 charts:
   total: {type: number, dataset: sales, title: Revenue, calc: revenue}

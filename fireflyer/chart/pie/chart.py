@@ -72,6 +72,9 @@ def _label_fits(mid: float, span: float, width: float) -> bool:
 # rather than clipping.
 LEGEND_PAGE_SIZE = 6
 
+# The centre total's format when the calc has none: short, so it fits the hole.
+_TOTAL_FORMAT = "0.0<k>"
+
 
 def _legend_nav(count: int, page: int, emitter, refresh: dict | None) -> dict:
     """Pager for the legend row: `(current, total)` plus the neighbouring pages.
@@ -119,16 +122,6 @@ def _wedge_path(start: float, end: float) -> str:
         f"L {x2i:.2f} {y2i:.2f} "
         f"A {R_IN} {R_IN} 0 {large} 0 {x1i:.2f} {y1i:.2f} Z"
     )
-
-
-def _compact(value) -> str:
-    """A short total for the donut centre: `1,420 → 1.4k`, `3,000,000 → 3m`.
-    Lowercase business suffixes; ~2 significant figures so it fits the hole."""
-    n = float(value)
-    for step, suffix in ((1e12, "t"), (1e9, "b"), (1e6, "m"), (1e3, "k")):
-        if abs(n) >= step:
-            return f"{n / step:.1f}".rstrip("0").rstrip(".") + suffix
-    return f"{int(n):,}" if n.is_integer() else f"{n:g}"
 
 
 def _total_font(text: str) -> float:
@@ -361,9 +354,9 @@ class Pie:
         else:
             legend = segments
 
-        # The calc's own `format` when it has one, as the slices use; the
-        # compact short form only when it says nothing.
-        total_display = calcs.fmt(key, grand_total or 0) if calc.format else _compact(grand_total or 0)
+        # The calc's own `format` when it has one, as the slices use; a short
+        # form (`1.4k`) when it says nothing, so the figure fits the hole.
+        total_display = calcs_mod.format_value(grand_total or 0, calc.format or _TOTAL_FORMAT)
         return _TEMPLATE.render(
             css=_CSS,
             title=self.title,

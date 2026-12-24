@@ -20,21 +20,110 @@ from fireflyer import calcs as M
         (1234.4, "$0,0", "$1,234"),     # prefix + grouping
         (0.25, "0.0%", "0.2%"),         # `%` is a literal suffix — no auto-scaling
         (25.0, "0.0%", "25.0%"),        # scaling is done in the formula, not here
-        (23400, "0a $", "23k $"),       # `a` abbreviates + literal suffix
-        (23400, "0.0a $", "23.4k $"),   # abbreviation keeps the pattern's decimals
-        (23400, "$0.0a", "$23.4k"),     # prefix + abbreviation
-        (1500000, "0.0a", "1.5m"),      # millions
-        (276, "0a $", "276 $"),         # under 1000 stays plain
-        (1971, "0.0a", "1.9k"),         # truncates (not rounds) to 1 decimal
-        (2000, "0.0a", "2k"),           # trailing .0 dropped
-        (2000, "0a", "2k"),             # 0 decimals, whole
-        (2300, "0.0a", "2.3k"),         # no binary-float truncation artifact
-        (1999, "0.0a", "1.9k"),         # truncation, not rounding up
-        (276, "0.0a $", "276 $"),       # trailing .0 dropped under 1000 too
+        (23400, "0<k> $", "23k $"),     # `<k>` shortens + literal suffix
+        (23400, "0.0<k> $", "23.4k $"), # the pattern's decimals are the max shown
+        (23400, "$0.0<k>", "$23.4k"),   # prefix + scale
+        (1500000, "0.0<k>", "1.5m"),    # millions
+        (276, "0<k> $", "276 $"),       # under 1000 stays plain
+        (1971, "0.0<k>", "1.9k"),       # cut (not rounded) to 1 decimal
+        (2000, "0.0<k>", "2k"),         # trailing .0 dropped
+        (2000, "0<k>", "2k"),           # 0 decimals, whole
+        (2300, "0.0<k>", "2.3k"),       # no binary-float cut artifact
+        (1999, "0.0<k>", "1.9k"),       # cut, not rounding up
+        (276, "0.0<k> $", "276 $"),     # trailing .0 dropped under 1000 too
+        (1.5e15, "0,0<k>", "1,500t"),   # `,` groups past the biggest unit
+        (23400, "0.0 <k>", "23.4 k"),   # a space before `<` is a space before the unit
+        (999, "0.0 <k>", "999"),        # ... and no unit, no trailing space
+        (-23400, "0.0<k>", "-23.4k"),
+        (9, "0<k>am", "9am"),           # text straight after a unit
+        (23400, "0a", "23400a"),        # `a` is plain text now
+        (9, "0am", "9am"),
+        (1234.5, "0 (m)", "1234 (m)"),  # `(…)` is plain text
+        (1234.5, "n/a", "n/a"),         # no pattern: the token itself
+        (512, "0.0 <B>", "512 B"),      # bytes: 1024 a step
+        (1300000, "0.0 <B>", "1.2 MB"),
+        (1024**4 * 4096, "0,0 <B>", "4,096 TB"),
+        (850, "0.0 <m>", "850 m"),      # metres
+        (12400, "0.0 <m>", "12.4 km"),
+        (900, "0.0 <ft>", "900 ft"),    # feet: 5280 a mile
+        (12000, "0.0 <ft>", "2.2 mi"),
     ],
 )
 def test_format_value(value, token, expected):
     assert M.format_value(value, token) == expected
+
+
+# A duration (`<s>`): each decimal is one more part. A zero part is dropped,
+# the last part shown is cut.
+@pytest.mark.parametrize(
+    "seconds, one, two, three, four",
+    [
+        (0, "0s", "0s", "0s", "0s"),
+        (0.4, "0s", "0s", "0s", "0s"),
+        (45, "45s", "45s", "45s", "45s"),
+        (90, "1m", "1m 30s", "1m 30s", "1m 30s"),
+        (3605, "1h", "1h", "1h 5s", "1h 5s"),
+        (3725, "1h", "1h 2m", "1h 2m 5s", "1h 2m 5s"),
+        (7199, "1h", "1h 59m", "1h 59m 59s", "1h 59m 59s"),
+        (93784, "1d", "1d 2h", "1d 2h 3m", "1d 2h 3m 4s"),
+        (1000000, "11d", "11d 13h", "11d 13h 46m", "11d 13h 46m 40s"),
+        (-3725, "-1h", "-1h 2m", "-1h 2m 5s", "-1h 2m 5s"),
+        (-0.4, "0s", "0s", "0s", "0s"),
+    ],
+)
+def test_format_duration(seconds, one, two, three, four):
+    shown = [M.format_value(seconds, t) for t in ("0<s>", "0.0<s>", "0.00<s>", "0.000<s>")]
+    assert shown == [one, two, three, four]
+
+
+@pytest.mark.parametrize(
+    "value, token, expected",
+    [
+        (100000000, "0,0.0<s>", "1,157d 9h"),
+        (3725, "0.0 <s>", "1 h 2 m"),
+        (3725, "~0.0<s> avg", "~1h 2m avg"),
+    ],
+)
+def test_format_duration_text(value, token, expected):
+    assert M.format_value(value, token) == expected
+
+
+@pytest.mark.parametrize(
+    "token, error",
+    [
+        ("0<sec>", "unknown unit <sec>"),
+        ("0 <x>", "unknown unit <x>"),
+        ("<s>", "a unit needs a number pattern"),
+    ],
+)
+def test_format_error(token, error):
+    assert error in M.format_error(token)
+    with pytest.raises(M.CalcError, match=error):
+        M.CalcSet.from_defs({"c": {"agg": "count", "format": token}})
+
+
+@pytest.mark.parametrize("token", ["", "0", "0.0<k>", "0 (m)", "0am", "n/a", "0 <k> (est.)"])
+def test_format_ok(token):
+    assert M.format_error(token) == ""
+
+
+def test_date_difference_is_seconds():
+    """A date difference is a Duration; as a calc's value it is seconds, not
+    the microseconds a plain cast gives."""
+    import datetime as dt
+
+    opened = dt.datetime(2026, 1, 1, 10)
+    lf = pl.LazyFrame({
+        "opened_at": [opened, opened],
+        "closed_at": [opened + dt.timedelta(seconds=3725), opened + dt.timedelta(seconds=3726)],
+    })
+    calcs = M.CalcSet.from_defs({
+        "avg_close": {"agg": "avg", "formula": "closed_at - opened_at", "format": "0.0<s>"},
+        "max_close": {"agg": "max", "formula": "closed_at - opened_at"},
+    })
+    row = calcs.aggregate_many(lf, [], ["avg_close", "max_close"]).row(0, named=True)
+    assert row == {"avg_close": 3725.5, "max_close": 3726.0}
+    assert calcs.fmt("avg_close", row["avg_close"]) == "1h 2m"
 
 
 # --- expression parser --------------------------------------------------------
@@ -424,7 +513,7 @@ name: Exact
 calcs:
   {parquet}:
     revenue: {{name: Revenue, description: Booked, agg: sum, formula: v,
-               format: '0.0a $'}}
+               format: '0.0<k> $'}}
 charts:
   b: {{type: bar, dataset: {parquet}, title: Bar, x: cat, y: grp, calc: revenue}}
   p: {{type: pie, dataset: {parquet}, title: Pie, column: cat, calc: revenue}}

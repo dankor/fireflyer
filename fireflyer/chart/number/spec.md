@@ -11,10 +11,10 @@ Display a single aggregated scalar — a "big number" KPI — from a calc.
   `avg` over a row-level formula) or a derived ratio over other calcs. With no
   `calc` the chart shows a plain row count.
 - Formats the value using the **calc's own `format`** token
-  (`<prefix><0,.pattern>[a]<suffix>`, e.g. `0.00$` → `333.00$`, or `0.0a $` →
-  `23.4k $` where `a` abbreviates large numbers — decimals truncated with
-  trailing zeros dropped, so `0.0a` gives 1971 → `1.9k`, 2000 → `2k`). With no
-  token, the default is thousands-separated with trimmed decimals (`1,420`).
+  (`<prefix><0,.pattern>[<unit>]<suffix>`, e.g. `0.00$` → `333.00$`, `0.0<k> $`
+  → `23.4k $`, or `0.0<s>` → `1h 2m` for a value in seconds; see
+  architecture.md "Calcs"). With no token, the default is thousands-separated
+  with trimmed decimals (`1,420`).
 - An empty / undefined result (e.g. a divide-by-zero ratio) renders blank.
 - Renders the value large and centered, in the chart's primary text color
   (`--ff-ink` — near-black in light mode, near-white in dark), with no caption

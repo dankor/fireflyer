@@ -1100,15 +1100,41 @@ comma splits the flow mapping, so the formula arrives truncated. Quote it
 temporal is ordered chronologically instead of by size.
 
 Shared metadata (all kinds): `name` (display label), `description`, and
-`format` — a `<prefix><number-pattern>[a]<suffix>` token where the number-pattern
-is the contiguous `0 , .` run (decimals from digits after `.`, thousands if `,`
-is in the integer part) and text around it is literal. An optional `a` right
-after the pattern **abbreviates** large numbers with a lowercase `k`/`m`/`b`/`t`
-unit (`0a $` → `23k $`; under 1000 stays plain). Abbreviated, the pattern's
-decimals are the **maximum** — the value is truncated to them and trailing zeros
-dropped, so `0.0a` shows 1971 as `1.9k` and 2000 as `2k`. There is **no
-auto-scaling** of percentages: `%` is a plain suffix, so a `0.25` ratio shown as
-`25%` multiplies in the formula (`* 100`) with format `0.0%`.
+`format`. A format token is `<text><number pattern>[<unit>]<text>`:
+
+- **The number pattern** is the first run of `0 , .`. The digits after `.` are
+  the decimals. A `,` before the `.` turns on thousands. Without a unit, the
+  value is rounded to the decimals.
+- **The text** before and after the pattern shows as written (`$0,0.00` →
+  `$1,234.50`, `0.00 MB` → `1234.50 MB`). A token with no pattern shows as
+  written in place of the value.
+- **A unit** in `<…>` straight after the pattern is a **scale**. It names the
+  unit of the value, and the number moves up to the biggest unit that fits. A
+  space before `<` puts a space between the number and the unit. The value is
+  **cut** to the decimals, never rounded, and trailing zeros are dropped.
+
+| Unit | The value is in | Steps | Example |
+|---|---|---|---|
+| `<k>` | a count or amount | (none), `k`, `m`, `b`, `t` (1000 each) | `0.0<k> $`: 23400 → `23.4k $`, 1971 → `1.9k`, 999 → `999` |
+| `<s>` | seconds | `s`, `m`, `h`, `d` | `0.0<s>`: 3725 → `1h 2m` |
+| `<B>` | bytes | `B`, `KB`, `MB`, `GB`, `TB` (1024 each) | `0.0 <B>`: 1300000 → `1.2 MB` |
+| `<m>` | metres | `m`, `km` | `0.0 <m>`: 12400 → `12.4 km` |
+| `<ft>` | feet | `ft`, `mi` (5280) | `0.0 <ft>`: 12000 → `2.2 mi` |
+
+For a **duration** (`<s>`) each decimal is one more **part** instead: `0<s>`
+→ `1h`, `0.0<s>` → `1h 2m`, `0.00<s>` → `1h 2m 5s`. The parts are the biggest
+unit that fits and the units under it. A zero part is dropped (3605 with
+`0.0<s>` → `1h`), and the last part shown is cut (7199 with `0<s>` → `1h`).
+`,` groups the first part (`0,0.0<s>` → `1,157d 9h`). A value in another unit
+is a formula: `ms / 1000`, `days * 86400`, `km * 1000`. A **date difference**
+(`closed_at - opened_at`) is a Polars `Duration`; as a calc's value it is
+**seconds** (`calcs._in_seconds`), so every chart gets a number.
+
+An unknown unit (`<sec>`), or a unit with no pattern before it, is the calc's
+error. There is **no auto-scaling** of percentages: `%` is plain text, so a
+`0.25` ratio shown as `25%` multiplies in the formula (`* 100`) with format
+`0.0%`. Inside a one-line calc (`{…, format: …}`), quote a token with a comma
+(`'$0,0'`): YAML ends the value at the comma.
 
 **The groups are those of the rows given** — after the dashboard's and the
 chart's filters — for every calc. `CalcSet.aggregate_many` groups once and
