@@ -274,6 +274,7 @@ class Heat:
             x_text=calcs_mod.column_text(self._texts, self._calcs, self.x),
             y_text=calcs_mod.column_text(self._texts, self._calcs, self.y),
             icons=icons,
+            chart_icon=icons.tip(self.ICON),
             # The narrowest a cell can be and still show a value of each length.
             fits=[(n, n * CHAR_W + CELL_PAD) for n in sorted(lengths)],
             # Column names longer than a cell is wide (dates) stand on their side.

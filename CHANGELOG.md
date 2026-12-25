@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The bar, pie and heat tooltips** name each column before its item
   (`Order status · paid`), and the column's description under it. An icon
-  leads each line: one for a column, Σ for the calc. A description shows at
+  leads each line: the chart's own icon for a column, Σ for the calc. A description shows at
   most two lines. The card grows with the screen, up to 400px, and the value
   never runs out of it. A heat map's card stays in the window.
 - **The exact value in a tooltip** has 12 significant digits: `1,742.3`, not

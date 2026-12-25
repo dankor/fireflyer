@@ -382,6 +382,7 @@ class Pie:
             column_name=column_name,
             column_desc=column_desc,
             icons=icons,
+            chart_icon=icons.tip(self.ICON),
             ff_theme=theme if theme in ("dark", "light") else "",
         )
 

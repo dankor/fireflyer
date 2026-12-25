@@ -43,7 +43,8 @@ what, and when".
   paid`), the column's column and item (`Channel · web`), each with its
   column's description; then the calc's name, its exact value
   (`calcs.exact_value`) and the share, and its description when it has one.
-  Each line is led by an icon (▥ a column, Σ the calc), a description shows at
+  Each line is led by an icon (the heat map's own icon for a column, Σ
+  for the calc), a description shows at
   most two lines, and the card is as wide as its text, up to
   `clamp(240px, 30vw, 400px)`. Under the cell, centred on it, and moved in
   where it would leave the window at a side —

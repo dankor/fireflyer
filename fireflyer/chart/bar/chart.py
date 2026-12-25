@@ -837,6 +837,7 @@ class Bar:
             x_text=calcs_mod.column_text(self._texts, self._calcs, self.x),
             y_text=calcs_mod.column_text(self._texts, self._calcs, self.y or ""),
             icons=icons,
+            chart_icon=icons.tip(self.ICON),
             chart_w=chart_w,
             chart_h=chart_h,
             axis=axis,

@@ -127,16 +127,18 @@ other — so treat what follows as the contract, not as suggestions.
 
 ```
 ┌──────────────────────────────────┐
-│ ▥ Month · 2026-06                │  head  — each column's name and the item
+│ ◔ Month · 2026-06                │  head  — each column's name and the item
 │   When the order was placed.     │          the column's description, when set
-│ ▥ Order status · paid            │          (a series: its column too)
+│ ◔ Order status · paid            │          (a series: its column too)
 │ ──────────────────────────────── │
 │ Σ Unique crews          86,400   │  row   — the calc's name + the value
 │   Unique crews per sortie        │  desc  — the calc's `description`, when set
 └──────────────────────────────────┘
 ```
 
-The icons are `chart/icons.py` (`COLUMN`, `CALC`), always shown. A column's name
+The icons are always shown: before a column, the chart's own `icon.svg` at 12px
+(`icons.tip(self.ICON)`, passed to the template as `chart_icon`); before the
+calc, `icons.CALC`. A column's name
 and description come from `calcs.column_text(self._texts, self._calcs, column)`:
 the map the dashboard sets on the chart (`_texts`), else a column calc's, else
 the key. A description is cut at two lines (`line-clamp`); the card is as wide

@@ -25,10 +25,10 @@
         {%- for s in all_segments %}
         <div class="fireflyer-bar-tooltip" data-i="{{ s.i }}" style="--ff-tip-x: {{ s.tip_x }}%; --ff-tip-y: {{ s.tip_y }}%; position-anchor: --ff-bar-s{{ s.i }}" role="tooltip">
           <div class="fireflyer-bar-tooltip-head">
-            <div class="fireflyer-bar-tooltip-line">{{ icons.COLUMN }}<span class="fireflyer-bar-tooltip-col">{{ x_text[0] }}</span><span class="fireflyer-bar-tooltip-sep">·</span><span class="fireflyer-bar-tooltip-item{% if s.x_unknown %} is-unknown{% endif %}">{{ s.x_label }}{% if s.x_id %} <span class="fireflyer-bar-tooltip-id">#{{ s.x_id }}</span>{% endif %}</span></div>
+            <div class="fireflyer-bar-tooltip-line">{{ chart_icon }}<span class="fireflyer-bar-tooltip-col">{{ x_text[0] }}</span><span class="fireflyer-bar-tooltip-sep">·</span><span class="fireflyer-bar-tooltip-item{% if s.x_unknown %} is-unknown{% endif %}">{{ s.x_label }}{% if s.x_id %} <span class="fireflyer-bar-tooltip-id">#{{ s.x_id }}</span>{% endif %}</span></div>
             {%- if x_text[1] %}<div class="fireflyer-bar-tooltip-desc">{{ x_text[1] }}</div>{% endif %}
             {%- if s.label %}
-            <div class="fireflyer-bar-tooltip-line">{{ icons.COLUMN }}<span class="fireflyer-bar-tooltip-col">{{ y_text[0] }}</span><span class="fireflyer-bar-tooltip-sep">·</span><span class="fireflyer-bar-tooltip-item">{{ s.label }}{% if s.id %} <span class="fireflyer-bar-tooltip-id">#{{ s.id }}</span>{% endif %}</span></div>
+            <div class="fireflyer-bar-tooltip-line">{{ chart_icon }}<span class="fireflyer-bar-tooltip-col">{{ y_text[0] }}</span><span class="fireflyer-bar-tooltip-sep">·</span><span class="fireflyer-bar-tooltip-item">{{ s.label }}{% if s.id %} <span class="fireflyer-bar-tooltip-id">#{{ s.id }}</span>{% endif %}</span></div>
             {%- if y_text[1] %}<div class="fireflyer-bar-tooltip-desc">{{ y_text[1] }}</div>{% endif %}
             {%- endif %}
           </div>
