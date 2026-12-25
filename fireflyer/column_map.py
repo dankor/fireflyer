@@ -41,6 +41,16 @@ minor with no build (`only_labels_differ`).
 with its type and values — but never for dashboards. It's built, then left out
 of the data charts read, so nothing can use it.
 
+`to_period(<start>, <end>)` makes a **period** of two of the mapping's own
+date-and-time columns, its parts (`period.py`) — a whole formula. A part may
+be a service column: it then stays in the data, hidden, since the period is
+read from it.
+
+    columns:
+      check_in: {formula: 'str2dt(check_in, YYYY-MM-DD HH:mm)', service: true}
+      check_out: {formula: 'str2dt(check_out, YYYY-MM-DD HH:mm)', service: true}
+      stay: {formula: 'to_period(check_in, check_out)', name: Stay}
+
 `permissions:` names the roles that may read the dataset — each `full`, or the
 filters that narrow the rows it sees; a role not named may not. Part of the
 mapping, so it's versioned with it: a change is the next minor, compared and
@@ -102,9 +112,10 @@ import polars as pl
 import yaml
 
 from fireflyer import filters as filters_mod
+from fireflyer import period
 from fireflyer import when
 from fireflyer.calcs import (CalcError, Lookup, column_name_error, compile_formula, formula_names, lookup_of,
-                             lookup_order_error)
+                             lookup_order_error, period_of)
 
 # Polars dtypes of an older, type-guessed dataset that were numbers.
 _NUMERIC_DTYPES = ("Int", "UInt", "Float", "Decimal")
@@ -156,7 +167,9 @@ def default(sources: list[str], previous: list[Rule] | None = None,
     if previous is None:
         return _named([fresh(s) for s in sources])
     have = set(sources)
-    kept = [r for r in previous if formula_names(r.formula) <= have]
+    kept = [r for r in previous if not period_of(r.formula) and formula_names(r.formula) <= have]
+    names = {r.name for r in kept}
+    kept = [r for r in previous if r in kept or set(period_of(r.formula) or ("",)) <= names]
     seen = set(previous_sources or [])
     taken = {r.name for r in kept}
     return _named(kept + [fresh(s) for s in sources if s not in seen and s not in taken])
@@ -217,7 +230,10 @@ def parse(text: str, sources: list[str]) -> list[Rule]:
     _history(doc.get("history"))
     _check_dictionary(doc, rules)
     have = set(sources)
+    _check_periods(rules)
     for r in rules:
+        if period_of(r.formula):
+            continue
         found = lookup_of(r.formula)
         wrong_order = lookup_order_error(found, have) if found else ""
         if wrong_order:
@@ -228,6 +244,23 @@ def parse(text: str, sources: list[str]) -> list[Rule]:
                 f"column {r.name!r}: no column {missing[0]!r} in the upload (it has: {', '.join(sources)})"
             )
     return rules
+
+
+def _check_periods(rules: list[Rule]) -> None:
+    """Each `to_period()` names two other columns of the mapping, neither a
+    period: a period is read from its parts. Their types are checked when the
+    mapping is applied, once they are built."""
+    by_name = {r.name: r for r in rules}
+    for r in rules:
+        found = period_of(r.formula)
+        if not found:
+            continue
+        for part in found:
+            if part == r.name or part not in by_name:
+                raise MappingError(f"column {r.name!r}: to_period() takes two other columns of this mapping, "
+                                   f"and there is no column {part!r}")
+            if period_of(by_name[part].formula):
+                raise MappingError(f"column {r.name!r}: {part!r} is a period — to_period() takes two dates")
 
 
 def dump(rules: list[Rule], permissions: dict[str, list[dict]] | None = None,
@@ -596,6 +629,8 @@ def apply(df: pl.DataFrame, rules: list[Rule]) -> pl.DataFrame:
         raise MappingError("; ".join(problems[:3]))
     columns = []
     for r in rules:
+        if period_of(r.formula):
+            continue
         expr, _ = compile_formula(r.formula, pl.col)
         try:
             column = df.select(expr.alias(r.name)).to_series()
@@ -605,7 +640,26 @@ def apply(df: pl.DataFrame, rules: list[Rule]) -> pl.DataFrame:
         if lookup_of(r.formula) and column.dtype == pl.List(pl.String):
             _check_tree(r.name, column)
         columns.append(_narrow(column) if column.dtype == pl.Float64 else column)
-    return pl.DataFrame(columns)
+    built = {c.name: c for c in columns}
+    periods = {r.name: _period(r.name, period_of(r.formula), built) for r in rules if period_of(r.formula)}
+    return pl.DataFrame([built.get(r.name, periods.get(r.name)) for r in rules])
+
+
+def _period(name: str, found: tuple[str, str], built: dict[str, pl.Series]) -> pl.Series:
+    """The period `name` of two built parts: each a date and time, and no row
+    that ends before it starts."""
+    start, end = (built[p] for p in found)
+    for part, column in zip(found, (start, end)):
+        if not isinstance(column.dtype, pl.Datetime):
+            raise MappingError(
+                f"column {name!r}: to_period() takes two dates with a time, and {part!r} is {column.dtype} — "
+                f"write str2dt() with a time in {part!r}'s formula, e.g. str2dt({part}, YYYY-MM-DD HH:mm)")
+    wrong = (end < start).fill_null(False)
+    if wrong.any():
+        row = int(wrong.arg_true()[0])
+        raise MappingError(f"column {name!r}: row {row + 1} ends before it starts "
+                           f"({found[1]} {end[row]} is before {found[0]} {start[row]})")
+    return period.build(start, end, *found).alias(name)
 
 
 def _check_tree(name: str, column: pl.Series) -> None:

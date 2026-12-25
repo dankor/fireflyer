@@ -322,16 +322,24 @@ let sqlView = null;                // edit mode's SQL editor, while it's shown
 function showEdit() {
   dropSqlView();
   teardown = dropSqlView;
+  const formulas = new Map();      // rule -> its formula field, for a renamed part
   const rows = rules.map((r, i) => {
+    let named = r.name;            // the last name it had: a cleared field keeps the link
     const name = el('input', {
       value: r.name, 'aria-label': 'Column name', spellcheck: 'false',
-      oninput: e => { r.name = e.target.value.trim(); changed(); },
+      oninput: e => {
+        r.name = e.target.value.trim();
+        if (r.name && named && r.name !== named) renamePart(named, r.name, formulas);
+        if (r.name) named = r.name;
+        changed();
+      },
     });
     const formula = el('input', {
       class: 'mono', value: r.formula, 'aria-label': `${r.name} formula`, spellcheck: 'false',
       placeholder: 'e.g. to_number(qty)',
       oninput: e => { r.formula = e.target.value.trim(); changed(); },
     });
+    formulas.set(r, formula);
     const drop = el('button', {
       type: 'button', class: 'col-drop', title: 'Drop this column', 'aria-label': `Drop ${r.name}`,
       onclick: () => { rules.splice(i, 1); changed(); showEdit(); },
@@ -370,6 +378,18 @@ function showEdit() {
   const actions = el('span', {class: 'col-head-actions'}, keepButton(), add);
   panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Column', 'Name', 'Formula', actions], rows)),
     source ? sqlEditor() : '');
+}
+
+// A period names two columns of the mapping, its parts: `to_period(check_in,
+// check_out)`. A part renamed in its row is renamed in the period too.
+const PERIOD = /^\s*to_period\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*$/;
+function renamePart(old, now, formulas) {
+  for (const [r, field] of formulas) {
+    const m = PERIOD.exec(r.formula || '');
+    if (!m || (m[1] !== old && m[2] !== old)) continue;
+    const [start, end] = [m[1], m[2]].map(p => p === old ? now : p);
+    r.formula = field.value = `to_period(${start}, ${end})`;
+  }
 }
 
 // Under each column's row, its description: one line that grows with the

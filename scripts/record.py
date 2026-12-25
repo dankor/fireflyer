@@ -929,6 +929,48 @@ def switch(clip: Clip) -> None:
     clip.hold(2.6)
 
 
+_STAYS = "Hotel stays"
+_STAYS_TABLE = f".fireflyer-dashboard-cell[data-cid=stays] {_BADGE}"
+
+
+def _stays(clip: Clip) -> None:
+    """Remove the period scene's data, then make it again: `stays`, whose
+    `stay` is a period of its service columns `check_in` and `check_out`
+    (scenes/stays.mapping.yaml), and the dashboard "Hotel stays"."""
+    req, base = clip.page.request, clip.base
+    req.post(f"{base}/d/_admin/{quote(_STAYS)}/delete")
+    req.post(f"{base}/datasets/_admin/stays/delete")
+    _upload(clip, "stays", (SEEDS / "stays.csv").read_bytes(), "One row per stay in the hotel, December 2026")
+    req.post(f"{base}/datasets/_admin/stays/mapping", form={"mapping": (SEEDS / "stays.mapping.yaml").read_text()})
+    req.post(f"{base}/d/_admin/new", form={"name": _STAYS})
+    req.post(f"{base}/d/_admin/{quote(_STAYS)}/save", form={"yaml_text": (SEEDS / "hotel-stays.yaml").read_text()})
+    time.sleep(1.5)                                      # the build runs in the background
+
+
+def period(clip: Clip) -> None:
+    """docs/use-cases.md → "Filter on a period": the dataset's page shows
+    `stay`, a period of two hidden columns; on the dashboard, a filter on it
+    from the 10th to the 12th keeps every stay that overlaps those days."""
+    page = clip.page
+    _stays(clip)
+    clip.goto("/datasets/_admin/stays")
+    clip.hold(1.0)
+    clip.move("tr:has-text('Stay')")
+    clip.hold(2.4)                                       # the period, its parts hidden
+    clip.goto(f"/d/_admin/{quote(_STAYS)}")
+    page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(1.6)
+    _open(clip, _STAYS_TABLE, settle=0.8)
+    _column(clip, _STAYS_TABLE, "stay")
+    form = f"{_STAYS_TABLE} form.fireflyer-filter-add"
+    clip.tap(f"{form} .ff-range-label", settle=1.2)       # the date picker
+    clip.tap(f"{form} .ff-cal-month[data-side=left] .ff-cal-day >> text='10'", settle=0.8)
+    clip.tap(f"{form} .ff-cal-month[data-side=right] .ff-cal-nav[aria-label='Previous month']", settle=0.6)
+    clip.tap(f"{form} .ff-cal-month[data-side=right] .ff-cal-day >> text='12'", settle=1.2)
+    _add(clip, _STAYS_TABLE)
+    _look(clip, _STAYS_TABLE, 4.0)                        # every stay those days touch
+
+
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
@@ -937,7 +979,7 @@ SCENES = {
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
     "filter-level": filter_level, "group-level": group_level, "heat": heat, "tree": tree, "filter-tree": filter_tree,
-    "same-name": same_name, "switch": switch, "column-names": column_names,
+    "same-name": same_name, "switch": switch, "column-names": column_names, "period": period,
 }
 
 

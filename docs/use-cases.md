@@ -37,6 +37,7 @@ column of every type to filter.
   - [Filter dates](#filter-dates)
   - [Filter yes / no](#filter-yes--no)
   - [Filter a list](#filter-a-list)
+  - [Filter on a period](#filter-on-a-period)
   - [Filter on a dictionary level](#filter-on-a-dictionary-level)
   - [Filter a tree](#filter-a-tree)
 - [Datasets](#datasets)
@@ -365,6 +366,31 @@ that contains **none** of them, an empty list included. An item matches whole:
 the one with no tags too.
 
 ![Filtering a list: orders tagged promo, then the rest](../media/filter-list.webp)
+
+### Filter on a period
+
+A period has a start and an end: a hotel stay, a contract, a sprint. Make it
+in the dataset's mapping from two columns that hold a date and a time:
+
+```yaml
+  check_in: {formula: 'str2dt(check_in, YYYY-MM-DD HH:mm)', service: true}
+  check_out: {formula: 'str2dt(check_out, YYYY-MM-DD HH:mm)', service: true}
+  stay: {formula: 'to_period(check_in, check_out)', name: Stay}
+```
+
+`service: true` hides the two columns, so people see only the period. A row
+that ends before it starts stops the build.
+
+Filter a period as you filter dates, with `↔`. The filter keeps every row
+whose period **overlaps** the range, not only the rows that start in it. Both
+ends are in. A period with no end is still open, and one with no start began
+before any date. Here the stays from the 10th to the 12th: a guest who
+arrived on the 5th and left on the 10th is there.
+
+A raw table shows a period as `2026-12-08 14:00 – 2026-12-13 11:00`. A bar, a
+pie or a heat map can't group by a period.
+
+![Filtering a period: the stays that overlap three days](../media/period.webp)
 
 ### Filter on a dictionary level
 

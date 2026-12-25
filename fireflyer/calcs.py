@@ -187,10 +187,13 @@ class _Parser:
             raise CalcError(
                 f"lookup() is a whole formula on its own, e.g. lookup(city_id, cities).{hint}"
             )
+        if name == "to_period":
+            raise CalcError("to_period() is a whole formula on its own, of two column names, "
+                            "e.g. to_period(check_in, check_out)")
         if name != "str2dt":
             raise CalcError(
                 f"unknown function {name!r} in formula — there are str2dt(), to_number(), "
-                "to_bool(), to_list() and lookup()"
+                "to_bool(), to_list(), lookup() and to_period()"
             )
         self._eat()  # '('
         column = self._peek()
@@ -246,6 +249,11 @@ class _Parser:
 def compile_formula(text: str, resolve) -> tuple[pl.Expr, set[str]]:
     """Compile a formula to `(expr, referenced_names)`. `resolve(name)` maps a
     bare identifier to a polars expression."""
+    parts = period_of(text)
+    if parts is not None:
+        # The fields are named after the parts: the schema says what a
+        # period is made of (`period.py`).
+        return pl.struct(*(resolve(p).alias(p) for p in parts)), set(parts)
     found = lookup_of(text)
     if found is not None:
         if found.source == found.column:
@@ -256,6 +264,18 @@ def compile_formula(text: str, resolve) -> tuple[pl.Expr, set[str]]:
         return parser.parse(), parser.names
     parser = _Parser(text, _tokenize(text), resolve)
     return parser.parse(), parser.names
+
+
+# `to_period(<start>, <end>)` makes a period of two date-and-time columns
+# (`period.py`). Only a whole formula, and only of two column names: a period
+# is filtered on its parts, which must be real columns.
+_PERIOD_RE = re.compile(r"\s*to_period\s*\(\s*([^\W\d]\w*)\s*,\s*([^\W\d]\w*)\s*\)\s*")
+
+
+def period_of(text: str) -> tuple[str, str] | None:
+    """`(start, end)` when `text` is a `to_period()` formula, else None."""
+    m = _PERIOD_RE.fullmatch(text or "")
+    return (m.group(1), m.group(2)) if m else None
 
 
 # `lookup(<column>, <dictionary>)` marks a column as the ids of a dictionary

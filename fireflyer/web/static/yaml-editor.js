@@ -241,7 +241,8 @@ function mount(ta) {
     if (!spec) return [];
     switch (spec.kind) {
       case 'dataset': return Object.keys(schema.datasets).map(d => option(d, 'dataset'));
-      case 'column': return columns;
+      // An axis or a slice groups by one value: a period is none (a raw table's `columns` takes it).
+      case 'column': return columns.filter(o => !((schema.periods || {})[dataset] || []).includes(o.label));
       case 'calc': return (schema.calcs[dataset] || []).map(c => option(c, 'calc'));
       case 'choice': return (spec.choices || []).map(c => option(c, key));
       case 'bool': return [option('true', 'bool'), option('false', 'bool')];

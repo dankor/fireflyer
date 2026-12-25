@@ -1,0 +1,18 @@
+name: Hotel stays
+description: Who stayed in the hotel, and when.
+calcs:
+  stays:
+    guests: {name: Guests, description: The guests whose stay overlaps the dates, agg: count}
+charts:
+  guests: {type: number, dataset: stays, title: Guests, calc: guests}
+  by_room: {type: bar, dataset: stays, title: Guests by room, x: room, calc: guests}
+  stays:
+    type: table
+    dataset: stays
+    title: Stays
+    columns: [guest, room, stay]
+    sort: [stay]
+    pagination: 8
+layout:
+  - ["@18", guests]
+  - ["@62", "by_room:40", "stays:60"]

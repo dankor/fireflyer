@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from fireflyer import period
+
 
 class NoAccess(Exception):
     """The reader may not see this dataset — a resolver says so, and a
@@ -46,7 +48,8 @@ def scan(dataset: str, resolve=None, calcs=None) -> pl.LazyFrame:
         lf = narrow(lf, resolved[2])
     if calcs is not None:
         lf = calcs.attach(lf)
-    return in_zone(lf)
+    # A period is built from its parts once they are in the viewer's zone.
+    return period.rebuild(in_zone(lf))
 
 
 def in_zone(lf: pl.LazyFrame, zone: str = "") -> pl.LazyFrame:
@@ -126,9 +129,17 @@ def scan_chart(chart) -> pl.LazyFrame:
     missing = [name for name in _dimensions(chart, values) if name not in have]
     if missing:
         raise ColumnError(_missing_message(missing[0], chart.dataset, have))
+    # A period is one chart's axis, slice or group only where the chart takes
+    # one: a raw table's column. A chart that groups can't put a row in one
+    # group by it.
+    if not getattr(chart, "takes_periods", False):
+        grouped = [name for name in _dimensions(chart, values) if period.is_period(have.get(name))]
+        if grouped:
+            raise ColumnError(f"{grouped[0]!r} is a period: a {type(chart).__name__.lower()} can't group by it")
     used = columns_read(chart.PARAMS, values, chart._calcs)
     if used is not None:
-        used = used | set(levels)
+        # A period is read from its parts, its filters too.
+        used = used | set(levels) | {p for name in used for p in (period.parts(have.get(name)) or ())}
         kept = [c for c in lf.collect_schema().names() if c in used]
         # A chart that reads no column — a bare count — still needs the rows: a
         # frame of no columns has none. One column keeps them, the cheapest kept.

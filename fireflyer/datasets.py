@@ -64,6 +64,7 @@ from fireflyer import dictionaries
 from fireflyer import filters as filters_mod
 from fireflyer import pg
 from fireflyer import groups
+from fireflyer import period
 from fireflyer import storage
 from fireflyer.storage import ObjectStore, PrefixedStore, move_keys
 
@@ -484,7 +485,8 @@ class DatasetStore:
         if not self._store.exists(_data_key(name)):
             return column_map.examples(raw, n)
         uri, opts = self._store.source(_data_key(name))
-        out = column_map.examples(pl.scan_parquet(uri, storage_options=opts).head(1000).collect(), n)
+        data = period.rebuild(pl.scan_parquet(uri, storage_options=opts))
+        out = column_map.examples(data.select(period.shown(data.collect_schema().names())).head(1000).collect(), n)
         # Service columns aren't in that file: worked out from the upload here.
         current = _find(doc, doc.get("current")) or latest
         try:
@@ -514,10 +516,10 @@ class DatasetStore:
 
         try:
             uri, opts = self.source(name)
-            lf = narrow(pl.scan_parquet(uri, storage_options=opts), rows)
+            lf = period.rebuild(narrow(pl.scan_parquet(uri, storage_options=opts), rows))
         except (DatasetError, NoAccess):
             return {}
-        return column_map.examples(lf.head(1000).collect(), n)
+        return column_map.examples(lf.select(period.shown(lf.collect_schema().names())).head(1000).collect(), n)
 
     def source(self, name: str) -> tuple[str, dict | None]:
         """`(uri, storage_options)` for `pl.scan_parquet` — how charts read it."""
@@ -743,10 +745,11 @@ class DatasetStore:
         except (DatasetError, column_map.MappingError, dictionaries.DictionaryError) as exc:
             return self._fail(name, pending, str(exc))
         # Service columns are built (a formula can fail on them too) and kept in
-        # the schema, but left out of the file charts read.
+        # the schema, but left out of the file charts read — but for a period's
+        # parts, which stay in it, hidden (`_for_charts`).
         service = [r.name for r in rules if r.service]
         buf = io.BytesIO()
-        out.drop(service).write_parquet(buf)
+        _for_charts(out, rules).write_parquet(buf)
         # Re-read: a newer edit may have replaced this version while it built.
         doc = self._load(name)
         mine = _find(doc, _label(pending))
@@ -1038,6 +1041,26 @@ def _stored(doc: dict) -> int:
     Parquet charts read."""
     uploads = {v["major"]: v.get("size", 0) for v in doc.get("versions", [])}
     return sum(uploads.values()) + doc.get("data_size", 0)
+
+
+def _for_charts(out: pl.DataFrame, rules: list) -> pl.DataFrame:
+    """The built columns as `data.parquet` keeps them: no service column, but
+    a period's part, which is kept under its hidden name (`period.hidden`);
+    and each period as its marker, with no values — a scan builds it from its
+    parts (`period.py`)."""
+    parts = {p for r in rules for p in (column_map.period_of(r.formula) or ())}
+    names = {r.name: period.hidden(r.name) if r.service and r.name in parts else r.name for r in rules}
+    columns = []
+    for r in rules:
+        if r.service and r.name not in parts:
+            continue
+        found = column_map.period_of(r.formula)
+        if found:
+            dtype = pl.Struct({names[p]: out.schema[p] for p in found})
+            columns.append(period.marker(r.name, dtype, out.height))
+        else:
+            columns.append(out.get_column(r.name).alias(names[r.name]))
+    return pl.DataFrame(columns)
 
 
 def _distinct(frame: pl.DataFrame) -> dict[str, int]:

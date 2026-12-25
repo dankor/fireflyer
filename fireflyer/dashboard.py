@@ -16,6 +16,7 @@ from fireflyer import date_range
 from fireflyer import dictionaries
 from fireflyer import groups
 from fireflyer import inline_data
+from fireflyer import period
 from fireflyer import when
 from fireflyer.params import DICT_KIND, TREE_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
 from fireflyer.scan import NoAccess, scan
@@ -1278,7 +1279,7 @@ def _column_types_of(dataset: str, resolve, calcs) -> dict[str, str] | None:
         schema = scan(dataset, resolve, calcs).collect_schema()
     except Exception:
         return None
-    return {name: column_type(dtype) for name, dtype in schema.items()}
+    return {name: column_type(dtype) for name, dtype in schema.items() if not period.is_hidden(name)}
 
 
 class _SkeletonWalk:

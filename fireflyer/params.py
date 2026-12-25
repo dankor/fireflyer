@@ -24,6 +24,7 @@ from html import escape
 from fireflyer import calcs as calcs_mod
 from fireflyer import date_range
 from fireflyer import number_range
+from fireflyer import period
 from fireflyer import filters as filters_mod
 from fireflyer import groups
 from fireflyer import when
@@ -224,7 +225,7 @@ class ColumnParam(Param):
 
     def render(self, value, ctx: ParamContext) -> str:
         # One value per row: a list column is no axis or slice (`LIST_KIND`).
-        choices = [c for c in ctx.columns if ctx.column_types.get(c) != LIST_KIND]
+        choices = [c for c in ctx.columns if ctx.column_types.get(c) not in (LIST_KIND, PERIOD_KIND)]
         if self.levels:
             choices = with_levels(choices, ctx.column_types)
         value = str(value or "")
@@ -500,8 +501,14 @@ NUMBER_KIND = "number"
 # A list of text (`to_list()`): filtered on what it contains, shown as its
 # items — never one chart's axis or slice, which is one value per row.
 LIST_KIND = "list"
+# A period: a start and an end (`to_period()`, `period.py`). Filtered as a
+# date is, with the date picker, on the rows whose period overlaps it; never
+# one chart's axis or slice, which groups by one value.
+PERIOD_KIND = period.KIND
+# The column types the date picker is for.
+DATE_KINDS = (DATE_KIND, PERIOD_KIND)
 # The column types a `between` makes sense on: a date range, a number range.
-RANGE_KINDS = (DATE_KIND, NUMBER_KIND)
+RANGE_KINDS = (DATE_KIND, PERIOD_KIND, NUMBER_KIND)
 COLUMN_TYPES = {
     # Digits — the same `123` as the number chart's icon: both say "a number".
     "number": ('<path d="M2 6 3.5 4.5V11.5"/><path d="M6 6a1.5 1.5 0 0 1 3 0c0 1.4-3 2.6-3 5.5h3"/>'
@@ -512,6 +519,9 @@ COLUMN_TYPES = {
     # A calendar page.
     DATE_KIND: ('<rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/>'
                 '<path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>', "date / time"),
+    # A bar between two ticks: a span of time, from its start to its end.
+    PERIOD_KIND: ('<path d="M2 4v8M14 4v8"/><path d="M4.5 8h7"/><path d="M6 6.2 4.2 8 6 9.8M10 6.2 11.8 8 10 9.8"/>',
+                  "period"),
     # An open book: a dictionary's ids, shown by name.
     DICT_KIND: ('<path d="M8 4.5C6.5 3.4 4.4 3 2 3.2v9c2.4-.2 4.5.2 6 1.3 1.5-1.1 3.6-1.5 6-1.3v-9'
                 'c-2.4-.2-4.5.2-6 1.3z"/><path d="M8 4.5v9"/>', "dictionary"),
@@ -535,6 +545,8 @@ def column_type(dtype) -> str:
     """A `COLUMN_TYPES` key for a Polars dtype (or its string form). A duration
     is checked first: its name mentions a time unit, but it is no date."""
     d = str(dtype).lower()
+    if d.startswith("struct") and d.count("datetime") == 2:
+        return PERIOD_KIND
     if d.startswith(("list", "array")):         # before text: `List(String)` names `str` too
         return LIST_KIND
     if "duration" in d:
@@ -621,7 +633,7 @@ def filter_ops(kind, column="", op="") -> tuple:
     might be right; with no column yet, only the ops every column takes. An `op`
     already set is always kept — opening a filter must never quietly change
     what it says."""
-    if kind == DATE_KIND:
+    if kind in DATE_KINDS:
         ops = tuple(o for o in FILTER_OPS if o[0] == "between")
     elif kind in RANGE_KINDS or (kind is None and column):
         ops = FILTER_OPS
@@ -670,8 +682,8 @@ def filter_fields(
     # edited, not added again. The current column stays, for its own edit.
     columns = [c for c in columns if c not in set(taken)]
     kind = types.get(column)
-    if kind == DATE_KIND:
-        op = "between"                            # the only op a date takes
+    if kind in DATE_KINDS:
+        op = "between"                            # the only op a date or a period takes
     need = " required" if live is not None else ""
     off = "" if column else " disabled"
     listed = [column, *columns] if column and column not in columns else list(columns)
@@ -813,7 +825,7 @@ def _values_control(
     the checkboxes: `required` there would demand every box ticked — "at least
     one" is the panel's CSS's job."""
     values = [_text(v) for v in values]
-    if op == "between" and kind == DATE_KIND:
+    if op == "between" and kind in DATE_KINDS:
         low, high = (list(values) + ["", ""])[:2]
         return date_range.render(low, high, zone, anchor=anchor, required="required" in attrs,
                                  is_open=open_picker)

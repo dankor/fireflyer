@@ -113,6 +113,15 @@ with no value there. A name in `columns` that the dataset lacks is an error —
 the table no longer leaves it out.
 A tree row shows its unit's name, with the id as its `title`.
 
+A **period** (`to_period()`, see `architecture.md` → Periods) is a raw
+table's column only (`takes_periods`); in a table with `measures` it is an
+error, as a table can't group by it. A cell shows its start and its end,
+`2026-06-08 14:00 – 2026-06-11 11:00`, and an empty end as `…`. `sort`
+orders it by its start, then its end, an empty start first. The search box
+does not read it. A click on its row carries the period's own start and end
+(an empty end: the start), as `between`, with the row's other columns. With
+no `columns`, the table shows the period, never its hidden parts.
+
 ## Tree
 
 A **tree column** in `columns` (a list of a dictionary's ids, from the row's

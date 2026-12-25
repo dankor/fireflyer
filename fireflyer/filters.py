@@ -39,7 +39,7 @@ from typing import Any, Iterable
 
 import polars as pl
 
-from fireflyer import when
+from fireflyer import period, when
 
 OPS = ("in", "ni", "between")
 OP_WORDS = {"in": "=", "ni": "≠", "between": "between"}
@@ -224,6 +224,10 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
     for f in filters:
         if f.column not in have:
             continue
+        found = period.parts(dtypes.get(f.column))
+        if found:
+            exprs.append(_overlap(f, found, dtypes))
+            continue
         targets = [_text(v) for v in f.values if v is not None]
         if isinstance(dtypes.get(f.column), pl.List):
             exprs.append(_contains(f, targets))
@@ -242,6 +246,17 @@ def predicates(filters: Iterable[Filter], columns: Iterable[str]) -> list[pl.Exp
             hit = hit.fill_null(False) | pl.col(f.column).is_null()
         exprs.append(hit if f.op == "in" else ~hit)
     return exprs
+
+
+def _overlap(f: Filter, found: tuple[str, str], schema) -> pl.Expr:
+    """A period (`period.py`): `between` keeps a row whose period overlaps the
+    filter's dates. It takes nothing else, as a date takes nothing else."""
+    if f.op != "between":
+        raise FilterError(f"filter on {f.column!r}: a period takes a range (between), not {OP_WORDS[f.op]}")
+    low, high = (when.resolve(v, f.zone) for v in f.values)
+    if low is None or high is None:
+        raise FilterError(f"filter on {f.column!r}: a period takes two dates, not {list(f.values)}")
+    return period.overlap(f.column, found, low, high, schema)
 
 
 def _text(value) -> str:
@@ -273,7 +288,10 @@ def _contains(f: Filter, targets: list[str]) -> pl.Expr:
 
 def as_text(column: str, dtype=None) -> pl.Expr:
     """`column` as text, as a person reads it: a list's items joined by `, `
-    (a list won't cast to text), anything else Polars' own string cast."""
+    (a list won't cast to text), a period its start and end, anything else
+    Polars' own string cast."""
+    if period.is_period(dtype):
+        return period.as_text(column)
     if isinstance(dtype, pl.List):
         return pl.col(column).list.eval(pl.element().cast(pl.String, strict=False)).list.join(", ")
     return pl.col(column).cast(pl.String, strict=False)
@@ -512,7 +530,14 @@ def range_part(column: str, low, high) -> str:
 
 def value_part(column: str, value) -> str:
     """An `in` token part. A null value travels as `NULL`. An instant — a
-    date column takes `between` only — is the range of its minute."""
+    date column takes `between` only — is the range of its minute. A period
+    (a row's dict) is its own start and end: the rows that overlap it. An
+    empty end is the other end, so a period still open is the moment it
+    started; one with neither is now."""
+    if isinstance(value, dict):
+        start, end = period.ends(value)
+        low, high = start or end, end or start
+        return range_part(column, key_of(low) if low else "now", key_of(high) if high else "now")
     key = key_of(value)
     if when.is_fixed(key):
         return range_part(column, key, key)

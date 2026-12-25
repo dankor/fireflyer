@@ -21,7 +21,7 @@ from fireflyer import calcs as calcs_mod
 from fireflyer import config_edit
 from fireflyer import inline_data
 from fireflyer.dashboard import CHART_TYPES, Dashboard, DashboardError, column_texts
-from fireflyer.params import ChoiceParam
+from fireflyer.params import PERIOD_KIND, ChoiceParam, column_type
 
 
 # --- lint ---------------------------------------------------------------------
@@ -175,7 +175,9 @@ def schema(text: str, store=None) -> dict:
     - `calcs` — `{dataset: [keys]}` for the calcs that are values (what a
       chart's `calc:` takes);
     - `icons` — `{type: svg}`, each chart type's own `icon.svg`, for the
-      editor's list of charts.
+      editor's list of charts;
+    - `periods` — `{dataset: [columns]}` for its periods, which a `column`
+      key (an axis, a slice) doesn't offer.
     Best-effort throughout: YAML that doesn't parse still completes keys."""
     charts = {
         name: {
@@ -194,8 +196,12 @@ def schema(text: str, store=None) -> dict:
     config = config if isinstance(config, dict) else {}
 
     datasets: dict[str, list[str]] = {}
+    # The periods of each dataset: a `column` param (an axis, a slice) can't
+    # take one, a raw table's `columns` can.
+    periods: dict[str, list[str]] = {}
     for ds in (store.list() if store is not None and hasattr(store, "list") else []):
         datasets[ds.name] = [c.name for c in ds.columns]
+        periods[ds.name] = [c.name for c in ds.columns if column_type(c.dtype) == PERIOD_KIND]
     try:
         inline = inline_data.parse_block(config.get("datasets"))
     except inline_data.InlineDataError:
@@ -212,6 +218,8 @@ def schema(text: str, store=None) -> dict:
         try:
             cset = calcs_mod.CalcSet.from_defs(defs)
             columns = set(cset.column_keys())
+            periods.setdefault(str(dataset), []).extend(
+                k for k in sorted(columns) if calcs_mod.period_of(cset.get(k).formula))
         except calcs_mod.CalcError:
             columns = set()
         calcs[str(dataset)] = [k for k in defs if k not in columns]
@@ -229,4 +237,6 @@ def schema(text: str, store=None) -> dict:
         texts = column_texts(dataset, cset, {}, meta, frozenset(inline))
         if texts:
             columns[dataset] = {c: {"name": n if n != c else "", "description": d} for c, (n, d) in texts.items()}
-    return {"charts": charts, "datasets": datasets, "columns": columns, "calcs": calcs, "icons": icons}
+    periods = {d: names for d, names in periods.items() if names}
+    return {"charts": charts, "datasets": datasets, "columns": columns, "calcs": calcs, "icons": icons,
+            "periods": periods}

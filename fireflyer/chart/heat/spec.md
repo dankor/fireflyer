@@ -64,6 +64,11 @@ what, and when".
 - Both `x` and `y` are required, and they are two columns. A column the
   dataset lacks is the chart's error.
 
+A **period** (`to_period()`, see `architecture.md` → Periods) can't be the
+heat's `x` or `y`: a heat groups its rows, and a period puts a row in no one
+group. The chart then shows an error (`scan.ColumnError`), and the column
+picker doesn't offer it. A filter on a period works as on any column.
+
 ## Theming
 - Every colour is a theme token: the card, the names, the empty cell's
   outline, and the ramp, which mixes `--ff-accent` into `--ff-panel` — light

@@ -11,6 +11,7 @@ import polars as pl
 
 from fireflyer import calcs as calcs_mod
 from fireflyer import filters as filters_mod
+from fireflyer import period
 from fireflyer.params import (
     BoolParam,
     DatasetParam,
@@ -84,8 +85,14 @@ def _format(value, is_num: bool) -> str:
     if isinstance(value, list):                 # a list column (`to_list()`): its items
         return ", ".join(str(v) for v in value if v is not None)
     if isinstance(value, datetime):             # to the minute, in the viewer's zone
-        return f"{value:%Y-%m-%d}" if (value.hour, value.minute) == (0, 0) else f"{value:%Y-%m-%d %H:%M}"
+        return _moment(value)
+    if isinstance(value, dict):                 # a period: its start – its end
+        return period.text(value, lambda at: f"{at:%Y-%m-%d %H:%M}")
     return str(value)
+
+
+def _moment(value: datetime) -> str:
+    return f"{value:%Y-%m-%d}" if (value.hour, value.minute) == (0, 0) else f"{value:%Y-%m-%d %H:%M}"
 
 
 # The id in a dictionary's key (`filters.KEY_SEP`): up to the next item of a
@@ -99,8 +106,10 @@ def _search(df, query: str, measures=()):
     dimension with no value, a dictionary's item by its name (not its id)."""
     needle = query.casefold()
     schema = df.collect_schema()                  # a frame, or a lazy one
+    # A period is not searched: its text is two times, which a filter finds.
+    names = [c for c in schema.names() if not period.is_period(schema[c])]
     columns = [filters_mod.as_text(c, schema[c]).str.replace_all(_KEY_ID, "").fill_null(
-        "" if c in measures else filters_mod.UNKNOWN) for c in schema.names()]
+        "" if c in measures else filters_mod.UNKNOWN) for c in names]
     haystack = pl.concat_str(columns, separator="\t").str.to_lowercase()
     return df.filter(haystack.str.contains(needle, literal=True))
 
@@ -153,6 +162,12 @@ class Table:
     # What the chart shows, in a sentence; read in the dashboard's filter panel.
     # The chart itself doesn't draw it.
     description: str = ""
+
+    @property
+    def takes_periods(self) -> bool:
+        """A raw table shows a period as a cell (`scan.scan_chart`); a table
+        with `measures` groups by its columns, which a period can't be."""
+        return not self.measures
 
     # Name -> (uri, storage_options) resolver, injected by the dashboard/route.
     # None: `dataset` is a Parquet path/URI (standalone). Not a dataclass field.
@@ -211,7 +226,8 @@ class Table:
         if not emitter or not dims:
             return [""] * df.height
         text = df.select([
-            pl.col(d) if df.schema[d].is_temporal() else pl.col(d).cast(pl.String, strict=False) for d in dims
+            pl.col(d) if df.schema[d].is_temporal() or period.is_period(df.schema[d])
+            else pl.col(d).cast(pl.String, strict=False) for d in dims
         ])
         tokens = []
         for values in text.iter_rows():
@@ -306,9 +322,11 @@ class Table:
         preds = filters_mod.predicates(self.filters, lf.collect_schema())
         if preds:
             lf = lf.filter(*preds)
+        have = lf.collect_schema()
         if self.columns:
-            have = lf.collect_schema()
             lf = lf.select([c for c in self.columns if c in have])
+        else:                                     # every column, but a period's hidden part
+            lf = lf.select(period.shown(have.names()))
         # A tree column's list is never shown: a row shows its own unit.
         have = lf.collect_schema()
         trees = [c for c, d in (self._dicts or {}).items() if d.tree and c in have]
