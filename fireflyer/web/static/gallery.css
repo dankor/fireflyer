@@ -316,15 +316,15 @@ a.ref:hover { border-color:var(--accent); color:var(--accent); }
 .ds-columns[data-mode="edit"] .ds-cols tr.col-main td:nth-child(3) { width:100%; }
 .ds-columns[data-mode="edit"] .ds-cols td:last-child { width:1%; }
 .ds-columns[data-mode="edit"] .col-icon { display:inline-flex; width:26px; }
-/* A column's name and description. View mode: a Name column, the
-   description cut to one line under the name. Edit mode: a Name field between
-   the key and the formula, and the description on the line under them, shown
-   for every column, as the dashboard's description is under its name. */
+/* A column's name and description. The name is a column of its own (a field
+   in edit mode). The description is a line of its own under the row, as the
+   dashboard's description is under its name: cut to one line in view mode, a
+   field for every column in edit mode. */
 .ds-cols td.col-about { min-width:120px; }
-.ds-cols td.col-about .col-desc { max-width:320px; }
-.col-desc { margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  font-size:12px; color:var(--muted); }
-.ds-columns[data-mode="edit"] .ds-cols tr.col-main td { border-bottom:0; padding-bottom:2px; }
+.col-desc { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted); }
+.ds-cols tr.col-main td { border-bottom:0; padding-bottom:2px; }
+/* max-width 0: the cell is as wide as the row's columns, not its text. */
+.ds-cols tr.col-desc-row td { padding:0 12px 6px 44px; max-width:0; }
 .ds-columns[data-mode="edit"] .ds-cols tr.col-desc-row td { padding:0 12px 6px; }
 .ds-columns[data-mode="edit"] .ds-cols tr.col-desc-row td:first-child { padding-left:44px; }
 .ds-cols td textarea.col-desc-field { display:block; width:100%; box-sizing:border-box; padding:3px 7px;

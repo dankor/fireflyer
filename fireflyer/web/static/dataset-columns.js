@@ -133,15 +133,16 @@ const NOT_USED = '-';
 
 function showView() {
   const body = el('tbody');
-  const draw = () => body.replaceChildren(...rules.filter(shown).map(r => el('tr', {},
+  // A description is a line of its own under its column's row, so the row stays one line.
+  const draw = () => body.replaceChildren(...rules.filter(shown).flatMap(r => [el('tr', r.description ? {class: 'col-main'} : {},
     el('td', {}, icon(r.name), el('span', {class: 'col-name'}, r.name), r.service ? serviceMark() : null),
-    // The Name column: the name, and the description on one line under it.
-    el('td', {class: 'col-about'},
-      r.label ? el('span', {class: 'col-label'}, r.label) : null,
-      r.description ? el('div', {class: 'col-desc', title: r.description}, r.description) : null),
+    el('td', {class: 'col-about'}, r.label || ''),
     el('td', {class: 'muted mono'}, r.formula),
     el('td', {class: 'ex'}, examples(r.name)),
-    el('td', {}, usedIn(r.name)))));
+    el('td', {}, usedIn(r.name))),
+    r.description ? el('tr', {class: 'col-desc-row'},
+      el('td', {colspan: 5}, el('div', {class: 'col-desc', title: r.description}, r.description))) : null,
+  ].filter(Boolean)));
   // The type is the icon before the name — what the formula gave, from the built data.
   const head = el('thead', {}, el('tr', {},
     el('th', {}, columnHeading(draw)), el('th', {}, 'Name'), el('th', {}, 'Formula'), el('th', {}, 'Examples'),

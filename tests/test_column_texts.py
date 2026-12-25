@@ -90,16 +90,17 @@ def test_the_dataset_gives_each_column_its_name_and_description(store):
     assert (columns["id"].label, columns["id"].description) == ("", "")
 
 
-def test_the_dataset_page_has_a_name_column_with_the_description_under_it(store):
+def test_the_dataset_page_has_a_name_column_and_the_description_on_a_line_under_the_row(store):
     from fireflyer.web import portal
     ds = store.get("orders")
     html = portal._columns_view(ds, store.mapping("orders"), store.versions("orders"), {}, {})
     assert "<th>Column</th><th>Name</th><th>Formula</th>" in html
-    row = re.search(r'<tr><td>[^<]*(?:<[^>]*>[^<]*)*?status</span></td>(.*?)</tr>', html).group(1)
-    cell = re.search(r'<td class="col-about">(.*?)</td>', row).group(1)
-    assert cell == ('<span class="col-label">Order status</span>'
-                    '<div class="col-desc" title="How far the order got.">How far the order got.</div>')
+    row = re.search(r'<tr class="col-main"><td>(?:(?!</tr>).)*?status</span></td>(.*?)</tr>(<tr[^>]*>.*?</tr>)', html)
+    assert '<td class="col-about">Order status</td>' in row.group(1)
+    assert row.group(2) == ('<tr class="col-desc-row"><td colspan="5"><div class="col-desc"'
+                            ' title="How far the order got.">How far the order got.</div></td></tr>')
     assert '<td class="col-about"></td>' in html                 # a column with neither
+    assert html.count("col-desc-row") == 1                       # only a column with a description
 
 
 def test_a_new_name_is_the_next_version_with_no_build(store, monkeypatch):

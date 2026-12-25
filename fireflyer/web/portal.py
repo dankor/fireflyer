@@ -2549,13 +2549,14 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
     `service`: whether service columns are shown (to its group, not others)."""
     kinds = _kinds(ds, group)
     rows = "".join(
-        "<tr>"
+        f'<tr{" class=\"col-main\"" if r.description else ""}>'
         f"<td>{kinds.get(r.name, ('', ''))[0]}<span class=\"col-name\">{escape(r.name)}</span>"
         + (_service_mark() if r.service else "") + "</td>"
-        + _about_cell(r)
+        + f'<td class="col-about">{escape(r.label)}</td>'
         + f'<td class="muted mono">{escape(r.formula)}</td>'
         f'<td class="ex">{_examples(examples.get(r.name, []), (distinct or {}).get(r.name))}</td>'
         f"<td>{_ref_links(used_in.get(r.name, []))}</td></tr>"
+        + _description_row(r.description)
         for r in _mapping_rules(ds, mapping, versions) if service or not r.service
     )
     return (
@@ -2567,16 +2568,13 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
     )
 
 
-def _about_cell(rule) -> str:
-    """The Name column: what people read for the column, and its description
-    on one line under it (the whole text in its tooltip)."""
-    desc = rule.description
-    return (
-        '<td class="col-about">'
-        + (f'<span class="col-label">{escape(rule.label)}</span>' if rule.label else "")
-        + (f'<div class="col-desc" title="{escape(desc, quote=True)}">{escape(desc)}</div>' if desc else "")
-        + "</td>"
-    )
+def _description_row(desc: str) -> str:
+    """A column's description: a line of its own under the column's row, so
+    the row stays one line (cut to the width, the whole text in its tooltip)."""
+    if not desc:
+        return ""
+    return (f'<tr class="col-desc-row"><td colspan="5">'
+            f'<div class="col-desc" title="{escape(desc, quote=True)}">{escape(desc)}</div></td></tr>')
 
 
 def _examples(values: list[str], distinct: int | None = None) -> str:
