@@ -73,39 +73,54 @@ calcs:
       formula: 'to_list(tags, ;)'
 
     # AGGREGATE: count / sum / avg / min / max / dcount over any formula.
-    order_count: {name: Orders, agg: count}
+    order_count: {name: Orders, description: How many orders there are, agg: count}
     revenue:
       name: Revenue
       description: Units times unit price, summed
       agg: sum
       formula: unit_price * qty       # a row-level expression, not just a column
       format: 0.0<k> $
-    avg_unit_price: {name: Avg unit price, agg: avg, formula: unit_price, format: 0.00$}
-    smallest_order: {name: Smallest, agg: min, formula: amount, format: 0.00$}
-    biggest_order: {name: Biggest, agg: max, formula: amount, format: 0$}
+    avg_unit_price: {name: Avg unit price, description: The mean price of one unit, agg: avg, formula: unit_price,
+                     format: 0.00$}
+    smallest_order: {name: Smallest, description: The smallest amount of one order, agg: min, formula: amount,
+                     format: 0.00$}
+    biggest_order: {name: Biggest, description: The biggest amount of one order, agg: max, formula: amount,
+                    format: 0$}
     channels: {name: Channels, description: Distinct channels selling, agg: dcount, formula: channel}
     # `filters:` on a calc = conditional aggregation: only ever paid rows.
     paid_revenue:
       name: Paid revenue
+      description: What the paid orders brought in
       agg: sum
       formula: amount
       format: 0.0<k> $
       filters: [{column: status, op: in, values: [paid]}]
     paid_count:
       name: Paid orders
+      description: How many orders are paid
       agg: count
       filters: [{column: status, op: in, values: [paid]}]
 
     # DERIVED: per group, after the aggregates - a true per-group ratio.
-    avg_order_value: {name: Avg order, formula: revenue / order_count, format: 0.00$}
+    avg_order_value: {name: Avg order, description: Revenue for each order, formula: revenue / order_count,
+                      format: 0.00$}
     paid_rate:
       name: Paid share
+      description: The part of the orders that are paid
       formula: paid_count / order_count * 100    # `%` is a suffix: scale here
       format: 0.0%
 
   # Calcs of another dataset live under its own key.
   visits:
-    sessions: {name: Sessions, agg: sum, formula: sessions, format: 0<k>}
+    day: {name: Day, description: 'The day of the visits, as written in the data', formula: day}
+    channel: {name: Channel, description: Where the visitors came from, formula: channel}
+    sessions: {name: Sessions, description: How many visits the channel had that day, formula: sessions}
+    total_sessions:
+      name: Sessions
+      description: All the visits, summed
+      agg: sum
+      formula: sessions
+      format: 0<k>
 
 # ---- CHARTS ----------------------------------------------------------------
 # Each needs `type` and `dataset`; most take a `calc`. Optional on every one:
@@ -175,7 +190,7 @@ charts:
     dataset: visits
     title: Sessions by channel
     x: channel
-    calc: sessions
+    calc: total_sessions
 
   # PIE - `column` slices, `calc` sizes them; the centre shows the total.
   status_pie:

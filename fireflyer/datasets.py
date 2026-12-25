@@ -45,6 +45,7 @@ ones in force.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import re
@@ -602,16 +603,19 @@ class DatasetStore:
 
     def create_query(self, name: str, frame: pl.DataFrame, source: dict, *, description: str = "",
                      author: str = "", build: bool = True, dictionary: int | None = None,
-                     zone: str = "") -> Dataset:
+                     zone: str = "", columns: dict[str, tuple[str, str]] | None = None) -> Dataset:
         """A new dataset from a query's result (`frame`), version 1.0: each
         column read back as its type (a date with no zone in `zone`, the
         connection's), `source` — `{connection, query}` — kept in the
         mapping for the next refresh. `dictionary`: as `create`'s — a
-        dictionary's columns stay text."""
+        dictionary's columns stay text. `columns`: column -> `(name,
+        description)`, what people read for it."""
         name = _check_name(name)
         if self._load(name) is not None:
             raise DatasetError(f"a dataset named {name!r} already exists")
         rules = _default(frame.columns, dtypes=None if dictionary is not None else _dtypes(frame), zone=zone)
+        rules = [dataclasses.replace(r, label=columns[r.name][0], description=columns[r.name][1])
+                 if r.name in (columns or {}) else r for r in rules]
         if dictionary is not None:
             _check_dictionary(frame, rules, dictionary)
         data = _parquet(frame)

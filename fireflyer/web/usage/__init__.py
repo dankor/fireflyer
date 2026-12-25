@@ -4,8 +4,8 @@ them, in the admin's group.
 
 What ships is files beside this one, read once at import:
 
-- `datasets/<name>.yaml` — one dataset each: its `description:` and its
-  `query:`;
+- `datasets/<name>.yaml` — one dataset each: its `description:`, its
+  `query:` and its `columns:` (each column's `name:` and `description:`);
 - `dashboard.yaml` — the dashboard on them.
 
 They're made **once**, when the portal starts and the admin's group has none of
@@ -43,14 +43,16 @@ def connection_url(database_url: str) -> str:
     return without_password(url.render_as_string(hide_password=False))
 
 
-def _dataset(path: Path) -> tuple[str, str]:
-    """`(description, SQL)` from a dataset's YAML file."""
+def _dataset(path: Path) -> tuple[str, str, dict[str, tuple[str, str]]]:
+    """`(description, SQL, columns)` from a dataset's YAML file: `columns` is
+    column -> `(name, description)`, kept in the dataset's mapping."""
     doc = yaml.safe_load(path.read_text())
-    return doc["description"], doc["query"].strip()
+    columns = {c: (t.get("name", ""), t.get("description", "")) for c, t in (doc.get("columns") or {}).items()}
+    return doc["description"], doc["query"].strip(), columns
 
 
-# name -> (description, SQL)
-DATASETS: dict[str, tuple[str, str]] = {
+# name -> (description, SQL, columns)
+DATASETS: dict[str, tuple[str, str, dict[str, tuple[str, str]]]] = {
     p.stem: _dataset(p) for p in sorted((_HERE / "datasets").glob("*.yaml"))
 }
 

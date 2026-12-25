@@ -3484,10 +3484,11 @@ def _set_up_usage() -> None:
         connections.create(usage_mod.CONNECTION, usage_mod.connection_url(_DATABASE_URL),
                            description=usage_mod.CONNECTION_DESCRIPTION,
                            password_env=connections_mod.OWN_PASSWORD, author=admin)
-    for name, (description, sql) in usage_mod.DATASETS.items():
+    for name, (description, sql, columns) in usage_mod.DATASETS.items():
         source = {"connection": usage_mod.CONNECTION, "query": sql}
         try:
-            datasets.create_query(name, _run_query(source), source, description=description, author=admin)
+            datasets.create_query(name, _run_query(source), source, description=description, author=admin,
+                                  columns=columns)
         except (connections_mod.ConnectionsError, DatasetError) as exc:
             print(f"usage analytics: {name}: {exc}", flush=True)
     dashboards = _dashboards_in(groups.ADMIN_GROUP)

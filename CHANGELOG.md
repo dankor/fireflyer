@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     formula, and a description field is on the line under them.
 - A version that changes only names and descriptions is published at once,
   with no build.
+- The usage datasets name and describe each of their columns. The demo
+  dashboard names and describes every column and every calc.
 
 ### Changed
 
