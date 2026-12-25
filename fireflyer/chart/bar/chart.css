@@ -410,7 +410,8 @@
      viewBox), clamped so the card can't leave the canvas: `--ff-tip-half` is
      half the widest card, and the vertical clamp keeps a tall segment from
      pushing it out of the top. */
-  --ff-tip-half: 120px;
+  --ff-tip-width: clamp(240px, 30vw, 400px);
+  --ff-tip-half: calc(var(--ff-tip-width) / 2);
   left: clamp(
     var(--ff-tip-half), var(--ff-tip-x, 50%), calc(100% - var(--ff-tip-half))
   );
@@ -419,7 +420,8 @@
   /* Sized to its own text, not to a minimum: a two-word card padded out to a
      fixed width reads as a panel that failed to fill rather than a label. */
   width: max-content;
-  max-width: 240px;
+  /* Wider on a wide screen, so a long name or description needs fewer lines. */
+  max-width: var(--ff-tip-width);
   pointer-events: none;
   /* Opaque. Translucency let the chart show through the card, so the same
      tooltip looked like two different shades depending on what was behind it. */
@@ -438,26 +440,50 @@
   flex-direction: column;
   gap: 5px;
 }
+/* Each part led by its icon: the column and the bar's item (`Month · May`),
+   the series' (`Channel · Web`) when there is one, each over its column's
+   description; then the calc's `name · value` over the calc's description. A
+   name wraps; the value never does, so it stays in the card. */
 .fireflyer-bar-tooltip-head {
-  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+.fireflyer-bar-tooltip-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.fireflyer-bar-tooltip-col, .fireflyer-bar-tooltip-sep { opacity: 0.75; }
+.fireflyer-bar-tooltip-col, .fireflyer-bar-tooltip-item { min-width: 0; overflow-wrap: anywhere; }
+.fireflyer-bar-tooltip-item { font-weight: 600; }
 .fireflyer-bar-tooltip-row {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
 }
-.fireflyer-bar-tooltip-name { opacity: 0.75; }
+.fireflyer-tip-icon { flex: none; align-self: center; opacity: 0.6; }
+.fireflyer-bar-tooltip-name { opacity: 0.75; min-width: 0; overflow-wrap: anywhere; }
 /* A dictionary's item: its id, after its name. */
 .fireflyer-bar-tooltip-id { font-weight: 400; opacity: 0.6; }
-.fireflyer-bar-tooltip-val { font-weight: 600; margin-left: auto; }
+.fireflyer-bar-tooltip-val { font-weight: 600; margin-left: auto; padding-left: 9px; flex: none; white-space: nowrap; }
 .fireflyer-bar-tooltip-pct { opacity: 0.75; }
+/* A description: under its line's text, past the icon, at most two lines. */
 .fireflyer-bar-tooltip-desc {
   opacity: 0.75;
   font-size: 11px;
   white-space: normal;
+  padding-left: 17px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 .fireflyer-bar-tooltip-exact {
   opacity: 0.6;
@@ -571,3 +597,15 @@
    so it doesn't read as one. */
 .fireflyer-bar .is-unknown { font-style: italic; color: var(--ff-muted); }
 .fireflyer-bar text.is-unknown { fill: var(--ff-muted); }
+
+/* The tooltip's icons are SVG too: the rules for the chart's own drawing
+   (its size, its paths' stroke and hover) must not reach them. */
+.fireflyer-bar .fireflyer-bar-tooltip svg.fireflyer-tip-icon {
+  position: static;
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.fireflyer-bar .fireflyer-bar-tooltip svg.fireflyer-tip-icon path { stroke: currentColor; cursor: inherit; transform: none; filter: none; }

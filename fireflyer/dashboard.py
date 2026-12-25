@@ -840,8 +840,10 @@ class Dashboard:
             return types is None or f.column in types
 
         def label(f):
+            name, description = labels.get(f.column) or (f.column, "")
             return {
-                "column": labels.get(f.column, f.column),
+                "column": name,
+                "column_desc": description,
                 "type": type_glyph((types or {}).get(f.column)),
                 "op": dict(FILTER_OPS)[f.op],          # =, ≠, ↔
                 "op_word": OP_WORDS[f.op],
@@ -890,7 +892,7 @@ class Dashboard:
 
     def _filter_panel(
         self, cid, applied, emitted, dataset, rows, types, is_open=False,
-        chart_description="", cf_tokens=(),
+        chart_description="", cf_tokens=(), texts=None,
     ) -> str:
         """The cell's filter badge and panel, ending in the + form that adds a
         global quick filter on one of this chart's columns. `is_open` renders it
@@ -914,7 +916,7 @@ class Dashboard:
             add_body=filter_add_body(
                 cid,
                 dataset["name"],
-                filter_fields(list(types or {}), types=types, live=dataset["name"], taken=taken),
+                filter_fields(list(types or {}), types=types, live=dataset["name"], taken=taken, texts=texts),
                 taken=taken,
             ),
             taken=",".join(taken),
@@ -948,6 +950,10 @@ class Dashboard:
             except Exception:
                 updated = updated_iso = description = ""
         return {"name": name, "updated": updated, "updated_iso": updated_iso, "inline": False, "description": description}
+
+    def _column_texts(self, dataset: str, calcs, dicts: dict) -> dict[str, tuple[str, str]]:
+        """Column -> `(name, description)` for `dataset` (`column_texts`)."""
+        return column_texts(dataset, calcs, dicts, self._dataset_meta, self._inline_names)
 
     def _dictionaries(self, dataset: str, calcs) -> dict:
         """Column -> its `Dictionary`, for each column of `dataset` that holds a
@@ -1031,6 +1037,8 @@ class Dashboard:
         chart._calcs = chart_calcs
         # The dictionaries behind its columns: `scan_chart` reads their names.
         chart._dicts = dicts
+        # What a viewer reads for each column: its name and its description.
+        chart._texts = self._column_texts(kwargs["dataset"], calcs, dicts)
         # What this chart emitted, as it writes it: names for ids.
         own = [dictionaries.token_names(t, dicts) for t in filters_mod.tokens_for(cf_tokens, cid)]
 
@@ -1134,13 +1142,10 @@ class Dashboard:
         # to know which chart is causing the cascade.
         applied = [f for f in merged if types is None or f.column in types]
         emitted = filters_mod.emitted_by(cf_tokens, cid)
-        # Display names for the columns those filters name, so a relabelled
+        # Names and descriptions of the columns those filters name, so a relabelled
         # column reads the same in the indicator as it does in the chart. Keyed
         # by the real column name, which is what a Filter carries.
-        labels = {}
-        if chart._calcs is not None:
-            for f in [*applied, *emitted]:
-                labels[f.column] = chart._calcs.column_label(f.column)
+        labels = chart._texts
         rows = self._filter_rows(cid, cf_tokens, declared, types, labels, role, dicts)
         dataset = self._dataset_info(kwargs["dataset"])
         return {
@@ -1148,9 +1153,35 @@ class Dashboard:
             "panel": self._filter_panel(
                 cid, applied, emitted, dataset, rows, types, open_filter,
                 chart_description=(kwargs.get("description") or "").strip(),
-                cf_tokens=list(cf_tokens),
+                cf_tokens=list(cf_tokens), texts=labels,
             ),
         }
+
+
+def column_texts(dataset: str, calcs, dicts: dict, meta=None, inline=frozenset()) -> dict[str, tuple[str, str]]:
+    """Column -> `(name, description)`: what a viewer reads for each column of
+    `dataset`. The mapping's `name:` / `description:` (`meta(name)` gives the
+    managed dataset); a dictionary level's (`product.group_name`) from the
+    dictionary's own column; then each column calc — its own `name` (when it
+    has one) and `description` win. A column with neither is left out: it
+    shows its key."""
+    def columns_of(name):
+        if name in inline or meta is None:
+            return []
+        try:
+            return list(getattr(meta(name), "columns", None) or [])
+        except Exception:                       # no access, no store: no names
+            return []
+
+    out = {c.name: (c.label, c.description) for c in columns_of(dataset)}
+    for column, d in (dicts or {}).items():
+        for c in columns_of(d.ref):
+            out[f"{column}.{c.name}"] = (c.label, c.description)
+    for key, calc in (calcs.calcs.items() if calcs is not None else ()):
+        if calc.is_column:
+            label, description = out.get(key, ("", ""))
+            out[key] = (calc.name if calc.name != key else label, calc.description or description)
+    return {k: (label or k, description) for k, (label, description) in out.items() if label or description}
 
 
 def _chart_error_html(cid: str, exc: Exception) -> str:

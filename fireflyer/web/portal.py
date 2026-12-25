@@ -2549,20 +2549,32 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
     `service`: whether service columns are shown (to its group, not others)."""
     kinds = _kinds(ds, group)
     rows = "".join(
-        "<tr>"
+        f'<tr{" class=\"col-main\"" if r.description else ""}>'
         f"<td>{kinds.get(r.name, ('', ''))[0]}<span class=\"col-name\">{escape(r.name)}</span>"
         + (_service_mark() if r.service else "") + "</td>"
-        f'<td class="muted mono">{escape(r.formula)}</td>'
+        + f'<td class="col-about">{escape(r.label)}</td>'
+        + f'<td class="muted mono">{escape(r.formula)}</td>'
         f'<td class="ex">{_examples(examples.get(r.name, []), (distinct or {}).get(r.name))}</td>'
         f"<td>{_ref_links(used_in.get(r.name, []))}</td></tr>"
+        + _description_row(r.description)
         for r in _mapping_rules(ds, mapping, versions) if service or not r.service
     )
     return (
         # The type is the icon before the name — what the column's formula gave,
         # read from the built data. "Dashboards": the ones whose charts read it.
-        '<table class="ds-cols"><thead><tr><th>Column</th><th>Formula</th><th>Examples</th><th>Dashboards</th></tr></thead>'
+        '<table class="ds-cols"><thead><tr><th>Column</th><th>Name</th><th>Formula</th><th>Examples</th>'
+        '<th>Dashboards</th></tr></thead>'
         f"<tbody>{rows}</tbody></table>"
     )
+
+
+def _description_row(desc: str) -> str:
+    """A column's description: a line of its own under the column's row, so
+    the row stays one line (cut to the width, the whole text in its tooltip)."""
+    if not desc:
+        return ""
+    return (f'<tr class="col-desc-row"><td colspan="5">'
+            f'<div class="col-desc" title="{escape(desc, quote=True)}">{escape(desc)}</div></td></tr>')
 
 
 def _examples(values: list[str], distinct: int | None = None) -> str:
@@ -2657,7 +2669,11 @@ def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dic
         "ref": ref or ds.name,
         "group": group,
         "mapping": mapping,
-        "rules": [{"name": r.name, "formula": r.formula, "service": r.service} for r in rules],
+        "rules": [{"name": r.name, "formula": r.formula, "service": r.service, "label": r.label,
+                   "description": r.description} for r in rules],
+        # How long a column's name and description may be (`column_map`).
+        "nameLimit": column_map.NAME_LIMIT,
+        "descriptionLimit": column_map.DESCRIPTION_LIMIT,
         "serviceIcon": _icon("service"),
         "databaseIcon": _icon("database"),
         "historyIcon": _icon("history"),

@@ -15,3 +15,12 @@ query: |
            where r.dataset_group = v.group_name and r.dataset = v.dataset) as dashboards
   from dataset_versions v
   group by v.group_name, v.dataset
+# What people read for each column: its name, and its description on hover.
+columns:
+  group_name: {name: "Group", description: "The group of the dataset"}
+  dataset: {name: "Dataset", description: "The name of the dataset"}
+  versions: {name: "Versions", description: "How many versions the dataset has"}
+  rows: {name: "Rows", description: "The rows of the version in use"}
+  stored_mb: {name: "Stored (MB)", description: "What the dataset keeps: each upload once, and the built data"}
+  last_version: {name: "Last version", description: "When the newest version was made"}
+  dashboards: {name: "Dashboards", description: "How many dashboards read the dataset, from any group"}

@@ -4,3 +4,9 @@ query: |
          array_remove(array_agg(r.role_name order by r.role_name), null) as roles
   from users u left join user_roles r on r.user_name = u.name
   group by u.name, u.source, u.created_at
+# What people read for each column: its name, and its description on hover.
+columns:
+  username: {name: "User", description: "The username"}
+  source: {name: "Sign-in", description: "How the user signs in: local, or the single sign-on provider"}
+  created_at: {name: "Created", description: "When the user was added"}
+  roles: {name: "Roles", description: "The roles the user holds"}

@@ -2188,7 +2188,8 @@ async def dataset_mapping_check(group: str, ds: str, request: Request, mapping: 
     except (DatasetError, column_map.MappingError, connections_mod.ConnectionsError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"rules": [
-        {"name": r.name, "formula": r.formula, "service": r.service} for r in rules
+        {"name": r.name, "formula": r.formula, "service": r.service, "label": r.label,
+         "description": r.description} for r in rules
     ], "source": source, "history": column_map.history(mapping),
         "dictionary": column_map.dictionary(mapping)})
 
@@ -2617,7 +2618,8 @@ async def chat(request: Request, req: ChatRequest) -> dict:
 
 def _dataset_schemas(request: Request) -> list[dict]:
     """Schema-only view of the available datasets for the AI assistant: each
-    dataset's name + columns (name/type), never any row data. Best-effort — an
+    dataset's name + columns (name/type, and the mapping's name and description
+    of each), never any row data. Best-effort — an
     unreadable store yields an empty list rather than failing the chat turn."""
     try:
         reader = _reader(request)
@@ -2638,7 +2640,9 @@ def _dataset_schemas(request: Request) -> list[dict]:
             out.append({
                 "name": d.name,
                 "kind": d.kind,
-                "columns": [{"name": c.name, "dtype": dtype(c)} for c in d.columns],
+                "columns": [{"name": c.name, "dtype": dtype(c),
+                             **({"label": c.label} if c.label else {}),
+                             **({"description": c.description} if c.description else {})} for c in d.columns],
             })
         return out
     except Exception:
@@ -3480,10 +3484,11 @@ def _set_up_usage() -> None:
         connections.create(usage_mod.CONNECTION, usage_mod.connection_url(_DATABASE_URL),
                            description=usage_mod.CONNECTION_DESCRIPTION,
                            password_env=connections_mod.OWN_PASSWORD, author=admin)
-    for name, (description, sql) in usage_mod.DATASETS.items():
+    for name, (description, sql, columns) in usage_mod.DATASETS.items():
         source = {"connection": usage_mod.CONNECTION, "query": sql}
         try:
-            datasets.create_query(name, _run_query(source), source, description=description, author=admin)
+            datasets.create_query(name, _run_query(source), source, description=description, author=admin,
+                                  columns=columns)
         except (connections_mod.ConnectionsError, DatasetError) as exc:
             print(f"usage analytics: {name}: {exc}", flush=True)
     dashboards = _dashboards_in(groups.ADMIN_GROUP)

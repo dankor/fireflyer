@@ -103,6 +103,12 @@
 .ff-colpick-field::-webkit-details-marker { display: none; }
 .ff-colpick-name { overflow: hidden; text-overflow: ellipsis; }
 .ff-colpick-chevron { margin-left: auto; flex: none; color: var(--muted); }
+/* A column's name (the mapping's `name:`) after its key, muted: in the list
+   pushed to the right edge, so the names read as a column of their own. */
+.ff-colpick-label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.ff-colpick-field .ff-colpick-label { margin-left: 2px; }
+.ff-colpick-item .ff-colpick-label { margin-left: auto; padding-left: 16px; }
+.ff-list-item .ff-colpick-label { flex: none; max-width: 45%; margin-left: 8px; }
 .ff-colpick[open] > .ff-colpick-field { border-color: var(--accent); }
 /* As wide as its longest name, past a narrow field (the chart modal's) —
    over what's beside it, on its own background. */

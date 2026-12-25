@@ -52,7 +52,8 @@
     const q = list.querySelector('.ff-list-search').value.trim().toLowerCase();
     let shown = 0;
     for (const option of list.querySelectorAll('.ff-list-option')) {
-      const hit = ok.has(option) && (!q || option.dataset.value.toLowerCase().includes(q));
+      const text = (option.dataset.value + ' ' + (option.dataset.label || '')).toLowerCase();
+      const hit = ok.has(option) && (!q || text.includes(q));
       option.hidden = !hit;
       if (hit) shown++;
     }
@@ -93,6 +94,10 @@
     li.dataset.value = value;
     const name = li.querySelector('.ff-list-name');
     name.textContent = value;
+    // The column's name after its key, and its description as the title.
+    const label = option.querySelector('.ff-colpick-label');
+    if (label) name.after(label.cloneNode(true));
+    if (option.title) li.title = option.title;
     const glyph = option.querySelector('.ff-type-glyph');
     if (glyph) name.before(glyph.cloneNode(true));
     li.querySelector('.ff-list-del').setAttribute('aria-label', 'Remove ' + value);

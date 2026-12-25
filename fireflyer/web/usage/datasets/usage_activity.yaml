@@ -5,3 +5,14 @@ query: |
          object_name, group_name, status_code, status_code >= 400 as failed,
          detail::jsonb ->> 'error' as error  -- why it failed, in the words it was refused with
   from activity
+# What people read for each column: its name, and its description on hover.
+columns:
+  at: {name: "When", description: "When the action happened"}
+  actor: {name: "User", description: "The username of who did it"}
+  action: {name: "Action", description: "What was done: open, save, login, refresh..."}
+  object_type: {name: "Object", description: "What the action was on: a dashboard, a dataset, a user... A login is on nothing, so it shows its action"}
+  object_name: {name: "Name", description: "The name of the dashboard, dataset or other object"}
+  group_name: {name: "Group", description: "The group of the object, empty for what is global"}
+  status_code: {name: "Status", description: "The HTTP status of the answer: 2xx done, 4xx refused, 5xx failed"}
+  failed: {name: "Failed", description: "True when the answer was a 4xx or 5xx"}
+  error: {name: "Error", description: "Why the action failed, in the words it was refused with"}

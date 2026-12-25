@@ -126,12 +126,25 @@ other — so treat what follows as the contract, not as suggestions.
 ### What goes in the card
 
 ```
-┌──────────────────────────────┐
-│ 2026-06                      │  head  — which item this is
-│ paid                  86,400 │  row   — series (or calc) name + the value
-│ Unique crews per sortie      │  desc  — the calc's `description`, when set
-└──────────────────────────────┘
+┌──────────────────────────────────┐
+│ ◔ Month · 2026-06                │  head  — each column's name and the item
+│   When the order was placed.     │          the column's description, when set
+│ ◔ Order status · paid            │          (a series: its column too)
+│ ──────────────────────────────── │
+│ Σ Unique crews          86,400   │  row   — the calc's name + the value
+│   Unique crews per sortie        │  desc  — the calc's `description`, when set
+└──────────────────────────────────┘
 ```
+
+The icons are always shown: before a column, the chart's own `icon.svg` at 12px
+(`icons.tip(self.ICON)`, passed to the template as `chart_icon`); before the
+calc, `icons.CALC`. A column's name
+and description come from `calcs.column_text(self._texts, self._calcs, column)`:
+the map the dashboard sets on the chart (`_texts`), else a column calc's, else
+the key. A description is cut at two lines (`line-clamp`); the card is as wide
+as its text, up to `clamp(240px, 30vw, 400px)`; a name wraps, the value never
+does. Scope the chart's own `svg` rules so they don't reach the icons (each
+chart's CSS ends with the override).
 
 The **value sits at the right of its row** (`margin-left: auto`), not on a line
 of its own — a card that stacks them reads as a different kind of card and
@@ -139,7 +152,8 @@ leaves the row's right-hand side conspicuously empty. A chart with no per-item
 identity (the number KPI) drops the `head` and leads with the row; it doesn't
 invent a heading or move the value elsewhere.
 
-- **The value is `calcs.exact_value(...)`** — unrounded and thousands-separated.
+- **The value is `calcs.exact_value(...)`** — 12 significant digits (no float
+  noise) and thousands-separated.
   Never the chart's formatted value. A `format` token abbreviates (`86.4k`)
   because the *chart* is short of space; the tooltip is where someone goes to
   find out what it stood for, so showing the abbreviation there answers nothing.

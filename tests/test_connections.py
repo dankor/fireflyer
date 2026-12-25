@@ -326,6 +326,13 @@ def test_a_query_dataset_keeps_its_result_and_its_source(datasets, db):
     assert datasets._store.exists("datasets/people/raw/1.parquet")
 
 
+def test_a_query_dataset_takes_its_columns_names_and_descriptions(datasets, db):
+    columns = {"name": ("Full name", "What the person is called")}
+    ds = datasets.create_query("people", read(db, "select id, name from people"), SOURCE, columns=columns)
+    texts = {c.name: (c.label, c.description) for c in ds.columns}
+    assert texts == {"id": ("", ""), "name": ("Full name", "What the person is called")}
+
+
 def test_a_refresh_is_the_next_major_and_keeps_the_mapping(datasets, db):
     datasets.create_query("people", read(db, "select id, name from people"), SOURCE)
     edited = datasets.mapping("people").replace("  name:\n    formula: name", "  who:\n    formula: name")
@@ -527,7 +534,7 @@ def test_the_usage_dashboard_is_valid_and_reads_the_usage_datasets():
 def test_usage_ships_as_files_beside_its_code():
     folder = pathlib.Path(usage_mod.__file__).parent
     assert sorted(DATASETS) == sorted(p.stem for p in (folder / "datasets").glob("*.yaml"))
-    for name, (description, sql) in DATASETS.items():
+    for name, (description, sql, _columns) in DATASETS.items():
         assert description, name
         assert sql.lower().startswith(("select", "with")), name
     assert DASHBOARD == (folder / "dashboard.yaml").read_text()
@@ -550,9 +557,20 @@ def test_the_usage_errors_say_why():
 def test_every_usage_header_is_text():          # a bare `On` or `Yes` would be a bool
     for calcs in yaml.safe_load(DASHBOARD)["calcs"].values():
         assert all(isinstance(calc["name"], str) for calc in calcs.values())
+    for _, _, columns in DATASETS.values():
+        assert all(isinstance(t, str) for texts in columns.values() for t in texts)
+
+
+def test_every_usage_column_has_a_name_and_a_description():
+    from fireflyer.column_map import DESCRIPTION_LIMIT, NAME_LIMIT
+    for name, (_, sql, columns) in DATASETS.items():
+        assert columns, name
+        for column, (label, description) in columns.items():
+            assert re.search(rf"\b{column}\b", sql), (name, column)
+            assert 0 < len(label) <= NAME_LIMIT and 0 < len(description) <= DESCRIPTION_LIMIT, (name, column)
 
 
 def test_the_usage_sql_exposes_usernames_only():
-    sql = " ".join(q for _, q in DATASETS.values()).lower()
+    sql = " ".join(q for _, q, _ in DATASETS.values()).lower()
     for secret in ("password_hash", "session_key", "email", "first_name", "last_name", " ip", "user_agent"):
         assert secret not in sql

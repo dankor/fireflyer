@@ -46,8 +46,12 @@
       </svg>
       {%- for s in segments %}
       <div class="fireflyer-pie-tooltip fireflyer-pie-tooltip--{{ s.tip_side }}" data-i="{{ loop.index0 }}" style="--ff-tip-x: {{ s.tip_x }}px; --ff-tip-y: {{ s.tip_y }}px; position-anchor: --ff-pie-s{{ loop.index0 }}" role="tooltip">
-        <div class="fireflyer-pie-tooltip-head{% if s.is_unknown %} is-unknown{% endif %}">{{ s.label }}{% if s.id %} <span class="fireflyer-pie-tooltip-id">#{{ s.id }}</span>{% endif %}</div>
+        <div class="fireflyer-pie-tooltip-head">
+          <div class="fireflyer-pie-tooltip-line">{{ chart_icon }}<span class="fireflyer-pie-tooltip-col">{{ column_name }}</span><span class="fireflyer-pie-tooltip-sep">·</span><span class="fireflyer-pie-tooltip-item{% if s.is_unknown %} is-unknown{% endif %}">{{ s.label }}{% if s.id %} <span class="fireflyer-pie-tooltip-id">#{{ s.id }}</span>{% endif %}</span></div>
+          {%- if column_desc %}<div class="fireflyer-pie-tooltip-desc">{{ column_desc }}</div>{% endif %}
+        </div>
         <div class="fireflyer-pie-tooltip-row">
+          {{- icons.CALC }}
           {%- if calc_name %}<span class="fireflyer-pie-tooltip-name">{{ calc_name }}</span>{% endif %}
           <span class="fireflyer-pie-tooltip-val">{{ s.exact }}</span>
           {%- if s.percent %}

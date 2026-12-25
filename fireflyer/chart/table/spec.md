@@ -48,7 +48,7 @@ Display the contents of a CSV as a tabular HTML view.
 - **Measure cell tooltip.** Every measure cell has a hover card, the same one the
   other charts show for an item: the row's dimension values as the header
   (`paid · 2026-06-01`), then the calc's name with its **exact** value —
-  unrounded and thousands-separated — then the calc's `description` when it has
+  12 significant digits and thousands-separated — then the calc's `description` when it has
   one. The cell itself is formatted by the calc's `format` token, so `1.9m $` on
   screen and `1,943,458` in the card is precisely what the exact value is for
   (see SKILL.md "Tooltips"). With no grouping columns the row isn't *about*
@@ -62,14 +62,16 @@ Display the contents of a CSV as a tabular HTML view.
   `--ff-header-max` (16ch) to at most two lines and ellipses past that; the
   tooltip carries the full name, so nothing is lost. The clamp lives on an inner
   span because changing a header cell's `display` would drop it out of the table
-  layout, and `overflow-wrap: anywhere` lets a single long token break rather
-  than set the column width.
-- **Column header tooltip.** A header whose column resolves to a calc with a
-  `description` shows a hover card: the header, then the description. This covers
-  a **measure** column (headed by the calc's `name`) and a **column calc** shown
-  as a dimension — both are labels, and the description is where you find out
-  what the label stands for, the same role it plays in the pie/bar/number cards.
-  A plain dataset column has no description and gets no card — **unless its name
+  layout. A line breaks between words, never inside a word
+  (`overflow-wrap: break-word`). Only a single token wider than 16ch breaks,
+  at the max.
+- **Column header tooltip.** A header with a description shows a hover card:
+  the header, then the description. This covers a **measure** column (headed by
+  the calc's `name`), a **column calc** shown as a dimension, and a **dataset
+  column** whose mapping has a `name:` (the header) and a `description:` (see
+  architecture.md → "Names and descriptions") — the description is where you
+  find out what the label stands for, the same role it plays in the
+  pie/bar/number cards. A column with no description gets no card — **unless its name
   is long enough for the two-line clamp to cut it**, in which case the card
   carries the full name (`HEADER_CLAMP_CHARS`, a heuristic: real glyph widths
   aren't knowable server-side, so it errs toward showing). Described headers

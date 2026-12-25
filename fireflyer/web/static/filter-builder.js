@@ -70,10 +70,8 @@ window.ffFilterBuilder = {
     if (item.dataset.column) {
       const glyph = item.querySelector('.ff-type-glyph');
       if (glyph) shown.append(glyph.cloneNode(true));
-      const name = document.createElement('span');
-      name.className = 'ff-colpick-name';
-      name.textContent = item.dataset.column;
-      shown.append(name);
+      // The key, then its name (`ff-colpick-label`) when the column has one.
+      for (const part of item.querySelectorAll('.ff-colpick-name, .ff-colpick-label')) shown.append(part.cloneNode(true));
     } else {
       const none = document.createElement('span');
       none.className = 'ff-placeholder';

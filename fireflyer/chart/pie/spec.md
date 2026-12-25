@@ -19,9 +19,13 @@ Display category distribution as a donut.
   **only when the label actually fits** its wedge — checked against both the ring
   thickness and the slice's arc, so it never spills the ring or a neighbour.
   Slices too small/narrow get no label. Percents are shown to two decimals.
-- Each slice has a hover tooltip: the category as a header, then a
-  `calc · value · percent` row, and the calc's `description` (when set). The
-  value is the **exact** figure — unrounded and thousands-separated — not the
+- Each slice has a hover tooltip in two parts, each led by an icon. First the
+  column, led by the pie's own icon — its name, then the slice's category (`Order status · paid`) — and
+  the column's description; then the calc, led by Σ — a `calc · value · percent` row
+  — and the calc's `description` (when set). A description shows at most two
+  lines. The card is as wide as its text, up to `clamp(240px, 30vw, 400px)`; a
+  name wraps, and the value and the percent never do. The
+  value is the **exact** figure — 12 significant digits and thousands-separated — not the
   chart's formatted one, matching the bar and number KPI: a format token
   abbreviates because the chart is short of space, and a tooltip is where you go
   to find out what it stood for.

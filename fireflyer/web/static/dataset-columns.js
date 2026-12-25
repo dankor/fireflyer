@@ -1,10 +1,11 @@
 // A dataset's columns, in four modes — as the dashboard editor has its own —
 // and its permissions:
-//   view     the columns: each one's name (its type icon: what its formula
-//            gives, from the built data), formula, example values and the
-//            dashboards using it
-//   edit     a form: each column a name and a formula over the uploaded
-//            columns — rename, drop (✕) or add (＋) columns, and the uploads
+//   view     the columns: each one's key (its type icon: what its formula
+//            gives, from the built data) and name, its description under
+//            them, formula, example values and the dashboards using it
+//   edit     a form: each column a key and a formula over the uploaded
+//            columns, and under them a line with its name and description —
+//            rename, drop (✕) or add (＋) columns, and the uploads
 //            to keep (the clock); under them, a query dataset's connection
 //            and SQL (read-only for a non-admin)
 //   code     the same as YAML, in a code editor
@@ -132,14 +133,19 @@ const NOT_USED = '-';
 
 function showView() {
   const body = el('tbody');
-  const draw = () => body.replaceChildren(...rules.filter(shown).map(r => el('tr', {},
+  // A description is a line of its own under its column's row, so the row stays one line.
+  const draw = () => body.replaceChildren(...rules.filter(shown).flatMap(r => [el('tr', r.description ? {class: 'col-main'} : {},
     el('td', {}, icon(r.name), el('span', {class: 'col-name'}, r.name), r.service ? serviceMark() : null),
+    el('td', {class: 'col-about'}, r.label || ''),
     el('td', {class: 'muted mono'}, r.formula),
     el('td', {class: 'ex'}, examples(r.name)),
-    el('td', {}, usedIn(r.name)))));
+    el('td', {}, usedIn(r.name))),
+    r.description ? el('tr', {class: 'col-desc-row'},
+      el('td', {colspan: 5}, el('div', {class: 'col-desc', title: r.description}, r.description))) : null,
+  ].filter(Boolean)));
   // The type is the icon before the name — what the formula gave, from the built data.
   const head = el('thead', {}, el('tr', {},
-    el('th', {}, columnHeading(draw)), el('th', {}, 'Formula'), el('th', {}, 'Examples'),
+    el('th', {}, columnHeading(draw)), el('th', {}, 'Name'), el('th', {}, 'Formula'), el('th', {}, 'Examples'),
     el('th', {}, dashboardHeading(draw))));
   panel.replaceChildren(el('table', {class: 'ds-cols'}, head, body));
   draw();
@@ -147,7 +153,7 @@ function showView() {
 
 function shown(r) {
   const {q, kinds, dash} = viewFilter;
-  if (q && !r.name.toLowerCase().includes(q.toLowerCase())) return false;
+  if (q && !(r.name + ' ' + (r.label || '')).toLowerCase().includes(q.toLowerCase())) return false;
   if (kinds.size && !kinds.has((data.kinds[r.name] || [])[1])) return false;
   if (!dash.size) return true;
   const users = data.usedIn[r.name] || [];
@@ -307,9 +313,10 @@ function table(heads, rows) {
 
 // --- edit ------------------------------------------------------------------------
 
-// Each column a name and a formula (the calc grammar over the uploaded columns:
-// `status`, `to_number(qty)`, `str2dt(day, YYYY-MM-DD)`, `to_bool(paid)`, `to_list(tags)`); ✕ drops one, ＋ adds
-// one. The type isn't chosen — it's what the formula gives.
+// Each column a key, a name and a formula (the calc grammar over the uploaded
+// columns: `status`, `to_number(qty)`, `str2dt(day, YYYY-MM-DD)`, `to_bool(paid)`,
+// `to_list(tags)`), its description on the line under them; ✕ drops one, ＋
+// adds one. The type isn't chosen — it's what the formula gives.
 let sqlView = null;                // edit mode's SQL editor, while it's shown
 
 function showEdit() {
@@ -339,9 +346,16 @@ function showEdit() {
     });
     if (service) service.innerHTML = data.serviceIcon;
     // The icon's slot is kept even before a column has a type (new, renamed).
-    return el('tr', {}, el('td', {}, el('span', {class: 'col-icon'}, icon(r.name)), name),
-      el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop));
-  });
+    // What people read: the name, and under the row the description.
+    const label = el('input', {
+      class: 'col-label-field', value: r.label || '', placeholder: 'Name', maxlength: data.nameLimit,
+      'aria-label': `Name of ${r.name || 'the column'}`, spellcheck: 'false',
+      oninput: e => { r.label = e.target.value.trim(); changed(); },
+    });
+    return [el('tr', {class: 'col-main'}, el('td', {}, el('span', {class: 'col-icon'}, icon(r.name)), name),
+      el('td', {}, label), el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop)),
+      descriptionRow(r)];
+  }).flat();
   const add = el('button', {
     type: 'button', class: 'col-add', title: 'Add a column', 'aria-label': 'Add a column',
     onclick: () => {
@@ -354,8 +368,22 @@ function showEdit() {
   // The ＋ heads the actions column, as on the list pages, after the clock;
   // the SQL is a box of its own under the columns.
   const actions = el('span', {class: 'col-head-actions'}, keepButton(), add);
-  panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Name', 'Formula', actions], rows)),
+  panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Column', 'Name', 'Formula', actions], rows)),
     source ? sqlEditor() : '');
+}
+
+// Under each column's row, its description: one line that grows with the
+// text, as long as the key, name and formula fields together.
+function descriptionRow(r) {
+  const about = el('textarea', {
+    class: 'col-desc-field', placeholder: 'Description', maxlength: data.descriptionLimit, rows: 1,
+    'aria-label': `Description of ${r.name || 'the column'}`,
+    oninput: e => { r.description = e.target.value.trim(); fit(); changed(); },
+  });
+  about.value = r.description || '';
+  const fit = () => { about.style.height = 'auto'; about.style.height = about.scrollHeight + 'px'; };
+  requestAnimationFrame(fit);
+  return el('tr', {class: 'col-desc-row'}, el('td', {colspan: 3}, about), el('td'));
 }
 
 // The mapping's `type:` — a regular dataset or a dictionary (an `id`, a `name`
@@ -486,11 +514,14 @@ function changed() {
 }
 
 // The YAML the server writes (column_map.dump): a dictionary's `type:` and
-// `row_limit:` first; each column's formula on a line of its own. A column
-// still without a name is left out until it has one.
+// `row_limit:` first; each column's formula on a line of its own, then its
+// name and description. A column still without a key is left out until it has one.
 function dump(list) {
   const lines = list.filter(r => r.name)
-    .map(r => `  ${scalar(r.name)}:\n    formula: ${scalar(r.formula || r.name)}` + (r.service ? '\n    service: true' : ''));
+    .map(r => `  ${scalar(r.name)}:\n    formula: ${scalar(r.formula || r.name)}`
+      + (r.label ? `\n    name: ${scalar(r.label)}` : '')
+      + (r.description ? '\n' + textLines('description', r.description) : '')
+      + (r.service ? '\n    service: true' : ''));
   return typeBlock() + sourceBlock() + (keep ? `history: ${keep}\n` : '')
     + 'columns:\n' + lines.join('\n') + '\n' + topBlock(text, 'permissions');
 }
@@ -516,6 +547,13 @@ function topBlock(yaml, key) {
   let end = start + 1;
   while (end < lines.length && (lines[end] === '' || /^[\s#]/.test(lines[end]))) end++;
   return lines.slice(start, end).join('\n').replace(/\n*$/, '\n');
+}
+
+// `key: text` at a column's depth — a block (`|-`) for text of more than one
+// line, as the server writes it.
+function textLines(key, text) {
+  if (!text.includes('\n')) return `    ${key}: ${scalar(text)}`;
+  return [`    ${key}: |-`, ...text.split('\n').map(l => ('      ' + l).trimEnd())].join('\n');
 }
 
 function scalar(s) {

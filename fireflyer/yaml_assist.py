@@ -20,7 +20,7 @@ import yaml
 from fireflyer import calcs as calcs_mod
 from fireflyer import config_edit
 from fireflyer import inline_data
-from fireflyer.dashboard import CHART_TYPES, Dashboard, DashboardError
+from fireflyer.dashboard import CHART_TYPES, Dashboard, DashboardError, column_texts
 from fireflyer.params import ChoiceParam
 
 
@@ -170,6 +170,8 @@ def schema(text: str, store=None) -> dict:
       `choice` (its `choices`), `bool`, `int`, `list`, `filters`, `text`;
     - `datasets` — `{name: [columns]}`: the dashboard's inline ones and the
       store's managed ones, column calcs included;
+    - `columns` — `{dataset: {column: {"name", "description"}}}` for the
+      columns that have a name or a description (`dashboard.column_texts`);
     - `calcs` — `{dataset: [keys]}` for the calcs that are values (what a
       chart's `calc:` takes);
     - `icons` — `{type: svg}`, each chart type's own `icon.svg`, for the
@@ -216,4 +218,15 @@ def schema(text: str, store=None) -> dict:
         datasets.setdefault(str(dataset), [])
         datasets[str(dataset)] = list(dict.fromkeys(datasets[str(dataset)] + sorted(columns)))
     icons = {name: cls.ICON for name, cls in CHART_TYPES.items()}
-    return {"charts": charts, "datasets": datasets, "calcs": calcs, "icons": icons}
+    meta = getattr(store, "get", None)
+    columns = {}
+    for dataset in datasets:
+        try:
+            cset = calcs_mod.CalcSet.from_defs(block[dataset]) if isinstance(block, dict) and isinstance(
+                block.get(dataset), dict) else None
+        except calcs_mod.CalcError:
+            cset = None
+        texts = column_texts(dataset, cset, {}, meta, frozenset(inline))
+        if texts:
+            columns[dataset] = {c: {"name": n if n != c else "", "description": d} for c, (n, d) in texts.items()}
+    return {"charts": charts, "datasets": datasets, "columns": columns, "calcs": calcs, "icons": icons}

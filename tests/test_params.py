@@ -284,9 +284,9 @@ def test_each_column_is_led_by_its_type_icon():
     browser but Chrome/Edge 135+; a button shows it everywhere."""
     html = filter_fields(["status", "amount", "x"], types={"status": "text", "amount": "number"})
     items = dict(_column_items(html))
-    assert items["status"] == f'{type_glyph("text")}<span>status</span>'
-    assert items["amount"] == f'{type_glyph("number")}<span>amount</span>'
-    assert items["x"] == "<span>x</span>"          # unknown type: no icon, never a wrong one
+    assert items["status"] == f'{type_glyph("text")}<span class="ff-colpick-name">status</span>'
+    assert items["amount"] == f'{type_glyph("number")}<span class="ff-colpick-name">amount</span>'
+    assert items["x"] == '<span class="ff-colpick-name">x</span>'          # unknown type: no icon, never a wrong one
     assert html.count("<select") == 1 and '<select class="ff-input ff-op-select" name="filter_op"' in html   # only the op
 
 

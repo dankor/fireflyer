@@ -49,7 +49,7 @@ import {yamlStyle, scalarColours, editorTheme} from 'fireflyer/yaml-look';
 
 function mount(ta) {
   // The latest answer from /yaml/assist: what completion can offer.
-  let schema = {charts: {}, datasets: {}, calcs: {}, icons: {}};
+  let schema = {charts: {}, datasets: {}, columns: {}, calcs: {}, icons: {}};
   // Line wrapping, toggled with Alt+Z as in VS Code and remembered per browser
   // (a viewer's preference; storage may be off, so any failure means "off").
   const wrapping = new Compartment();
@@ -188,6 +188,7 @@ function mount(ta) {
     const value = listed || before.match(/(?:^\s*(?:-\s+)?|[{,]\s*)([\w-]+):\s+([\w.\/-]*)$/);
     if (value) {
       const options = valuesFor(value[1], where, Boolean(listed));
+      if (options.some(o => o.name)) return byName(ctx.pos - value[2].length, value[2], options);
       return options.length ? result(ctx.pos - value[2].length, options) : null;
     }
     // A key.
@@ -222,7 +223,11 @@ function mount(ta) {
 
   function valuesFor(key, where, inList) {
     const dataset = where.chart ? where.chart.dataset : where.calcDataset;
-    const columns = (schema.datasets[dataset] || []).map(c => option(c, 'column'));
+    // A column with a name (its mapping's `name:`) shows it, and its description.
+    const texts = (schema.columns || {})[dataset] || {};
+    const columns = (schema.datasets[dataset] || []).map(c => texts[c]
+      ? {...option(c, texts[c].name || 'column'), name: texts[c].name || '', info: texts[c].description || undefined}
+      : option(c, 'column'));
     if (where.inFilter) {
       if (key === 'column') return columns;
       if (key === 'op') return [option('in', '='), option('ni', '≠'), option('between', '↔')];
@@ -363,6 +368,14 @@ function chartIds(doc) {
 
 function option(label, detail) { return {label, detail, type: 'property'}; }
 function result(from, options) { return {from, options, validFor: /^[\w.\/-]*$/}; }
+// Columns, some with a name: what is typed finds a key or a name (`net` and
+// `amount` both find net_amount / Net amount), so the list is ours to narrow —
+// asked again at each key, since CodeMirror matches the key alone.
+function byName(from, typed, options) {
+  const q = typed.toLowerCase();
+  const found = options.filter(o => !q || (o.label + ' ' + (o.name || '')).toLowerCase().includes(q));
+  return found.length ? {from, options: found, filter: false} : null;
+}
 
 // --- look --------------------------------------------------------------------
 

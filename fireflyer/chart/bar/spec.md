@@ -139,8 +139,13 @@ Display a calc distribution as **stacked** vertical bars, broken down by a secon
   `fireflyer-bar-embedded` class; standalone the default stands. The legend is
   moved with `order`, not in the markup, so it still reads after the chart.
 - Categories beyond the palette length recycle colors.
-- Each segment has a hover tooltip: the bucket as a **header**, the series and
-  its **unrounded** value, and the calc's `description` when it has one. The
+- Each segment has a hover tooltip: the `x` column's name and the bucket
+  (`Month · May`) as a **header**, then the `y` column's name and the series
+  (`Channel · Web`) when there is one, each with its column's description; then
+  the calc's name and its **exact** value (12 significant digits), and the
+  calc's `description` when it has one. Each line is led by an icon: the bar
+  chart's own icon for a column, Σ for the calc. A description shows at most two lines; the card is as
+  wide as its text, up to `clamp(240px, 30vw, 400px)`. The
   value is the exact figure, thousands-separated, not the axis's abbreviated
   one — an abbreviation exists because the axis is short of space, and a tooltip
   is where you go to find out what it stood for, so the digits are grouped to be

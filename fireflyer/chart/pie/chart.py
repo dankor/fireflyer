@@ -7,6 +7,7 @@ import polars as pl
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
+from fireflyer.chart import icons
 from fireflyer.params import (
     BoolParam,
     ColumnParam,
@@ -246,6 +247,7 @@ class Pie:
 
     _resolve = None   # name -> (uri, storage_options); not a dataclass field
     _calcs = None  # CalcSet for this chart's dataset; set by the dashboard
+    _texts = None  # column -> (name, description); set by the dashboard
 
     # Every chart type ships an icon: it names the chart wherever the type is
     # shown (the filter panel's source column, the editor's type picker).
@@ -344,6 +346,7 @@ class Pie:
         # name — blank it so slice tooltips show just value + percent, not "_".
         calc = calcs.get(key)
         calc_name = "" if key == "_" else calc.name
+        column_name, column_desc = calcs_mod.column_text(self._texts, self._calcs, self.column)
 
         # The legend shows one page at a time (see `_legend_nav`); the donut
         # always shows every slice, so paging never hides data.
@@ -376,6 +379,10 @@ class Pie:
             total_raw=calcs_mod.exact_value(grand_total),
             calc_name=calc_name,
             calc_desc=calc.description,
+            column_name=column_name,
+            column_desc=column_desc,
+            icons=icons,
+            chart_icon=icons.tip(self.ICON),
             ff_theme=theme if theme in ("dark", "light") else "",
         )
 

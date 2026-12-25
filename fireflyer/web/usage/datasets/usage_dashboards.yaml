@@ -8,3 +8,12 @@ query: |
            where a.action = 'open' and a.object_type = 'dashboard'
              and a.group_name = d.group_name and a.object_name = d.name) as opens
   from dashboards d
+# What people read for each column: its name, and its description on hover.
+columns:
+  group_name: {name: "Group", description: "The group of the dashboard"}
+  dashboard: {name: "Dashboard", description: "The name of the dashboard"}
+  author: {name: "Author", description: "The username of who made it"}
+  created_at: {name: "Created", description: "When the dashboard was made"}
+  updated_at: {name: "Updated", description: "When the dashboard was last saved"}
+  saves: {name: "Saves", description: "How many versions the dashboard has"}
+  opens: {name: "Opens", description: "How many times people opened the dashboard"}

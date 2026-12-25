@@ -39,9 +39,15 @@ what, and when".
   cell (past the middle of the ramp), the ink colour on a faint one.
 - **The legend** under the grid: the ramp, its two ends in the calc's
   `format`.
-- **The tooltip** (on hover): the row and the column, the calc's name, its
-  exact value (`calcs.exact_value`) and the share, and its description when it
-  has one —
+- **The tooltip** (on hover): the row's column and item (`Order status ·
+  paid`), the column's column and item (`Channel · web`), each with its
+  column's description; then the calc's name, its exact value
+  (`calcs.exact_value`) and the share, and its description when it has one.
+  Each line is led by an icon (the heat map's own icon for a column, Σ
+  for the calc), a description shows at
+  most two lines, and the card is as wide as its text, up to
+  `clamp(240px, 30vw, 400px)`. Under the cell, centred on it, and moved in
+  where it would leave the window at a side —
   the card the other charts show. It is anchored to its cell (a real CSS box)
   with `position: fixed`, so the grid's scroll can't cut it off; without CSS
   anchoring it sits above the cell.

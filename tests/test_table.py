@@ -545,7 +545,9 @@ def test_header_label_is_clamped_to_two_lines(orders_parquet):
     assert "-webkit-line-clamp: 2;" in rule
     assert "overflow: hidden;" in rule
     assert "max-width: var(--ff-header-max);" in rule
-    assert "overflow-wrap: anywhere;" in rule   # a long single token can break
+    # Lines break between words; only a token wider than the max breaks inside.
+    assert "overflow-wrap: break-word;" in rule
+    assert "overflow-wrap: anywhere" not in rule
 
     # Every header text sits in the clamped span, not bare in the cell.
     body = html[html.index('<article class="fireflyer-chart') :]

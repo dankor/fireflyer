@@ -3,3 +3,10 @@ query: |
   select group_name, dashboard, dataset_group, dataset, column_name
   from dashboard_uses
   where dataset <> ''
+# What people read for each column: its name, and its description on hover.
+columns:
+  group_name: {name: "Group", description: "The group of the dashboard that reads"}
+  dashboard: {name: "Dashboard", description: "The name of the dashboard that reads"}
+  dataset_group: {name: "Dataset group", description: "The group of the dataset it reads"}
+  dataset: {name: "Dataset", description: "The name of the dataset it reads"}
+  column_name: {name: "Column", description: "The column it reads: * is every column"}

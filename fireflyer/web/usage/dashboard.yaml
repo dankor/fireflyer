@@ -2,19 +2,14 @@ name: Fireflyer Usage
 description: Who uses Fireflyer and how, from its own database. Refresh the usage_ datasets to update it.
 
 calcs:
-  # Keyed like a column, a calc only renames it - the tables' headers.
+  # The columns' names and descriptions are in the datasets' mappings: a
+  # calc here is a value only.
   usage_activity:
-    at: {name: When, formula: at}
-    actor: {name: User, formula: actor}
-    action: {name: Action, formula: action}
-    object_type: {name: Object, formula: object_type}
-    object_name: {name: Name, formula: object_name}
-    status_code: {name: Status, formula: status_code}
-    error: {name: Error, formula: error}
-    actions: {name: Actions, agg: count}
-    people: {name: Active users, agg: dcount, formula: actor}
+    actions: {name: Actions, description: Every action people took, agg: count}
+    people: {name: Active users, description: The people who took an action, agg: dcount, formula: actor}
     opens:
       name: Dashboard opens
+      description: How many times people opened a dashboard
       agg: count
       filters: [{column: action, op: in, values: [open]}, {column: object_type, op: in, values: [dashboard]}]
     errors:
@@ -23,25 +18,18 @@ calcs:
       agg: count
       filters: [{column: failed, op: in, values: ['true']}]
   usage_dashboards:
-    group_name: {name: Group, formula: group_name}
-    dashboard: {name: Dashboard, formula: dashboard}
-    author: {name: Author, formula: author}
-    opens: {name: Opens, formula: opens}
-    saves: {name: Saves, formula: saves}
-    updated_at: {name: Updated, formula: updated_at}
-    dashboard_count: {name: Dashboards, agg: count}
-    saves_total: {name: Saves, agg: sum, formula: saves}
+    dashboard_count: {name: Dashboards, description: The dashboards in every group, agg: count}
+    saves_total: {name: Saves, description: The versions of every dashboard, agg: sum, formula: saves}
   usage_datasets:
-    group_name: {name: Group, formula: group_name}
-    dataset: {name: Dataset, formula: dataset}
-    dashboards: {name: Dashboards, formula: dashboards}
-    versions: {name: Versions, formula: versions}
-    rows: {name: Rows, formula: rows}
-    stored_mb: {name: Stored (MB), formula: stored_mb}
-    dataset_count: {name: Datasets, agg: count}
-    stored: {name: Stored, agg: sum, formula: stored_mb, format: 0.00 MB}
+    dataset_count: {name: Datasets, description: The datasets in every group, agg: count}
+    stored:
+      name: Stored
+      description: What the datasets keep - each upload once, and the built data
+      agg: sum
+      formula: stored_mb
+      format: 0.00 MB
   usage_users:
-    user_count: {name: Users, agg: count}
+    user_count: {name: Users, description: Every user of the portal, agg: count}
 
 charts:
   kpi_people: {type: number, dataset: usage_activity, title: Active users, calc: people}

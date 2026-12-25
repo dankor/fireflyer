@@ -63,7 +63,11 @@ def test_rows_by_total_columns_by_name_unknown_last():
 
 def test_the_tooltip_names_the_pair_and_the_exact_value():
     html = _cell("y: unit, x: channel, calc: revenue")
-    assert re.search(r'heat-tip-head"><span>North</span> · <span>web</span></div>', html)
+    # Each of the pair after its column's name: the row's, then the column's.
+    assert re.search(r'heat-tip-col">unit</span><span class="fireflyer-heat-tip-sep">·</span>'
+                     r'<span class="fireflyer-heat-tip-item">North</span>', html)
+    assert re.search(r'heat-tip-col">channel</span><span class="fireflyer-heat-tip-sep">·</span>'
+                     r'<span class="fireflyer-heat-tip-item">web</span>', html)
     assert re.search(r'heat-tip-name">Revenue</span>\s*<span class="fireflyer-heat-tip-val">15</span>'
                      r'\s*<span class="fireflyer-heat-tip-pct">57.7%<', html)
     assert 'heat-tip-desc">Booked<' in html

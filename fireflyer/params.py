@@ -81,6 +81,9 @@ class ParamContext:
     # column -> its `(min, max, whole_numbers)` for a number range's slider, or
     # None when it can't be read.
     column_extent: Callable[[str], tuple | None] | None = None
+    # column -> its `(name, description)` (`dashboard.column_texts`): a picker
+    # shows the name after the key, and the description on hover.
+    column_texts: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 class Param:
@@ -230,7 +233,7 @@ class ColumnParam(Param):
         # The filter's column picker, so levels fold under their column; the
         # editor's script applies a pick (`filter-builder.js`).
         picker = _column_picker(choices, value, ctx.column_types, name=self.name,
-                                blank="—" if self.optional else "")
+                                blank="—" if self.optional else "", texts=ctx.column_texts)
         return self._wrap(f'<span class="ff-param-colpick">{picker}</span>')
 
     def parse(self, form):
@@ -363,7 +366,8 @@ class ListParam(Param):
     def render(self, value, ctx: ParamContext) -> str:
         entries = [str(v) for v in (value or [])]
         types = {} if self.reads == "calcs" else ctx.column_types   # a sort key is mostly a column
-        rows = "".join(self._row(entry, types) for entry in entries)
+        texts = {} if self.reads == "calcs" else ctx.column_texts
+        rows = "".join(self._row(entry, types, texts) for entry in entries)
         sources = f' data-from="{escape(" ".join(self.options_from), quote=True)}"' if self.options_from else ""
         return self._wrap(
             f'<div class="ff-list" data-name="{escape(self.name, quote=True)}"'
@@ -371,7 +375,7 @@ class ListParam(Param):
             f'<input type="hidden" name="{escape(self.name, quote=True)}" value="{escape(", ".join(entries), quote=True)}">'
             f'<ol class="ff-list-items">{rows}</ol>'
             f'<span class="ff-list-empty">{escape(self.placeholder)}</span>'
-            f'{self._adder(self._choices(ctx), types, entries)}'
+            f'{self._adder(self._choices(ctx), types, entries, texts)}'
             # What the script copies for a row it adds.
             f'<template class="ff-list-row">{self._row("", {})}</template>'
             "</div>"
@@ -389,7 +393,7 @@ class ListParam(Param):
             return list(ctx.calcs)
         return list(dict.fromkeys([*columns, *ctx.calcs]))
 
-    def _row(self, entry: str, types: dict) -> str:
+    def _row(self, entry: str, types: dict, texts: dict | None = None) -> str:
         """One entry: the grip, its name (type icon for a column), a direction
         arrow for a list that has them, and ✕."""
         name = entry.lstrip("+-") if self.directions else entry
@@ -400,22 +404,23 @@ class ListParam(Param):
             arrow = (f'<button type="button" class="ff-list-dir{" is-desc" if down else ""}"'
                      f' title="{label}" aria-label="{label}">{_ARROW}</button>')
         return (
-            f'<li class="ff-list-item" draggable="true" data-value="{escape(entry, quote=True)}">'
+            f'<li class="ff-list-item" draggable="true" data-value="{escape(entry, quote=True)}"'
+            f'{_column_attrs(name, texts)}>'
             f'<span class="ff-list-grip" title="Drag to reorder" aria-hidden="true">{_GRIP}</span>'
-            f'{type_glyph(types.get(name))}<span class="ff-list-name">{escape(name)}</span>{arrow}'
+            f'{type_glyph(types.get(name))}{_column_text(name, texts, "ff-list-name")}{arrow}'
             f'<button type="button" class="ff-list-del" title="Remove" aria-label="Remove {escape(name, quote=True)}">'
             f"{_CROSS}</button></li>"
         )
 
-    def _adder(self, choices: list[str], types: dict, entries: list[str]) -> str:
+    def _adder(self, choices: list[str], types: dict, entries: list[str], texts: dict | None = None) -> str:
         """The +: a searchable list of what may be added — the filter builder's
         column picker's look. What's already in the list is hidden by the
         script; with nothing left to add there's no + at all (decided here
         when the list's own choices are all it needs — the script keeps it so,
         and decides for a list fed by its siblings)."""
         def option(c, extra=""):
-            return (f'<button type="button" class="ff-colpick-item ff-list-option{extra}" data-value="{escape(c, quote=True)}">'
-                    f'{type_glyph(types.get(c))}<span>{escape(c)}</span></button>')
+            return (f'<button type="button" class="ff-colpick-item ff-list-option{extra}" data-value="{escape(c, quote=True)}"'
+                    f'{_column_attrs(c, texts)}>{type_glyph(types.get(c))}{_column_text(c, texts)}</button>')
 
         # A column's levels fold under it (+/−), as in the filter's column
         # picker; the search opens a fold it finds a match in.
@@ -628,7 +633,7 @@ def filter_ops(kind, column="", op="") -> tuple:
 
 def filter_fields(
     columns, column="", op="in", values=(), choices=None, live=None, types=None,
-    anchor="", extent=None, zone="", open_picker=False, taken=(),
+    anchor="", extent=None, zone="", open_picker=False, taken=(), texts=None,
 ) -> str:
     """Column / op / values inputs for one filter, read back by
     `parse_filters`. A `column` the list doesn't have is kept as an option, so
@@ -701,7 +706,7 @@ def filter_fields(
         )
     return (
         '<span class="ff-filter-fields">'
-        f'{_column_picker(listed, column, types, need, pick)}'
+        f'{_column_picker(listed, column, types, need, pick, texts=texts)}'
         f'<select class="ff-input ff-op-select" name="filter_op" aria-label="Operator"{off}{refetch}>'
         f'{_op_options(filter_ops(kind, column, op), op)}</select>'
         f'{_values_control(op, values, choices, kind, need + off, search, anchor, extent, zone, open_picker)}'
@@ -719,7 +724,26 @@ def _op_options(ops, current) -> str:
     )
 
 
-def _column_picker(columns, current, types, need="", pick=None, name="filter_column", blank="") -> str:
+def _column_text(column: str, texts: dict | None, cls: str = "ff-colpick-name") -> str:
+    """A column as a picker shows it: its key, then its name (muted) when it
+    has one; the description in a `title`, set by the caller."""
+    label = (texts or {}).get(column, (column, ""))[0]
+    shown = f'<span class="{cls}">{escape(column)}</span>'
+    if label and label != column:
+        shown += f'<span class="ff-colpick-label">{escape(label)}</span>'
+    return shown
+
+
+def _column_attrs(column: str, texts: dict | None) -> str:
+    """A picker entry's `data-label` (what the search reads besides the key)
+    and `title` (the description)."""
+    label, description = (texts or {}).get(column, (column, ""))
+    out = f' data-label="{escape(label, quote=True)}"' if label != column else ""
+    return out + (f' title="{escape(description, quote=True)}"' if description else "")
+
+
+def _column_picker(columns, current, types, need="", pick=None, name="filter_column", blank="",
+                   texts=None) -> str:
     """The column field: the chosen column with its type icon, opening a list
     of every column, each led by its icon. Not a <select>: only Chrome/Edge
     135+ can draw an icon inside one — everywhere else a native menu shows the
@@ -731,16 +755,18 @@ def _column_picker(columns, current, types, need="", pick=None, name="filter_col
     The pick is submitted from a `hidden` text input, not `type="hidden"`: a
     `hidden` field still validates, so `required` (`need`) holds the panel's +
     back until a column is chosen. `name` is that input's (a chart param's,
-    for a `ColumnParam`); `blank`, the label of a first entry that clears it."""
+    for a `ColumnParam`); `blank`, the label of a first entry that clears it.
+    `texts`: column -> `(name, description)` — an entry shows the key, then
+    the name, and the description on hover."""
     if current:
-        shown = f'{type_glyph(types.get(current))}<span class="ff-colpick-name">{escape(current)}</span>'
+        shown = f'{type_glyph(types.get(current))}{_column_text(current, texts)}'
     else:
         shown = '<span class="ff-placeholder">Column</span>'
     def item(c, extra=""):
         return (
             f'<button type="button" class="ff-colpick-item{extra}{" is-selected" if c == current else ""}"'
-            f' data-column="{escape(c, quote=True)}"{pick(c) if pick else ""}>'
-            f'{type_glyph(types.get(c))}<span>{escape(c)}</span></button>'
+            f' data-column="{escape(c, quote=True)}"{_column_attrs(c, texts)}{pick(c) if pick else ""}>'
+            f'{type_glyph(types.get(c))}{_column_text(c, texts)}</button>'
         )
 
     # A dictionary column's levels (`city.region`) fold under it, behind a +
@@ -908,10 +934,11 @@ class FilterListParam(Param):
     kind = "filters"
     reads = "filters"
 
-    def _row(self, columns, column="", op="in", values=(), choices=None, types=None, extent=None, zone="") -> str:
+    def _row(self, columns, column="", op="in", values=(), choices=None, types=None, extent=None, zone="",
+             texts=None) -> str:
         return (
             '<div class="ff-filter-row">'
-            f'{filter_fields(columns, column, op, values, choices, types=types, extent=extent, zone=zone)}'
+            f'{filter_fields(columns, column, op, values, choices, types=types, extent=extent, zone=zone, texts=texts)}'
             '<button type="button" class="ff-filter-del" title="Remove filter"'
             f' aria-label="Remove filter">{icon("close")}</button>'
             '</div>'
@@ -931,9 +958,9 @@ class FilterListParam(Param):
             )
             rows.append(self._row(
                 columns, column, op, f.get("values", []), choices, ctx.column_types, extent,
-                f.get("zone", ""),
+                f.get("zone", ""), ctx.column_texts,
             ))
-        template = self._row(columns, types=ctx.column_types)  # cloned by the add button
+        template = self._row(columns, types=ctx.column_types, texts=ctx.column_texts)  # cloned by the add button
         return self._wrap(
             f'<div class="ff-filters">'
             f'<div class="ff-filter-rows">{"".join(rows)}</div>'

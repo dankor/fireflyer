@@ -8,6 +8,7 @@ import polars as pl
 
 from fireflyer import filters as filters_mod
 from fireflyer import calcs as calcs_mod
+from fireflyer.chart import icons
 from fireflyer import when
 from fireflyer.params import (
     CalcParam,
@@ -554,6 +555,7 @@ class Bar:
 
     _resolve = None   # name -> (uri, storage_options); not a dataclass field
     _calcs = None  # CalcSet for this chart's dataset; set by the dashboard
+    _texts = None  # column -> (name, description); set by the dashboard
 
     # Every chart type ships an icon: it names the chart wherever the type is
     # shown (the filter panel's source column, the editor's type picker).
@@ -832,6 +834,10 @@ class Bar:
             legend_nav=legend_nav,
             calc_name=calc_name,
             calc_desc=calc.description,
+            x_text=calcs_mod.column_text(self._texts, self._calcs, self.x),
+            y_text=calcs_mod.column_text(self._texts, self._calcs, self.y or ""),
+            icons=icons,
+            chart_icon=icons.tip(self.ICON),
             chart_w=chart_w,
             chart_h=chart_h,
             axis=axis,
