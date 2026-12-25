@@ -325,8 +325,8 @@ a.ref:hover { border-color:var(--accent); color:var(--accent); }
 .ds-cols tr.col-main td { border-bottom:0; padding-bottom:2px; }
 /* max-width 0: the cell is as wide as the row's columns, not its text. */
 .ds-cols tr.col-desc-row td { padding:0 12px 6px 44px; max-width:0; }
-.ds-columns[data-mode="edit"] .ds-cols tr.col-desc-row td { padding:0 12px 6px; }
-.ds-columns[data-mode="edit"] .ds-cols tr.col-desc-row td:first-child { padding-left:44px; }
+/* 5px: the text of the field (its 7px padding) starts under the icon. */
+.ds-columns[data-mode="edit"] .ds-cols tr.col-desc-row td { padding:0 12px 6px 5px; }
 .ds-cols td textarea.col-desc-field { display:block; width:100%; box-sizing:border-box; padding:3px 7px;
   overflow:hidden; resize:none; border:1px solid transparent; border-radius:4px; background:none;
   color:var(--muted); font:inherit; font-size:12px; line-height:1.4; }
