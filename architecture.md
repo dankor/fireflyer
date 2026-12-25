@@ -682,6 +682,40 @@ dropped before stays dropped. Mappings saved before formulas (a `type:` per
 uploaded column) read as today's: a numeric column becomes
 `to_number(<column>)`, a renamed one keeps its name.
 
+**Names and descriptions.** A column can have a `name:` and a `description:`
+beside its formula. They are for people: the key stays what YAML, formulas,
+filters and links use.
+
+```yaml
+columns:
+  net_amount:
+    formula: to_number(amount) - to_number(discount)
+    name: Net amount
+    description: What the customer paid, after the discount, before tax.
+```
+
+* Both are plain text. A name is one line of at most 60 characters, in any
+  script and case; two columns can have the same name. A description has at most
+  500 characters, and its line breaks are kept (written as a `|-` block).
+* The name shows in place of the key wherever a column shows: a table's header,
+  the bar, pie and heat tooltips, the filter panel's rows, and the dataset page.
+  The description shows on hover. The editor's column pickers, the filter **+**
+  form and YAML completion show the key, then the name; a search finds either.
+* A dashboard's column calc over the column (`status: {formula: status, name:
+  State}`) wins: its own `name` and `description`, where it sets them. A calc
+  does not take them from the columns that its formula reads. A dictionary's
+  level (`product.group_name`) takes the name and the description of the
+  dictionary's column. Inline data has no mapping: its column calcs give names.
+* `dashboard.column_texts` makes the map (column → name, description) for each
+  chart, from the store's `Dataset.columns` (`Column.label`,
+  `Column.description`, read from the published mapping) on every render. The
+  Parquet does not change. The charts read the map through `calcs.column_text`.
+* A version that changes **only** names and descriptions is not built:
+  `DatasetStore.build` gives it the data, the row count and the columns of the
+  version in use (`column_map.only_labels_differ`).
+* The assistant gets them in each dataset's schema, a line for each column that
+  has one.
+
 **Service columns.** `service: true` on a column marks it as part of the dataset
 but never for dashboards:
 

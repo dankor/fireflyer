@@ -193,33 +193,67 @@
   transform: translateX(-50%);
   z-index: 5;
   min-width: 140px;
+  /* Sized to its text, wider on a wide screen. */
+  width: max-content;
+  max-width: clamp(240px, 30vw, 400px);
   padding: 6px 9px;
   border-radius: 6px;
   background: var(--ff-tooltip-bg);
   color: var(--ff-tooltip-ink);
   font-size: 12px;
-  white-space: nowrap;
+  line-height: 1.4;
+  text-align: left;
   box-shadow: 0 4px 14px var(--ff-shadow-strong);
   pointer-events: none;
 }
-@supports (anchor-name: --x) {
+@supports (anchor-name: --a) {
   /* Under its cell — over a top row it would meet the page's top bar — and
      above it where there is no room below. */
   .fireflyer-heat-tip {
     position: fixed;
-    top: anchor(bottom);
-    bottom: auto;
-    left: anchor(center);
+    /* Under the cell, centred on it — moved in where a wide card would leave
+       the window at a side. */
+    position-area: bottom;
+    justify-self: anchor-center;
+    inset: auto;
+    transform: none;
     margin-top: 6px;
     position-try-fallbacks: flip-block;
   }
 }
 .fireflyer-heat-cell:hover > .fireflyer-heat-tip { display: block; }
-.fireflyer-heat-tip-head { font-weight: 600; margin-bottom: 3px; }
-.fireflyer-heat-tip-row { display: flex; gap: 12px; }
-.fireflyer-heat-tip-val { margin-left: auto; font-variant-numeric: tabular-nums; }
-.fireflyer-heat-tip-pct { opacity: 0.85; font-variant-numeric: tabular-nums; }
-.fireflyer-heat-tip-desc { margin-top: 3px; opacity: 0.75; white-space: normal; max-width: 260px; }
+/* Each part led by its icon: the row's column and item, the column's, each
+   over its column's description; then the calc's `name · value · share` over
+   the calc's description. A name wraps; the value and the share never do. */
+.fireflyer-heat-tip-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+.fireflyer-heat-tip-line, .fireflyer-heat-tip-row { display: flex; align-items: baseline; gap: 5px; }
+.fireflyer-heat-tip-col, .fireflyer-heat-tip-sep, .fireflyer-heat-tip-name { opacity: 0.75; }
+.fireflyer-heat-tip-col, .fireflyer-heat-tip-item, .fireflyer-heat-tip-name { min-width: 0; overflow-wrap: anywhere; }
+.fireflyer-heat-tip-item { font-weight: 600; }
+.fireflyer-tip-icon { flex: none; align-self: center; opacity: 0.6; }
+.fireflyer-heat-tip-val {
+  margin-left: auto; padding-left: 9px; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.fireflyer-heat-tip-pct { opacity: 0.85; flex: none; padding-left: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* A description: under its line's text, past the icon, at most two lines. */
+.fireflyer-heat-tip-desc {
+  opacity: 0.75;
+  font-size: 11px;
+  padding-left: 17px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.fireflyer-heat-tip-row + .fireflyer-heat-tip-desc { margin-top: 2px; }
 /* Under the grid: the ramp with its two ends, and what `limit` left out. */
 .fireflyer-heat-foot {
   display: flex;
@@ -271,3 +305,15 @@
 .fireflyer-heat-grain-seg:first-child { border-left: 0; }
 .fireflyer-heat-grain-seg:hover { color: var(--ff-title); background: color-mix(in srgb, var(--ff-border) 45%, transparent); }
 .fireflyer-heat-grain-seg.is-active { color: var(--ff-title); background: var(--ff-border); font-weight: 600; }
+
+/* The tooltip's icons are SVG too: the rules for the chart's own drawing
+   (its size, its paths' stroke and hover) must not reach them. */
+.fireflyer-heat .fireflyer-heat-tip svg.fireflyer-tip-icon {
+  position: static;
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.fireflyer-heat .fireflyer-heat-tip svg.fireflyer-tip-icon path { stroke: currentColor; cursor: inherit; transform: none; filter: none; }

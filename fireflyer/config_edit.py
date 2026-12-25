@@ -23,7 +23,7 @@ from fireflyer import calcs as calcs_mod
 from fireflyer import dictionaries
 from fireflyer import filters as filters_mod
 from fireflyer import inline_data
-from fireflyer.dashboard import CHART_TYPES, DashboardError
+from fireflyer.dashboard import CHART_TYPES, DashboardError, column_texts
 from fireflyer.params import (
     DICT_KIND, PICKABLE_OPS, TREE_KIND, ParamContext, ValueChoices, column_type, filter_fields,
     filter_ops, value_list, with_levels,
@@ -100,7 +100,22 @@ def _context(config: dict, cfg: dict, resolve=None) -> ParamContext:
         column_values=lambda column: _distinct(config, dataset, column, resolve),
         column_types=_types(config, dataset, resolve),
         column_extent=lambda column: _extent(config, dataset, column, resolve),
+        column_texts=_texts(config, dataset, resolve),
     )
+
+
+def _texts(config: dict, dataset, resolve=None) -> dict[str, tuple[str, str]]:
+    """Column -> `(name, description)`, as the dashboard shows them
+    (`dashboard.column_texts`); {} when they can't be read."""
+    if not dataset:
+        return {}
+    raw = config.get("datasets")
+    inline = frozenset(raw) if isinstance(raw, dict) else frozenset()
+    meta = getattr(getattr(resolve, "__self__", None), "get", None)
+    try:
+        return column_texts(dataset, _calcs_of(config, dataset), _dicts(config, dataset, resolve), meta, inline)
+    except Exception:
+        return {}
 
 
 def _column_list(config: dict, dataset, column_keys, resolve=None) -> list[str]:
@@ -368,7 +383,7 @@ def filter_fields_for(
     return filter_fields(
         columns, column, op, values, choices,
         live=dataset if live else None, types=types, anchor=anchor, extent=extent, zone=zone,
-        open_picker=open_picker, taken=taken,
+        open_picker=open_picker, taken=taken, texts=_texts(config, dataset, resolve),
     )
 
 

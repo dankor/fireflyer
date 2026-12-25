@@ -44,6 +44,7 @@ column of every type to filter.
   - [Read a dataset from a database](#read-a-dataset-from-a-database)
   - [Edit columns with UI](#edit-columns-with-ui)
   - [Edit columns with code](#edit-columns-with-code)
+  - [Name and describe a column](#name-and-describe-a-column)
   - [Compare dataset versions](#compare-dataset-versions)
   - [Set dataset permissions](#set-dataset-permissions)
   - [Make a dictionary](#make-a-dictionary)
@@ -444,6 +445,27 @@ a line and you have a new computed column.
 ```
 
 ![Adding a computed column as YAML](../media/dataset-code.webp)
+
+### Name and describe a column
+
+A column key such as `net_amount` is for code. Give the column a name that
+people read, and a description that says what it means. In **edit** mode,
+click the line under the column's row. Type the name, then the description.
+Saving makes the next version at once: a name needs no build.
+
+```yaml
+  channel:
+    formula: channel
+    name: Sales channel
+    description: Where the customer placed the order.
+```
+
+Charts show the name in place of the key: a table's header, the bar, pie and
+heat tooltips, and the filters. The description shows on hover. The column
+pickers show the key, then the name, and a search finds either. The assistant
+reads the descriptions too, so it can choose the correct column.
+
+![Naming a column, then its name and description on a table's header](../media/column-names.webp)
 
 ### Compare dataset versions
 

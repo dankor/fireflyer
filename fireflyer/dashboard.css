@@ -1265,6 +1265,8 @@ body.fireflyer-resizing-col * {
 .fireflyer-filter-add .ff-colpick-field::-webkit-details-marker { display: none; }
 .fireflyer-filter-add .ff-colpick-name { overflow: hidden; text-overflow: ellipsis; }
 .fireflyer-filter-add .ff-colpick-chevron { margin-left: auto; flex: none; opacity: 0.7; }
+.fireflyer-filter-add .ff-colpick-label { opacity: 0.6; overflow: hidden; text-overflow: ellipsis; }
+.fireflyer-filter-add .ff-colpick-item .ff-colpick-label { margin-left: auto; padding-left: 12px; }
 .fireflyer-filter-add .ff-colpick[open] > .ff-colpick-field { border-color: var(--ff-accent); }
 .fireflyer-filter-add .ff-colpick .ff-type-glyph { margin-right: 0; }
 /* The list opens **inside** the panel, not floating under its field: the panel

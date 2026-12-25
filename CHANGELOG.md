@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-25
+
+### Added
+
+- **A name and a description for a dataset's column.** The mapping takes
+  `name:` and `description:` beside `formula:`. The name is one line of at most
+  60 characters, in any script; the description has at most 500.
+  - The name shows in place of the key wherever a column shows: a table's
+    header, the bar, pie and heat tooltips, the filter panel, and the dataset
+    page. The description shows on hover.
+  - The editor's column pickers, the filter **+** form and YAML completion show
+    the key, then the name. A search finds either.
+  - A dashboard's column calc over the column wins with its own `name` and
+    `description`. A dictionary's level takes them from the dictionary's column.
+  - The assistant gets them with each dataset's columns.
+  - Edit mode shows them on a line under each column's row. A click opens the
+    two fields.
+- A version that changes only names and descriptions is published at once,
+  with no build.
+
+### Changed
+
+- **The bar, pie and heat tooltips** name each column before its item
+  (`Order status · paid`), and the column's description under it. An icon
+  leads each line: one for a column, Σ for the calc. A description shows at
+  most two lines. The card grows with the screen, up to 400px, and the value
+  never runs out of it. A heat map's card stays in the window.
+- **The exact value in a tooltip** has 12 significant digits: `1,742.3`, not
+  `1,742.3000000000002`.
+
 ## [0.41.0] - 2026-12-24
 
 ### Added
@@ -1983,7 +2013,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/dankor/fireflyer/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/dankor/fireflyer/compare/v0.40.1...v0.41.0
 [0.40.1]: https://github.com/dankor/fireflyer/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/dankor/fireflyer/compare/v0.39.1...v0.40.0

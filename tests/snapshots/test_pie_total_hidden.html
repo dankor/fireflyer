@@ -183,7 +183,8 @@
      centre — horizontally away, vertically hanging into the canvas — so it sits
      next to the hovered slice and stays on-screen. */
   width: max-content;
-  max-width: 240px;
+  /* Wider on a wide screen, so a long name or description needs fewer lines. */
+  max-width: clamp(240px, 30vw, 400px);
   pointer-events: none;
   background: var(--ff-tooltip-bg);
   color: var(--ff-tooltip-ink);
@@ -207,28 +208,52 @@
 .fireflyer-pie-tooltip--l {
   transform: translate(calc(-100% - var(--ff-tip-gap)), -50%);
 }
-/* Category name as a header, then a `calc · value · percent` row and an
-   optional calc description. */
+/* Two parts, each led by its icon: the column and the slice's item
+   (`Status · paid`) over the column's description, then the calc's
+   `name · value · percent` over the calc's description. A name wraps; the
+   value and the percent never do, so they stay in the card. */
 .fireflyer-pie-tooltip-head {
-  font-weight: 600;
-  font-size: 13px;
-  letter-spacing: -0.01em;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   padding-bottom: 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.16);
 }
+.fireflyer-pie-tooltip-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+.fireflyer-pie-tooltip-col, .fireflyer-pie-tooltip-sep { opacity: 0.7; }
+.fireflyer-pie-tooltip-col, .fireflyer-pie-tooltip-item { min-width: 0; overflow-wrap: anywhere; }
+.fireflyer-pie-tooltip-item { font-weight: 600; }
 .fireflyer-pie-tooltip-row {
   display: flex;
-  justify-content: space-between;
   align-items: baseline;
-  gap: 14px;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
 }
-.fireflyer-pie-tooltip-name { opacity: 0.7; margin-right: auto; }
+.fireflyer-tip-icon { flex: none; align-self: center; opacity: 0.6; }
+.fireflyer-pie-tooltip-name { opacity: 0.7; margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+.fireflyer-pie-tooltip-row > .fireflyer-tip-icon + .fireflyer-pie-tooltip-val { margin-left: auto; }
 /* A dictionary's item: its id, after its name. */
 .fireflyer-pie-tooltip-id { font-weight: 400; opacity: 0.6; }
-.fireflyer-pie-tooltip-val { font-weight: 600; }
-.fireflyer-pie-tooltip-pct { opacity: 0.85; }
-.fireflyer-pie-tooltip-desc { opacity: 0.7; font-size: 11.5px; line-height: 1.4; }
+.fireflyer-pie-tooltip-val { font-weight: 600; flex: none; white-space: nowrap; margin-left: 9px; }
+.fireflyer-pie-tooltip-pct { opacity: 0.85; flex: none; white-space: nowrap; margin-left: 9px; }
+/* A description: under its line's text, past the icon, at most two lines. */
+.fireflyer-pie-tooltip-desc {
+  opacity: 0.7;
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding-left: 17px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
 /* Centre-total tooltip — shown (CSS-only) when the calc has a description:
    the calc name, its description, and the exact grand total. It hangs *below*
    the donut (not over it) so it never covers the ring; a transparent hit circle
@@ -403,6 +428,18 @@
 /* Unknown: the rows with no value — one item, set apart from the real values
    so it doesn't read as one. */
 .fireflyer-pie .is-unknown { font-style: italic; color: var(--ff-muted); }
+
+/* The tooltip's icons are SVG too: the rules for the chart's own drawing
+   (its size, its paths' stroke and hover) must not reach them. */
+.fireflyer-pie .fireflyer-pie-tooltip svg.fireflyer-tip-icon {
+  position: static;
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.fireflyer-pie .fireflyer-pie-tooltip svg.fireflyer-tip-icon path { stroke: currentColor; cursor: inherit; transform: none; filter: none; }
 </style>
 <style>
 .fireflyer-pie-canvas:has(svg [data-i="0"]:hover) .fireflyer-pie-tooltip[data-i="0"],
@@ -431,22 +468,28 @@
         <foreignObject x="20.0" y="28.9" width="1" height="1"><div xmlns="http://www.w3.org/1999/xhtml" class="fireflyer-pie-tip-anchor" style="anchor-name: --ff-pie-s2"></div></foreignObject>
       </svg>
       <div class="fireflyer-pie-tooltip fireflyer-pie-tooltip--r" data-i="0" style="--ff-tip-x: 200.0px; --ff-tip-y: 130.0px; position-anchor: --ff-pie-s0" role="tooltip">
-        <div class="fireflyer-pie-tooltip-head">paid</div>
-        <div class="fireflyer-pie-tooltip-row">
+        <div class="fireflyer-pie-tooltip-head">
+          <div class="fireflyer-pie-tooltip-line"><svg class="fireflyer-tip-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h8A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5zM6.5 2.5v11M9.5 2.5v11"/></svg><span class="fireflyer-pie-tooltip-col">status</span><span class="fireflyer-pie-tooltip-sep">·</span><span class="fireflyer-pie-tooltip-item">paid</span></div>
+        </div>
+        <div class="fireflyer-pie-tooltip-row"><svg class="fireflyer-tip-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5H4.5L9 8l-4.5 4.5H12"/></svg>
           <span class="fireflyer-pie-tooltip-val">4</span>
           <span class="fireflyer-pie-tooltip-pct">57.14%</span>
         </div>
       </div>
       <div class="fireflyer-pie-tooltip fireflyer-pie-tooltip--l" data-i="1" style="--ff-tip-x: 20.0px; --ff-tip-y: 130.0px; position-anchor: --ff-pie-s1" role="tooltip">
-        <div class="fireflyer-pie-tooltip-head">pending</div>
-        <div class="fireflyer-pie-tooltip-row">
+        <div class="fireflyer-pie-tooltip-head">
+          <div class="fireflyer-pie-tooltip-line"><svg class="fireflyer-tip-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h8A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5zM6.5 2.5v11M9.5 2.5v11"/></svg><span class="fireflyer-pie-tooltip-col">status</span><span class="fireflyer-pie-tooltip-sep">·</span><span class="fireflyer-pie-tooltip-item">pending</span></div>
+        </div>
+        <div class="fireflyer-pie-tooltip-row"><svg class="fireflyer-tip-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5H4.5L9 8l-4.5 4.5H12"/></svg>
           <span class="fireflyer-pie-tooltip-val">2</span>
           <span class="fireflyer-pie-tooltip-pct">28.57%</span>
         </div>
       </div>
       <div class="fireflyer-pie-tooltip fireflyer-pie-tooltip--l" data-i="2" style="--ff-tip-x: 20.0px; --ff-tip-y: 28.9px; position-anchor: --ff-pie-s2" role="tooltip">
-        <div class="fireflyer-pie-tooltip-head">cancelled</div>
-        <div class="fireflyer-pie-tooltip-row">
+        <div class="fireflyer-pie-tooltip-head">
+          <div class="fireflyer-pie-tooltip-line"><svg class="fireflyer-tip-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h8A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5zM6.5 2.5v11M9.5 2.5v11"/></svg><span class="fireflyer-pie-tooltip-col">status</span><span class="fireflyer-pie-tooltip-sep">·</span><span class="fireflyer-pie-tooltip-item">cancelled</span></div>
+        </div>
+        <div class="fireflyer-pie-tooltip-row"><svg class="fireflyer-tip-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5H4.5L9 8l-4.5 4.5H12"/></svg>
           <span class="fireflyer-pie-tooltip-val">1</span>
           <span class="fireflyer-pie-tooltip-pct">14.29%</span>
         </div>

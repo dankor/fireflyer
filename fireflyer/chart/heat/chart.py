@@ -17,6 +17,7 @@ import polars as pl
 from fireflyer import calcs as calcs_mod
 from fireflyer import filters as filters_mod
 from fireflyer import when
+from fireflyer.chart import icons
 from fireflyer.chart.bar.chart import GRAINS, grain_options, label_expr, pick_grain
 from fireflyer.chart.pie.chart import overlaps
 from fireflyer.params import (
@@ -132,6 +133,7 @@ class Heat:
 
     _resolve = None   # name -> (uri, storage_options); not a dataclass field
     _calcs = None     # CalcSet for this chart's dataset; set by the dashboard
+    _texts = None     # column -> (name, description); set by the dashboard
 
     ICON = (_DIR / "icon.svg").read_text().strip()
 
@@ -269,6 +271,9 @@ class Heat:
             empty=not values,
             calc_name=calc_name,
             calc_desc=calc.description,
+            x_text=calcs_mod.column_text(self._texts, self._calcs, self.x),
+            y_text=calcs_mod.column_text(self._texts, self._calcs, self.y),
+            icons=icons,
             # The narrowest a cell can be and still show a value of each length.
             fits=[(n, n * CHAR_W + CELL_PAD) for n in sorted(lengths)],
             # Column names longer than a cell is wide (dates) stand on their side.

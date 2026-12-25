@@ -160,6 +160,7 @@ class Table:
     # CalcSet for this chart's dataset; set by the dashboard. Column calcs show
     # up as columns, and `measures` keys resolve against it.
     _calcs = None
+    _texts = None   # column -> (name, description); set by the dashboard
     # Column -> its `Dictionary`; set by the dashboard. A tree column among
     # `columns` makes the table a tree (`tree.py`), so it reads the whole list.
     _dicts = None
@@ -258,30 +259,24 @@ class Table:
             })
         return cells
 
-    def _describe(self, column: str) -> str:
-        """The calc description behind a column, or "" if there isn't one.
-
-        Covers both kinds of calc a table can show: a `measures` key, and a
-        **column calc** appearing as a plain dimension — both are defined in the
-        dashboard's `calcs:` block and both may carry a `description`. A real
-        dataset column has none.
-        """
-        return "" if self._calcs is None else self._calcs.describe_column(column)
+    def _describe(self, column: str, measures: list[str] = ()) -> str:
+        """The description behind a header, or "": a measure's calc's; a
+        column's from the dataset's mapping or a column calc over it
+        (`calcs.column_text`)."""
+        if column in measures:
+            return "" if self._calcs is None else self._calcs.get(column).description
+        return calcs_mod.column_text(self._texts, self._calcs, column)[1]
 
     def _header(self, column: str, measures: list[str]) -> str:
         """What a viewer reads at the top of a column.
 
-        A measure shows its calc's `name`; a dimension shows its calc's `name`
-        too when the key is a column calc, so `{name: Order date, formula: ...}`
-        relabels the column everywhere it appears without renaming anything the
-        YAML refers to. A plain dataset column shows its own name.
+        A measure shows its calc's `name`; a dimension its name: the mapping's
+        `name:`, or a column calc's `name`, which relabels the column without
+        renaming anything the YAML refers to; else the key.
         """
-        if self._calcs is None:
-            return column
-        return (
-            self._calcs.label(column) if column in measures
-            else self._calcs.column_label(column)
-        )
+        if column in measures:
+            return column if self._calcs is None else self._calcs.label(column)
+        return calcs_mod.column_text(self._texts, self._calcs, column)[0]
 
     def _rows(self, query: str = "") -> pl.DataFrame:
         """The table's rows as a viewer reads them, in this order: the
@@ -420,7 +415,7 @@ class Table:
         columns = []
         for name in names:
             header = self._header(name, measures)
-            desc = self._describe(name)
+            desc = self._describe(name, measures)
             columns.append({
                 "header": header,
                 "is_num": True if name in measures else dtypes[name].is_numeric(),

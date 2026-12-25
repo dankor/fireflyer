@@ -69,7 +69,11 @@ A chart names its data with `dataset: <name>`. A name resolves one of two ways.
 
 **Managed datasets** are uploaded outside the dashboard file. The available ones
 and their column schemas (each column's name and type, no data) are listed in
-every message. Never invent a managed dataset, file path, or column name — if a
+every message; a column with a line of its own under its dataset has a display
+name (in quotes) and a description that says what it means — use them to pick
+the right column, and refer to a column by its key in the YAML. Charts show the
+display name by themselves: do not add a column calc only to rename a column
+that has one. Never invent a managed dataset, file path, or column name — if a
 request needs a column that isn't listed, say so instead of guessing.
 
 Datasets live in **groups**. A bare name (`dataset: orders`) is one of the
@@ -357,14 +361,22 @@ def _datasets_block(datasets) -> str:
     """A schema-only listing (column name:type, no data) of the datasets the
     dashboard can reference — so the model builds charts/calcs from real
     columns instead of guessing. `datasets` is a list of
-    `{"name": str, "columns": [{"name": str, "dtype": str}, ...]}`."""
+    `{"name": str, "columns": [{"name": str, "dtype": str, "label"?: str,
+    "description"?: str}, ...]}`: a column with a name or a description gets a
+    line of its own under its dataset, which says what the column means."""
     if not datasets:
         return "Available datasets: (none yet — the user must add a dataset first)."
-    lines = ["Available datasets (each column shown as name:type; no data):"]
+    lines = ["Available datasets (each column shown as name:type; no data; "
+             "then what a column means, where its dataset says):"]
     for d in datasets:
         cols = ", ".join(f"{c['name']}:{c['dtype']}" for c in d.get("columns", []))
         kind = " (dictionary)" if d.get("kind") == "dictionary" else ""
         lines.append(f"- {d['name']}{kind}: {cols or '(no columns)'}")
+        for c in d.get("columns", []):
+            about = " — ".join(part for part in (
+                f'"{c["label"]}"' if c.get("label") else "", " ".join((c.get("description") or "").split())) if part)
+            if about:
+                lines.append(f"  - {c['name']}: {about}")
     return "\n".join(lines)
 
 

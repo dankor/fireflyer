@@ -2551,7 +2551,9 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
     rows = "".join(
         "<tr>"
         f"<td>{kinds.get(r.name, ('', ''))[0]}<span class=\"col-name\">{escape(r.name)}</span>"
-        + (_service_mark() if r.service else "") + "</td>"
+        + (f'<span class="col-label">{escape(r.label)}</span>' if r.label else "")
+        + (_service_mark() if r.service else "")
+        + (f'<div class="col-desc">{escape(r.description)}</div>' if r.description else "") + "</td>"
         f'<td class="muted mono">{escape(r.formula)}</td>'
         f'<td class="ex">{_examples(examples.get(r.name, []), (distinct or {}).get(r.name))}</td>'
         f"<td>{_ref_links(used_in.get(r.name, []))}</td></tr>"
@@ -2657,7 +2659,11 @@ def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dic
         "ref": ref or ds.name,
         "group": group,
         "mapping": mapping,
-        "rules": [{"name": r.name, "formula": r.formula, "service": r.service} for r in rules],
+        "rules": [{"name": r.name, "formula": r.formula, "service": r.service, "label": r.label,
+                   "description": r.description} for r in rules],
+        # How long a column's name and description may be (`column_map`).
+        "nameLimit": column_map.NAME_LIMIT,
+        "descriptionLimit": column_map.DESCRIPTION_LIMIT,
         "serviceIcon": _icon("service"),
         "databaseIcon": _icon("database"),
         "historyIcon": _icon("history"),

@@ -1,10 +1,11 @@
 // A dataset's columns, in four modes — as the dashboard editor has its own —
 // and its permissions:
-//   view     the columns: each one's name (its type icon: what its formula
-//            gives, from the built data), formula, example values and the
-//            dashboards using it
-//   edit     a form: each column a name and a formula over the uploaded
-//            columns — rename, drop (✕) or add (＋) columns, and the uploads
+//   view     the columns: each one's key (its type icon: what its formula
+//            gives, from the built data) and name, its description under
+//            them, formula, example values and the dashboards using it
+//   edit     a form: each column a key and a formula over the uploaded
+//            columns, and under them a line with its name and description —
+//            rename, drop (✕) or add (＋) columns, and the uploads
 //            to keep (the clock); under them, a query dataset's connection
 //            and SQL (read-only for a non-admin)
 //   code     the same as YAML, in a code editor
@@ -133,7 +134,9 @@ const NOT_USED = '-';
 function showView() {
   const body = el('tbody');
   const draw = () => body.replaceChildren(...rules.filter(shown).map(r => el('tr', {},
-    el('td', {}, icon(r.name), el('span', {class: 'col-name'}, r.name), r.service ? serviceMark() : null),
+    el('td', {}, icon(r.name), el('span', {class: 'col-name'}, r.name),
+      r.label ? el('span', {class: 'col-label'}, r.label) : null, r.service ? serviceMark() : null,
+      r.description ? el('div', {class: 'col-desc', title: r.description}, r.description) : null),
     el('td', {class: 'muted mono'}, r.formula),
     el('td', {class: 'ex'}, examples(r.name)),
     el('td', {}, usedIn(r.name)))));
@@ -147,7 +150,7 @@ function showView() {
 
 function shown(r) {
   const {q, kinds, dash} = viewFilter;
-  if (q && !r.name.toLowerCase().includes(q.toLowerCase())) return false;
+  if (q && !(r.name + ' ' + (r.label || '')).toLowerCase().includes(q.toLowerCase())) return false;
   if (kinds.size && !kinds.has((data.kinds[r.name] || [])[1])) return false;
   if (!dash.size) return true;
   const users = data.usedIn[r.name] || [];
@@ -339,9 +342,9 @@ function showEdit() {
     });
     if (service) service.innerHTML = data.serviceIcon;
     // The icon's slot is kept even before a column has a type (new, renamed).
-    return el('tr', {}, el('td', {}, el('span', {class: 'col-icon'}, icon(r.name)), name),
-      el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop));
-  });
+    return [el('tr', {class: 'col-main'}, el('td', {}, el('span', {class: 'col-icon'}, icon(r.name)), name),
+      el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop)), aboutRow(r)];
+  }).flat();
   const add = el('button', {
     type: 'button', class: 'col-add', title: 'Add a column', 'aria-label': 'Add a column',
     onclick: () => {
@@ -356,6 +359,54 @@ function showEdit() {
   const actions = el('span', {class: 'col-head-actions'}, keepButton(), add);
   panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Name', 'Formula', actions], rows)),
     source ? sqlEditor() : '');
+}
+
+// Under each column's row, a line with what people see: its name and its
+// description, cut to the line; a click opens both to edit. Enter (in the name)
+// or a click away keeps; Esc puts back what was there. An empty line shows
+// only while the pointer is on the column, so a mapping with no names looks
+// as it did.
+function aboutRow(r) {
+  const cell = el('td', {colspan: 3});
+  const row = el('tr', {class: 'col-about'}, cell);
+  const line = () => {
+    const empty = !r.label && !r.description;
+    cell.replaceChildren(el('button', {
+      type: 'button', class: 'col-about-line' + (empty ? ' is-empty' : ''), title: r.description || 'Name and description',
+      'aria-label': `Name and description of ${r.name || 'the column'}`, onclick: open,
+    }, empty ? 'Name · Description'
+      : [r.label, r.description].filter(Boolean).join(' · ')));
+  };
+  const open = () => {
+    const was = {label: r.label || '', description: r.description || ''};
+    const close = () => { line(); row.classList.remove('is-open'); };
+    const name = el('input', {
+      class: 'col-label-field', value: was.label, placeholder: 'Name', maxlength: data.nameLimit,
+      'aria-label': `Name of ${r.name}`, spellcheck: 'false',
+      oninput: e => { r.label = e.target.value.trim(); changed(); },
+    });
+    const about = el('textarea', {
+      class: 'col-desc-field', placeholder: 'Description', maxlength: data.descriptionLimit, rows: 2,
+      'aria-label': `Description of ${r.name}`,
+      oninput: e => { r.description = e.target.value.trim(); changed(); },
+    });
+    about.value = was.description;
+    const box = el('div', {class: 'col-about-edit'}, name, about);
+    box.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        Object.assign(r, was); changed(); close();
+      } else if (e.key === 'Enter' && (e.target === name || e.metaKey || e.ctrlKey)) {
+        e.preventDefault(); close();
+      }
+    });
+    box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) close(); });
+    row.classList.add('is-open');
+    cell.replaceChildren(box);
+    name.focus();
+  };
+  line();
+  return row;
 }
 
 // The mapping's `type:` — a regular dataset or a dictionary (an `id`, a `name`
@@ -486,11 +537,14 @@ function changed() {
 }
 
 // The YAML the server writes (column_map.dump): a dictionary's `type:` and
-// `row_limit:` first; each column's formula on a line of its own. A column
-// still without a name is left out until it has one.
+// `row_limit:` first; each column's formula on a line of its own, then its
+// name and description. A column still without a key is left out until it has one.
 function dump(list) {
   const lines = list.filter(r => r.name)
-    .map(r => `  ${scalar(r.name)}:\n    formula: ${scalar(r.formula || r.name)}` + (r.service ? '\n    service: true' : ''));
+    .map(r => `  ${scalar(r.name)}:\n    formula: ${scalar(r.formula || r.name)}`
+      + (r.label ? `\n    name: ${scalar(r.label)}` : '')
+      + (r.description ? '\n' + textLines('description', r.description) : '')
+      + (r.service ? '\n    service: true' : ''));
   return typeBlock() + sourceBlock() + (keep ? `history: ${keep}\n` : '')
     + 'columns:\n' + lines.join('\n') + '\n' + topBlock(text, 'permissions');
 }
@@ -516,6 +570,13 @@ function topBlock(yaml, key) {
   let end = start + 1;
   while (end < lines.length && (lines[end] === '' || /^[\s#]/.test(lines[end]))) end++;
   return lines.slice(start, end).join('\n').replace(/\n*$/, '\n');
+}
+
+// `key: text` at a column's depth — a block (`|-`) for text of more than one
+// line, as the server writes it.
+function textLines(key, text) {
+  if (!text.includes('\n')) return `    ${key}: ${scalar(text)}`;
+  return [`    ${key}: |-`, ...text.split('\n').map(l => ('      ' + l).trimEnd())].join('\n');
 }
 
 function scalar(s) {

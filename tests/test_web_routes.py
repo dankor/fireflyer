@@ -418,9 +418,9 @@ def test_a_column_calc_is_typed_from_its_data(client):
     }).text
     from fireflyer.params import type_glyph
 
-    assert f'{type_glyph("date")}<span>at</span></button>' in html
-    assert f'{type_glyph("text")}<span>status</span></button>' in html
-    assert f'{type_glyph("number")}<span>amount</span></button>' in html
+    assert f'{type_glyph("date")}<span class="ff-colpick-name">at</span></button>' in html
+    assert f'{type_glyph("text")}<span class="ff-colpick-name">status</span></button>' in html
+    assert f'{type_glyph("number")}<span class="ff-colpick-name">amount</span></button>' in html
 
 
 def test_the_search_route_returns_only_the_list(client):
@@ -680,7 +680,8 @@ def test_a_mapping_that_does_not_fit_is_refused_at_once(client, versioned):
     r = client.post("/datasets/local/sales/mapping", data={"mapping": "columns:\n  x: nope\n"})
     assert r.status_code == 400 and "no column 'nope'" in r.json()["error"]
     r = client.post("/datasets/local/sales/mapping/check", data={"mapping": "columns:\n  id: to_number(id)\n"})
-    assert r.json()["rules"] == [{"name": "id", "formula": "to_number(id)", "service": False}]
+    assert r.json()["rules"] == [{"name": "id", "formula": "to_number(id)", "service": False, "label": "",
+                                  "description": ""}]
 
 
 def test_a_cast_that_fails_reports_and_keeps_the_version(client, versioned):
@@ -724,7 +725,7 @@ def test_the_dataset_page_has_the_column_modes_and_history(client, versioned):
     assert '<summary title="Versions">v1.0</summary>' in page
     assert '"fireflyer/yaml-look"' in page and "dataset-columns.js" in page
     data = json.loads(re.search(r'<script type="application/json" id="ds-data">(.*?)</script>', page, re.S).group(1))
-    assert data["rules"][0] == {"name": "id", "formula": "id", "service": False}
+    assert data["rules"][0] == {"name": "id", "formula": "id", "service": False, "label": "", "description": ""}
     assert data["kinds"]["id"][1] == "text"                 # from the built data
     assert data["examples"]["status"] == ["paid", "open"]
     assert ('<span class="col-example" style="--n:4" title="paid" data-value="paid">paid</span>'

@@ -30,8 +30,14 @@
       <div class="fireflyer-heat-cell{% if cell.strong %} is-strong{% endif %}{% if cell.is_active %} is-active{% endif %}" style="--ff-heat-mix: {{ cell.mix }}%; anchor-name: {{ cell.anchor }}" aria-label="{{ cell.row }} · {{ cell.col }}: {{ cell.exact }}{% if cell.percent %} ({{ cell.percent }}){% endif %}"{{ click(cell.token) }}>
         <span class="fireflyer-heat-fit"><span class="fireflyer-heat-val" data-len="{{ cell.len }}">{{ cell.text }}</span></span>
         <div class="fireflyer-heat-tip" role="tooltip" style="position-anchor: {{ cell.anchor }}">
-          <div class="fireflyer-heat-tip-head"><span{% if cell.row_unknown %} class="is-unknown"{% endif %}>{{ cell.row }}</span> · <span{% if cell.col_unknown %} class="is-unknown"{% endif %}>{{ cell.col }}</span></div>
+          <div class="fireflyer-heat-tip-head">
+            <div class="fireflyer-heat-tip-line">{{ icons.COLUMN }}<span class="fireflyer-heat-tip-col">{{ y_text[0] }}</span><span class="fireflyer-heat-tip-sep">·</span><span class="fireflyer-heat-tip-item{% if cell.row_unknown %} is-unknown{% endif %}">{{ cell.row }}</span></div>
+            {%- if y_text[1] %}<div class="fireflyer-heat-tip-desc">{{ y_text[1] }}</div>{% endif %}
+            <div class="fireflyer-heat-tip-line">{{ icons.COLUMN }}<span class="fireflyer-heat-tip-col">{{ x_text[0] }}</span><span class="fireflyer-heat-tip-sep">·</span><span class="fireflyer-heat-tip-item{% if cell.col_unknown %} is-unknown{% endif %}">{{ cell.col }}</span></div>
+            {%- if x_text[1] %}<div class="fireflyer-heat-tip-desc">{{ x_text[1] }}</div>{% endif %}
+          </div>
           <div class="fireflyer-heat-tip-row">
+            {{- icons.CALC }}
             {%- if calc_name %}<span class="fireflyer-heat-tip-name">{{ calc_name }}</span>{% endif %}
             <span class="fireflyer-heat-tip-val">{{ cell.exact }}</span>
             {%- if cell.percent %}

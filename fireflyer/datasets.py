@@ -75,6 +75,8 @@ class DatasetError(Exception):
 class Column:
     name: str
     dtype: str  # Polars dtype string, e.g. "Int64", "String", "Float64"
+    label: str = ""        # the mapping's `name:` — shown in place of `name`
+    description: str = ""  # the mapping's `description:` — shown on hover
 
 
 @dataclass
@@ -351,12 +353,17 @@ class DatasetStore:
         current = _find(doc, doc.get("current"))
         building = next((v for v in doc["versions"] if v["status"] == "building"), None)
         mapping = (current or {}).get("mapping", "")
+        labels = column_map.labels(mapping)
+
+        def column(c: dict) -> Column:
+            return Column(c["name"], c["dtype"], *labels.get(c["name"], ("", "")))
+
         return Dataset(
             name=doc["name"],
             description=doc.get("description", ""),
             delimiter=doc.get("delimiter", ","),
-            columns=[Column(c["name"], c["dtype"]) for c in (current or {}).get("columns", []) if not c.get("service")],
-            service=[Column(c["name"], c["dtype"]) for c in (current or {}).get("columns", []) if c.get("service")],
+            columns=[column(c) for c in (current or {}).get("columns", []) if not c.get("service")],
+            service=[column(c) for c in (current or {}).get("columns", []) if c.get("service")],
             rows=(current or {}).get("rows", 0),
             author=doc.get("author", ""),
             updated_at=_iso(doc.get("updated_at", 0)),
@@ -719,6 +726,8 @@ class DatasetStore:
         if pending is None:
             return None
         before = _find(doc, doc.get("current"))
+        if _same_data(before, pending):
+            return self._relabel(name, doc, before, pending)
         try:
             raw = _read(self._store.get(_raw_key(name, pending["major"], pending["raw"])),
                         doc.get("delimiter", ","), pending["raw"])
@@ -754,6 +763,17 @@ class DatasetStore:
         if before is None:
             return {}
         return column_map.renames(column_map.parse(before["mapping"], before["sources"]), rules)
+
+    def _relabel(self, name: str, doc: dict, before: dict, pending: dict) -> dict[str, str]:
+        """Publish `pending`, which builds what `before` built (only names and
+        descriptions differ): its data, counts and columns are `before`'s, and
+        the Parquet stays as it is."""
+        kept = {k: before[k] for k in ("rows", "columns", "distinct_seen") if k in before}
+        pending.update(status="ready", **kept)
+        doc.update(current=_label(pending), error="", updated_at=_now())
+        self._prune(name, doc)
+        self._save(doc)
+        return {}
 
     def rename(self, old: str, new: str, description: str | None = None) -> Dataset:
         """Edit a dataset's name and/or description. `description=None` keeps the
@@ -908,6 +928,15 @@ class DatasetStore:
 
 
 # --- version records (plain dicts in the YAML document) -----------------------------
+
+
+def _same_data(before: dict | None, pending: dict) -> bool:
+    """`pending` builds what `before` (the version in use) built: the same
+    upload, and a mapping that differs only in columns' names and descriptions."""
+    if before is None or before.get("status") != "ready":
+        return False
+    same_upload = all(before.get(k) == pending.get(k) for k in ("major", "raw", "sources"))
+    return same_upload and column_map.only_labels_differ(before["mapping"], pending["mapping"])
 
 
 def _new_version(major: int, minor: int, sources: list[str], rules, author: str, raw: str,

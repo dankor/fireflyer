@@ -99,9 +99,12 @@ def test_bar_hover_tooltip_renders(orders_parquet):
     html = chart.to_html()
     # Fixture has 5 segments total.
     assert html.count('class="fireflyer-bar-tooltip"') == 5
-    # Each card leads with the bucket, then names the series and its value.
-    assert '<div class="fireflyer-bar-tooltip-head">2026-06-01</div>' in html
-    assert '<span class="fireflyer-bar-tooltip-name">paid</span>' in html
+    # Each card leads with the bucket, then names the series and its value —
+    # each after its column's name.
+    assert ('<span class="fireflyer-bar-tooltip-col">day</span><span class="fireflyer-bar-tooltip-sep">·</span>'
+            '<span class="fireflyer-bar-tooltip-item">2026-06-01</span>') in html
+    assert ('<span class="fireflyer-bar-tooltip-col">status</span><span class="fireflyer-bar-tooltip-sep">·</span>'
+            '<span class="fireflyer-bar-tooltip-item">paid</span>') in html
     assert '<span class="fireflyer-bar-tooltip-val">3</span>' in html
     # Each card carries its own placement — a share of the viewBox — so it lands
     # beside its segment without depending on an anchor resolving.
@@ -965,8 +968,8 @@ def test_one_axis_click_filters_one_dimension(csv_to_parquet):
 def test_one_axis_tooltip_omits_the_series(csv_to_parquet):
     """`x · y` with no y left a trailing separator."""
     html = _one_axis(csv_to_parquet, "onetip").to_html()
-    heads = re.findall(r'class="fireflyer-bar-tooltip-head">([^<]+)<', html)
-    assert heads == ["c", "a", "b"]
+    heads = re.findall(r'class="fireflyer-bar-tooltip-item">([^<]+)<', html)
+    assert heads == ["c", "a", "b"]          # one line: the bar's item, no series
     # No series to name, and no percent — one series is always 100% of its bar.
     assert 'class="fireflyer-bar-tooltip-name"' not in html
     assert 'class="fireflyer-bar-tooltip-pct"' not in html
@@ -1185,12 +1188,11 @@ layout:
   - ["@30", "b"]
 """
     html = ff.Dashboard.from_yaml(yaml).to_html()
-    card = re.search(
-        r'<div class="fireflyer-bar-tooltip".*?</div>\s*</div>', html, re.S
-    ).group(0)
+    start = html.index('<div class="fireflyer-bar-tooltip"')
+    card = html[start:html.index('<div class="fireflyer-bar-tooltip"', start + 1)]
 
-    assert '<div class="fireflyer-bar-tooltip-head">a</div>' in card
-    assert '<span class="fireflyer-bar-tooltip-name">x</span>' in card
+    assert '<span class="fireflyer-bar-tooltip-item">a</span>' in card
+    assert '<span class="fireflyer-bar-tooltip-item">x</span>' in card
     # The exact figure, thousands-separated — not the axis's abbreviated `5.4k`.
     assert '<span class="fireflyer-bar-tooltip-val">5,400</span>' in card
     assert "Total booked revenue" in card

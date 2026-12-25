@@ -25,6 +25,18 @@ A column's key is its name; `formula` defaults to the column of that name, and
 old formula), dropped (left out) or added (a formula over several). Names are
 any text, in any script.
 
+`name:` and `description:` are for people: the name shows in place of the
+key wherever a column shows (a table's header, a tooltip, the filters, the
+pickers), and the description on hover. Plain text: a name is one line of at
+most 60 characters, a description at most 500. A change to them only is a new
+minor with no build (`only_labels_differ`).
+
+    columns:
+      net_amount:
+        formula: to_number(amount) - to_number(discount)
+        name: Net amount
+        description: What the customer paid, after the discount, before tax.
+
 `service: true` marks a **service column**: part of the dataset — on its page,
 with its type and values — but never for dashboards. It's built, then left out
 of the data charts read, so nothing can use it.
@@ -109,6 +121,8 @@ REQUIRED = ("id", "name")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TO_NUMBER_ARG = re.compile(r"\bto_number\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)")
 _STR2DT_ARG = re.compile(r"\bstr2dt\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,")
+# How long a column's `name:` and `description:` may be.
+NAME_LIMIT, DESCRIPTION_LIMIT = 60, 500
 
 
 class MappingError(ValueError):
@@ -120,6 +134,8 @@ class Rule:
     name: str
     formula: str
     service: bool = False             # in the dataset, never in what charts read
+    label: str = ""                   # `name:` — what people see in place of the key
+    description: str = ""             # `description:` — shown on hover
 
 
 # --- reading and writing ------------------------------------------------------
@@ -235,6 +251,10 @@ def dump(rules: list[Rule], permissions: dict[str, list[dict]] | None = None,
     lines.append("columns:")
     for r in rules:
         lines += [f"  {_scalar(r.name)}:", f"    formula: {_scalar(r.formula)}"]
+        if r.label:
+            lines.append(f"    name: {_scalar(r.label)}")
+        if r.description:
+            lines += _text_lines("description", r.description)
         if r.service:
             lines.append("    service: true")
     if permissions:
@@ -417,6 +437,37 @@ def _permissions(raw) -> dict[str, list[dict]]:
     return out
 
 
+def _text_lines(key: str, text: str) -> list[str]:
+    """`key: text` at a column's depth — a block (`|-`) when it has more
+    than one line, so the mapping reads as the text does."""
+    if "\n" not in text:
+        return [f"    {key}: {_scalar(text)}"]
+    return [f"    {key}: |-"] + [f"      {line}".rstrip() for line in text.splitlines()]
+
+
+def labels(text: str) -> dict[str, tuple[str, str]]:
+    """Column -> `(name, description)`, for the columns of a mapping that
+    have one. {} when the YAML doesn't read."""
+    try:
+        found = rules(text)
+    except MappingError:
+        return {}
+    return {r.name: (r.label, r.description) for r in found if r.label or r.description}
+
+
+def only_labels_differ(before: str, after: str) -> bool:
+    """Two mappings that build the same data: they differ in no more than
+    the columns' `name:` and `description:` — a text change, with no build."""
+    try:
+        old, new = rules(before), rules(after)
+    except MappingError:
+        return False
+    bare = lambda found: [Rule(r.name, r.formula, r.service) for r in found]  # noqa: E731
+    same_rest = (permissions(before), source(before), history(before), dictionary(before)) == (
+        permissions(after), source(after), history(after), dictionary(after))
+    return same_rest and bare(old) == bare(new)
+
+
 def _flow(f: dict) -> str:
     """A filter on one line — `{column: status, op: in, values: [paid]}` — in
     its own script."""
@@ -453,7 +504,7 @@ def upgrade(text: str) -> str:
         key = str(key)
         if isinstance(spec, str) and spec in _OLD_TYPES:
             spec = {"type": spec}
-        if isinstance(spec, dict) and "formula" not in spec and set(spec) & {"type", "format", "name"}:
+        if isinstance(spec, dict) and "formula" not in spec and set(spec) & {"type", "format"}:
             numeric = str(spec.get("type") or "") in _OLD_NUMERIC
             rules.append(Rule(str(spec.get("name") or key), f"to_number({key})" if numeric else key))
             continue
@@ -475,20 +526,38 @@ def _rule(name: str, spec) -> Rule:
         spec = {"formula": spec}
     if not isinstance(spec, dict):
         raise MappingError(f"column {name!r}: expected a formula, or {{formula: …}}")
-    extra = set(spec) - {"formula", "service"}
+    extra = set(spec) - {"formula", "service", "name", "description"}
     if extra:
         hint = (" — a column's type comes from its formula now: to_number(), str2dt()"
                 if extra & {"type", "format"} else "")
-        raise MappingError(f"column {name!r}: unknown key {sorted(extra)[0]!r} (takes formula, service){hint}")
+        raise MappingError(f"column {name!r}: unknown key {sorted(extra)[0]!r} "
+                           f"(takes formula, name, description, service){hint}")
     service = spec.get("service", False)
     if not isinstance(service, bool):
         raise MappingError(f"column {name!r}: `service` is true or false")
+    label = _text(name, "name", spec.get("name"), NAME_LIMIT)
+    if "\n" in label:
+        raise MappingError(f"column {name!r}: `name` is one line")
+    description = _text(name, "description", spec.get("description"), DESCRIPTION_LIMIT)
     formula = str(spec.get("formula") or name).strip()
     try:
         compile_formula(formula, pl.col)
     except CalcError as exc:
         raise MappingError(f"column {name!r}: {exc}") from exc
-    return Rule(name, formula, service)
+    return Rule(name, formula, service, label, description)
+
+
+def _text(column: str, key: str, raw, limit: int) -> str:
+    """A column's `name:` or `description:`: plain text of at most `limit`
+    characters, trimmed; "" when it has none."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, (str, int, float)) or isinstance(raw, bool):
+        raise MappingError(f"column {column!r}: `{key}` is text")
+    text = str(raw).strip()
+    if len(text) > limit:
+        raise MappingError(f"column {column!r}: `{key}` is at most {limit} characters (it has {len(text)})")
+    return text
 
 
 def _scalar(text: str) -> str:

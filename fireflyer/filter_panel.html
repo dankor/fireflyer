@@ -78,7 +78,7 @@
               {%- if r.source.role == 'emitter' %}<span class="tip-note">this chart</span>{% endif -%}
             </span>
           </span>
-          {{- r.type|safe }}<span class="col-name" title="{{ r.column }}">{{ r.column }}</span>
+          {{- r.type|safe }}<span class="col-name" title="{{ r.column_desc or r.column }}">{{ r.column }}</span>
         </td>
         <td class="op" title="{{ r.op_word }}" aria-label="{{ r.op_word }}"{{ edit_hx }}>{{ r.op }}</td>
         <td class="vals" title="{{ r.tip or r.vals }}"{{ edit_hx }}>{{ r.vals }}{% if r.zone %} <span class="vals-zone">{{ r.zone }}</span>{% endif %}</td>

@@ -805,6 +805,20 @@ class CalcSet:
         return format_value(value, self.get(key).format)
 
 
+def column_text(columns: dict | None, calcs: "CalcSet | None", key: str) -> tuple[str, str]:
+    """What a viewer reads for column `key`: `(name, description)`.
+
+    `columns` is the map a dashboard gives each chart (`Dashboard._column_texts`:
+    the dataset's `name:` / `description:`, a dictionary level's, and the
+    column calcs over them). A chart outside a dashboard has none: then a
+    column calc's `name` and `description`, else the key itself."""
+    if columns is not None:
+        return columns.get(key) or (key, "")
+    if calcs is None:
+        return key, ""
+    return calcs.column_label(key), calcs.describe_column(key)
+
+
 def _in_seconds(expr: pl.Expr, lf: pl.LazyFrame) -> pl.Expr:
     """A date difference (`closed_at - opened_at`) is a Polars Duration; as a
     calc's value it is float seconds, so every chart gets a number and a
@@ -948,15 +962,20 @@ def _truncated(value: float, decimals: int, grouping: bool) -> str:
     return body.rstrip("0").rstrip(".") if "." in body else body
 
 
+# Significant digits of the tooltip's exact value (`exact_value`).
+EXACT_DIGITS = 12
+
+
 def exact_value(value) -> str:
-    """The calc value at **full precision** for the exact-value line in tooltips:
-    no rounding and no format token, but thousands-separated, because the whole
-    point of showing it is that someone is reading the digits. Whole numbers
-    render as integers (`1,234,567`); others keep every float digit
-    (`59.51428571428571`). Empty/None -> ""."""
+    """The calc value for the exact-value line in tooltips: no format token,
+    but thousands-separated, because the whole point of showing it is that
+    someone is reading the digits. Rounded to 12 significant digits — past
+    what data holds, but a float's noise goes (`1,742.3`, not
+    `1,742.3000000000002`). Whole numbers render as integers (`1,234,567`);
+    others keep their digits (`82.8828828829`). Empty/None -> ""."""
     if value is None:
         return ""
-    number = float(value)
+    number = float(f"{float(value):.{EXACT_DIGITS}g}")
     return f"{int(number):,}" if number.is_integer() else f"{number:,}"
 
 

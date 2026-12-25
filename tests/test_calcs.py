@@ -135,7 +135,9 @@ def test_date_difference_is_seconds():
         (333.0, "333"),                          # whole -> integer, no ".0"
         (5400.0, "5,400"),                       # grouped: someone reads these digits
         (1234567.0, "1,234,567"),
-        (276 / 333 * 100, "82.88288288288288"),  # full float precision, unrounded
+        (276 / 333 * 100, "82.8828828829"),      # 12 significant digits
+        (1742.3000000000002, "1,742.3"),         # a float's noise goes
+        (0.1 + 0.2, "0.3"),
         (1234.5678, "1,234.5678"),               # grouped *and* unrounded
         (None, ""),
         (0.0, "0"),

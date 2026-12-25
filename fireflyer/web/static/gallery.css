@@ -313,6 +313,27 @@ a.ref:hover { border-color:var(--accent); color:var(--accent); }
 .ds-columns[data-mode="edit"] .ds-cols td:nth-child(2) { width:100%; }
 .ds-columns[data-mode="edit"] .ds-cols td:last-child { width:1%; }
 .ds-columns[data-mode="edit"] .col-icon { display:inline-flex; width:26px; }
+/* A column's name and description: in view mode the name after the key and
+   the description under them; in edit mode a line under the column's row
+   (cut to the line, past the icon), which a click opens into two fields. An
+   empty line shows only while the pointer is on its column. */
+.col-label { margin-left:8px; color:var(--muted); }
+.col-desc { max-width:420px; margin:2px 0 0 26px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:12px; color:var(--muted); }
+.ds-columns[data-mode="edit"] .ds-cols tr.col-main td { border-bottom:0; padding-bottom:2px; }
+.ds-columns[data-mode="edit"] .ds-cols tr.col-about td { width:auto; max-width:0; padding:0 12px 5px 44px; white-space:nowrap; }
+.col-about-line { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; padding:1px 0; border:0;
+  background:none; color:var(--muted); font:inherit; font-size:12px; line-height:1.4; text-align:left; cursor:text; }
+.col-about-line:hover { color:var(--text); }
+.col-about-line.is-empty { visibility:hidden; font-style:italic; }
+.ds-cols tr.col-main:hover + tr.col-about .is-empty, .ds-cols tr.col-about:hover .is-empty,
+.col-about-line.is-empty:focus-visible { visibility:visible; }
+.col-about-edit { display:flex; flex-direction:column; gap:4px; max-width:560px; white-space:normal; }
+.ds-columns[data-mode="edit"] .ds-cols tr.col-about.is-open td { max-width:none; }
+.ds-columns[data-mode="edit"] .ds-cols tr.col-about td input.col-label-field { width:240px; min-width:0; margin-left:0; }
+.ds-cols td textarea.col-desc-field { width:100%; box-sizing:border-box; padding:4px 7px; resize:vertical;
+  border:1px solid var(--border); border-radius:4px; background:var(--bg); color:var(--text); font:inherit; font-size:12px; }
+.ds-cols td textarea.col-desc-field:focus { outline:0; border-color:var(--accent); }
 /* View mode: a formula stays on one line beside its column. */
 .ds-columns[data-mode="view"] .ds-cols td.mono { white-space:nowrap; }
 /* View mode's filters live in the header: a type button before "Column", a

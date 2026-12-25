@@ -703,6 +703,36 @@ def filter_level(clip: Clip) -> None:
     _look(clip, badge, 3.0)
 
 
+def column_names(clip: Clip) -> None:
+    """docs/use-cases.md → "Name and describe a column": in edit mode, a name
+    and a description for `channel` under its row; saved with no build; then
+    the dashboard's table shows the name, and the description on hover."""
+    page = clip.page
+    _channels(clip)
+    clip.goto("/datasets/_admin/orders")
+    clip.hold(0.8)
+    clip.click("#ds-modes button[data-mode=edit]", settle=0.8)
+    row = "tr.col-main:has(input[aria-label='channel formula'])"
+    clip.move(row)
+    clip.hold(0.8)                                       # the empty line under it
+    clip.click(f"{row} + tr.col-about button", settle=0.3)
+    clip.type("Sales channel", per_key=0.05)
+    clip.click("textarea[aria-label='Description of channel']", settle=0.2)
+    _fast(clip, "Where the customer placed the order: web, shop or phone.")
+    clip.hold(0.6)
+    clip.click("#ds-save", settle=0.2)
+    _built(clip)                                         # the next version, at once
+    clip.move("tr:has-text('Sales channel')")
+    clip.hold(1.6)
+    clip.goto(f"/d/_admin/{quote(_DASHBOARD)}")
+    page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(1.0)
+    page.locator(".fireflyer-dashboard-cell[data-cid=by_channel]").evaluate("e => e.scrollIntoView({block: 'start'})")
+    clip.hold(0.8)
+    clip.move(".fireflyer-table th:has-text('Sales channel')")
+    clip.hold(3.0)                                       # the name, and what it means
+
+
 def heat(clip: Clip) -> None:
     """docs/use-cases.md → "Show two dimensions in a heat map": the demo's
     "Revenue by channel over time" — a cell's card on hover, the grain picker
@@ -910,7 +940,7 @@ SCENES = {
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
     "filter-level": filter_level, "group-level": group_level, "heat": heat, "tree": tree, "filter-tree": filter_tree,
-    "same-name": same_name, "switch": switch,
+    "same-name": same_name, "switch": switch, "column-names": column_names,
 }
 
 
