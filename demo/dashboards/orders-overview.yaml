@@ -44,14 +44,27 @@ calcs:
   orders:
     # COLUMN. Keyed like a real column, it relabels it in place: `status` is
     # still `status` to every chart and filter - only the header text changes.
+    # (An uploaded dataset keeps a column's name and description in its own
+    # mapping instead - no calc needed.)
     status:
       name: Order status
       description: How far the order got - paid, shipped, refunded...
       formula: status
+    id: {name: Order, description: The number of the order, formula: id}
+    day: {name: Day as text, description: 'The day of the order, as written in the data', formula: day}
+    channel: {name: Channel, description: 'Where the customer placed the order - web, shop, phone...', formula: channel}
+    segment: {name: Segment, description: 'The kind of customer - consumer, business or enterprise', formula: segment}
+    qty: {name: Quantity, description: How many units the order has, formula: qty}
+    unit_price: {name: Unit price, description: The price of one unit, formula: unit_price}
+    amount: {name: Amount, description: What the customer paid for the order, formula: amount}
+    lat: {name: Latitude, description: Where the order goes - north to south, formula: lat}
+    lng: {name: Longitude, description: Where the order goes - west to east, formula: lng}
+    gift: {name: Gift, description: True when the order is a gift, formula: gift}
     # str2dt() makes text a real date: a time axis, with a grain picker. The
     # zone in brackets is the zone of the text (no zone: UTC).
     order_day:
       name: Order day
+      description: The day of the order, in the time zone of the shop
       formula: str2dt(day, YYYY-MM-DD[Europe/Kyiv])
     # to_list() makes text a list - `promo;repeat` - filtered on what it holds.
     tags:
