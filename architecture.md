@@ -710,6 +710,10 @@ columns:
   chart, from the store's `Dataset.columns` (`Column.label`,
   `Column.description`, read from the published mapping) on every render. The
   Parquet does not change. The charts read the map through `calcs.column_text`.
+* The dataset page's view mode has a **Name** column after **Column**: the
+  name, with the description cut to one line under it (the whole text on
+  hover). Edit mode has a line under each column's row; a click opens a name
+  field and a description box.
 * A version that changes **only** names and descriptions is not built:
   `DatasetStore.build` gives it the data, the row count and the columns of the
   version in use (`column_map.only_labels_differ`).

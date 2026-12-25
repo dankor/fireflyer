@@ -90,6 +90,18 @@ def test_the_dataset_gives_each_column_its_name_and_description(store):
     assert (columns["id"].label, columns["id"].description) == ("", "")
 
 
+def test_the_dataset_page_has_a_name_column_with_the_description_under_it(store):
+    from fireflyer.web import portal
+    ds = store.get("orders")
+    html = portal._columns_view(ds, store.mapping("orders"), store.versions("orders"), {}, {})
+    assert "<th>Column</th><th>Name</th><th>Formula</th>" in html
+    row = re.search(r'<tr><td>[^<]*(?:<[^>]*>[^<]*)*?status</span></td>(.*?)</tr>', html).group(1)
+    cell = re.search(r'<td class="col-about">(.*?)</td>', row).group(1)
+    assert cell == ('<span class="col-label">Order status</span>'
+                    '<div class="col-desc" title="How far the order got.">How far the order got.</div>')
+    assert '<td class="col-about"></td>' in html                 # a column with neither
+
+
 def test_a_new_name_is_the_next_version_with_no_build(store, monkeypatch):
     before = store.get("orders")
     data = store._store.get(datasets_mod._data_key("orders"))

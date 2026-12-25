@@ -313,12 +313,13 @@ a.ref:hover { border-color:var(--accent); color:var(--accent); }
 .ds-columns[data-mode="edit"] .ds-cols td:nth-child(2) { width:100%; }
 .ds-columns[data-mode="edit"] .ds-cols td:last-child { width:1%; }
 .ds-columns[data-mode="edit"] .col-icon { display:inline-flex; width:26px; }
-/* A column's name and description: in view mode the name after the key and
-   the description under them; in edit mode a line under the column's row
-   (cut to the line, past the icon), which a click opens into two fields. An
-   empty line shows only while the pointer is on its column. */
-.col-label { margin-left:8px; color:var(--muted); }
-.col-desc { max-width:420px; margin:2px 0 0 26px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+/* A column's name and description: in view mode a Name column, the
+   description cut to one line under the name; in edit mode a line under the
+   column's row (cut to the line, past the icon), which a click opens into two
+   fields. An empty line shows only while the pointer is on its column. */
+.ds-cols td.col-about { min-width:120px; }
+.ds-cols td.col-about .col-desc { max-width:320px; }
+.col-desc { margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   font-size:12px; color:var(--muted); }
 .ds-columns[data-mode="edit"] .ds-cols tr.col-main td { border-bottom:0; padding-bottom:2px; }
 .ds-columns[data-mode="edit"] .ds-cols tr.col-about td { width:auto; max-width:0; padding:0 12px 5px 44px; white-space:nowrap; }

@@ -22,8 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A dashboard's column calc over the column wins with its own `name` and
     `description`. A dictionary's level takes them from the dictionary's column.
   - The assistant gets them with each dataset's columns.
-  - Edit mode shows them on a line under each column's row. A click opens the
-    two fields.
+  - The dataset page has a **Name** column, with the description on one line
+    under the name. Edit mode shows them on a line under each column's row. A
+    click opens the two fields.
 - A version that changes only names and descriptions is published at once,
   with no build.
 

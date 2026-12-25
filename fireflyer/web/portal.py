@@ -2551,10 +2551,9 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
     rows = "".join(
         "<tr>"
         f"<td>{kinds.get(r.name, ('', ''))[0]}<span class=\"col-name\">{escape(r.name)}</span>"
-        + (f'<span class="col-label">{escape(r.label)}</span>' if r.label else "")
-        + (_service_mark() if r.service else "")
-        + (f'<div class="col-desc">{escape(r.description)}</div>' if r.description else "") + "</td>"
-        f'<td class="muted mono">{escape(r.formula)}</td>'
+        + (_service_mark() if r.service else "") + "</td>"
+        + _about_cell(r)
+        + f'<td class="muted mono">{escape(r.formula)}</td>'
         f'<td class="ex">{_examples(examples.get(r.name, []), (distinct or {}).get(r.name))}</td>'
         f"<td>{_ref_links(used_in.get(r.name, []))}</td></tr>"
         for r in _mapping_rules(ds, mapping, versions) if service or not r.service
@@ -2562,8 +2561,21 @@ def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: 
     return (
         # The type is the icon before the name — what the column's formula gave,
         # read from the built data. "Dashboards": the ones whose charts read it.
-        '<table class="ds-cols"><thead><tr><th>Column</th><th>Formula</th><th>Examples</th><th>Dashboards</th></tr></thead>'
+        '<table class="ds-cols"><thead><tr><th>Column</th><th>Name</th><th>Formula</th><th>Examples</th>'
+        '<th>Dashboards</th></tr></thead>'
         f"<tbody>{rows}</tbody></table>"
+    )
+
+
+def _about_cell(rule) -> str:
+    """The Name column: what people read for the column, and its description
+    on one line under it (the whole text in its tooltip)."""
+    desc = rule.description
+    return (
+        '<td class="col-about">'
+        + (f'<span class="col-label">{escape(rule.label)}</span>' if rule.label else "")
+        + (f'<div class="col-desc" title="{escape(desc, quote=True)}">{escape(desc)}</div>' if desc else "")
+        + "</td>"
     )
 
 
