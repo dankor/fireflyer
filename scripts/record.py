@@ -705,17 +705,14 @@ def filter_level(clip: Clip) -> None:
 
 def column_names(clip: Clip) -> None:
     """docs/use-cases.md → "Name and describe a column": in edit mode, a name
-    and a description for `channel` under its row; saved with no build; then
+    for `channel` beside its key and a description under its row; saved with no build; then
     the dashboard's table shows the name, and the description on hover."""
     page = clip.page
     _channels(clip)
     clip.goto("/datasets/_admin/orders")
     clip.hold(0.8)
     clip.click("#ds-modes button[data-mode=edit]", settle=0.8)
-    row = "tr.col-main:has(input[aria-label='channel formula'])"
-    clip.move(row)
-    clip.hold(0.8)                                       # the empty line under it
-    clip.click(f"{row} + tr.col-about button", settle=0.3)
+    clip.click("input[aria-label='Name of channel']", settle=0.3)
     clip.type("Sales channel", per_key=0.05)
     clip.click("textarea[aria-label='Description of channel']", settle=0.2)
     _fast(clip, "Where the customer placed the order: web, shop or phone.")

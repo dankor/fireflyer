@@ -450,7 +450,8 @@ a line and you have a new computed column.
 
 A column key such as `net_amount` is for code. Give the column a name that
 people read, and a description that says what it means. In **edit** mode,
-click the line under the column's row. Type the name, then the description.
+type the name in the **Name** field, between the key and the formula. Type the
+description on the line under them.
 Saving makes the next version at once: a name needs no build.
 
 ```yaml

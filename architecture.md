@@ -712,8 +712,9 @@ columns:
   Parquet does not change. The charts read the map through `calcs.column_text`.
 * The dataset page's view mode has a **Name** column after **Column**: the
   name, with the description cut to one line under it (the whole text on
-  hover). Edit mode has a line under each column's row; a click opens a name
-  field and a description box.
+  hover). Edit mode has a **Name** field between the key and the formula, and
+  a description field on the line under them, for every column (a
+  dictionary's `id` and `name` too).
 * A version that changes **only** names and descriptions is not built:
   `DatasetStore.build` gives it the data, the row count and the columns of the
   version in use (`column_map.only_labels_differ`).

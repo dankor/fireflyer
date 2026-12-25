@@ -312,9 +312,10 @@ function table(heads, rows) {
 
 // --- edit ------------------------------------------------------------------------
 
-// Each column a name and a formula (the calc grammar over the uploaded columns:
-// `status`, `to_number(qty)`, `str2dt(day, YYYY-MM-DD)`, `to_bool(paid)`, `to_list(tags)`); ✕ drops one, ＋ adds
-// one. The type isn't chosen — it's what the formula gives.
+// Each column a key, a name and a formula (the calc grammar over the uploaded
+// columns: `status`, `to_number(qty)`, `str2dt(day, YYYY-MM-DD)`, `to_bool(paid)`,
+// `to_list(tags)`), its description on the line under them; ✕ drops one, ＋
+// adds one. The type isn't chosen — it's what the formula gives.
 let sqlView = null;                // edit mode's SQL editor, while it's shown
 
 function showEdit() {
@@ -344,8 +345,15 @@ function showEdit() {
     });
     if (service) service.innerHTML = data.serviceIcon;
     // The icon's slot is kept even before a column has a type (new, renamed).
+    // What people read: the name, and under the row the description.
+    const label = el('input', {
+      class: 'col-label-field', value: r.label || '', placeholder: 'Name', maxlength: data.nameLimit,
+      'aria-label': `Name of ${r.name || 'the column'}`, spellcheck: 'false',
+      oninput: e => { r.label = e.target.value.trim(); changed(); },
+    });
     return [el('tr', {class: 'col-main'}, el('td', {}, el('span', {class: 'col-icon'}, icon(r.name)), name),
-      el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop)), aboutRow(r)];
+      el('td', {}, label), el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop)),
+      descriptionRow(r)];
   }).flat();
   const add = el('button', {
     type: 'button', class: 'col-add', title: 'Add a column', 'aria-label': 'Add a column',
@@ -359,56 +367,22 @@ function showEdit() {
   // The ＋ heads the actions column, as on the list pages, after the clock;
   // the SQL is a box of its own under the columns.
   const actions = el('span', {class: 'col-head-actions'}, keepButton(), add);
-  panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Name', 'Formula', actions], rows)),
+  panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Column', 'Name', 'Formula', actions], rows)),
     source ? sqlEditor() : '');
 }
 
-// Under each column's row, a line with what people see: its name and its
-// description, cut to the line; a click opens both to edit. Enter (in the name)
-// or a click away keeps; Esc puts back what was there. An empty line shows
-// only while the pointer is on the column, so a mapping with no names looks
-// as it did.
-function aboutRow(r) {
-  const cell = el('td', {colspan: 3});
-  const row = el('tr', {class: 'col-about'}, cell);
-  const line = () => {
-    const empty = !r.label && !r.description;
-    cell.replaceChildren(el('button', {
-      type: 'button', class: 'col-about-line' + (empty ? ' is-empty' : ''), title: r.description || 'Name and description',
-      'aria-label': `Name and description of ${r.name || 'the column'}`, onclick: open,
-    }, empty ? 'Name · Description'
-      : [r.label, r.description].filter(Boolean).join(' · ')));
-  };
-  const open = () => {
-    const was = {label: r.label || '', description: r.description || ''};
-    const close = () => { line(); row.classList.remove('is-open'); };
-    const name = el('input', {
-      class: 'col-label-field', value: was.label, placeholder: 'Name', maxlength: data.nameLimit,
-      'aria-label': `Name of ${r.name}`, spellcheck: 'false',
-      oninput: e => { r.label = e.target.value.trim(); changed(); },
-    });
-    const about = el('textarea', {
-      class: 'col-desc-field', placeholder: 'Description', maxlength: data.descriptionLimit, rows: 2,
-      'aria-label': `Description of ${r.name}`,
-      oninput: e => { r.description = e.target.value.trim(); changed(); },
-    });
-    about.value = was.description;
-    const box = el('div', {class: 'col-about-edit'}, name, about);
-    box.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
-        e.preventDefault(); e.stopPropagation();
-        Object.assign(r, was); changed(); close();
-      } else if (e.key === 'Enter' && (e.target === name || e.metaKey || e.ctrlKey)) {
-        e.preventDefault(); close();
-      }
-    });
-    box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) close(); });
-    row.classList.add('is-open');
-    cell.replaceChildren(box);
-    name.focus();
-  };
-  line();
-  return row;
+// Under each column's row, its description: one line that grows with the
+// text, as long as the key, name and formula fields together.
+function descriptionRow(r) {
+  const about = el('textarea', {
+    class: 'col-desc-field', placeholder: 'Description', maxlength: data.descriptionLimit, rows: 1,
+    'aria-label': `Description of ${r.name || 'the column'}`,
+    oninput: e => { r.description = e.target.value.trim(); fit(); changed(); },
+  });
+  about.value = r.description || '';
+  const fit = () => { about.style.height = 'auto'; about.style.height = about.scrollHeight + 'px'; };
+  requestAnimationFrame(fit);
+  return el('tr', {class: 'col-desc-row'}, el('td', {colspan: 3}, about), el('td'));
 }
 
 // The mapping's `type:` — a regular dataset or a dictionary (an `id`, a `name`

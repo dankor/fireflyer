@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `description`. A dictionary's level takes them from the dictionary's column.
   - The assistant gets them with each dataset's columns.
   - The dataset page has a **Name** column, with the description on one line
-    under the name. Edit mode shows them on a line under each column's row. A
-    click opens the two fields.
+    under the name. In edit mode, a Name field is between the key and the
+    formula, and a description field is on the line under them.
 - A version that changes only names and descriptions is published at once,
   with no build.
 
