@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   leads each line: the chart's own icon for a column, Σ for the calc. A description shows at
   most two lines. The card grows with the screen, up to 400px, and the value
   never runs out of it. A heat map's card stays in the window.
+- A table's header breaks a line between words only. Before, a narrow column
+  could split a word (`Orde` / `r`).
 - **The exact value in a tooltip** has 12 significant digits: `1,742.3`, not
   `1,742.3000000000002`.
 

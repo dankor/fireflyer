@@ -166,9 +166,10 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-  /* A single long token (`order_day_bucketed`) has no space to break at, so
-     allow a mid-word break rather than letting it set the column width. */
-  overflow-wrap: anywhere;
+  /* Lines break between words, never inside one: `anywhere` let the column
+     shrink until `Order` broke as `Orde`/`r`. A single token wider than the
+     max (`order_day_bucketed_by_week`) still breaks, at the max. */
+  overflow-wrap: break-word;
   max-width: var(--ff-header-max);
 }
 .fireflyer-table tbody td {

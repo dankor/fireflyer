@@ -62,8 +62,9 @@ Display the contents of a CSV as a tabular HTML view.
   `--ff-header-max` (16ch) to at most two lines and ellipses past that; the
   tooltip carries the full name, so nothing is lost. The clamp lives on an inner
   span because changing a header cell's `display` would drop it out of the table
-  layout, and `overflow-wrap: anywhere` lets a single long token break rather
-  than set the column width.
+  layout. A line breaks between words, never inside a word
+  (`overflow-wrap: break-word`). Only a single token wider than 16ch breaks,
+  at the max.
 - **Column header tooltip.** A header with a description shows a hover card:
   the header, then the description. This covers a **measure** column (headed by
   the calc's `name`), a **column calc** shown as a dimension, and a **dataset
