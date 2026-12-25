@@ -1,0 +1,9 @@
+columns:
+  guest: {formula: guest, name: Guest}
+  room: {formula: room, name: Room}
+  check_in: {formula: 'str2dt(check_in, YYYY-MM-DD HH:mm[Europe/Kyiv])', service: true}
+  check_out: {formula: 'str2dt(check_out, YYYY-MM-DD HH:mm[Europe/Kyiv])', service: true}
+  stay:
+    formula: to_period(check_in, check_out)
+    name: Stay
+    description: From the check-in to the check-out. No check-out yet means the guest is still here.

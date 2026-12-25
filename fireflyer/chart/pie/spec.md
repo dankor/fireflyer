@@ -103,6 +103,11 @@ row can be in two slices (a filter picks a unit and a unit under it), the
 slices add to more than the rows: the pie then shows **no percentage**, on the
 slices or in their tooltips.
 
+A **period** (`to_period()`, see `architecture.md` → Periods) can't be the
+pie's `column`: a pie groups its rows, and a period puts a row in no one group.
+The chart then shows an error (`scan.ColumnError`), and the column picker
+doesn't offer it. A filter on a period works as on any column.
+
 ## Theming
 - Card, text, legend, and tooltip colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
 - Slice **fills** are the fixed categorical palette — theme-independent, so a value keeps its color in either mode. Slice separators and the donut hole take the card color (`--ff-panel`) so slices stay distinct on any background.

@@ -35,7 +35,7 @@ from fireflyer import groups
 from fireflyer import pg
 from fireflyer.scan import NoAccess
 from fireflyer.datasets import DatasetError, DatasetStore, SqlCatalog, fit_name
-from fireflyer.params import filter_fields as builder_fields, parse_filters
+from fireflyer.params import PERIOD_KIND, column_type, filter_fields as builder_fields, parse_filters
 from fireflyer.storage import make_object_store
 from fireflyer.chart.map.chart import Map
 from fireflyer.chart.table.chart import Table
@@ -2632,6 +2632,8 @@ def _dataset_schemas(request: Request) -> list[dict]:
             lookups = {c: dictionaries.rebase(ref, d.name, home) for c, ref in d.lookups.items()}
 
             def dtype(c):
+                if column_type(c.dtype) == PERIOD_KIND:      # a start and an end
+                    return "period"
                 if c.name not in lookups:
                     return c.dtype
                 tree = c.name in d.paths or c.dtype.lower().startswith("list")

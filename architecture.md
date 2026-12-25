@@ -105,7 +105,8 @@ formula language — including per-calc row-level expressions, derived ratios an
 calculated columns. None relaxes the rest: no auth beyond the portal's simple
 login, no multi-user, no caching, no SQL/joins, and calcs stay an expression
 language — no `case`/string ops, and `str2dt()`, `to_number()`, `to_bool()` and
-`to_list()` are the only functions. (A dataset's data can come from a SQL query
+`to_list()` are the only functions, with the whole formulas `lookup()` and
+`to_period()`. (A dataset's data can come from a SQL query
 on a **connection** — see **Connections**. Charts and calcs still never run
 SQL.)
 
@@ -222,6 +223,10 @@ many values). A list is never a chart's axis or slice: the single-column fields
 (`ColumnParam`) don't offer it — a tree column, a list of a dictionary's ids,
 is the one that is (see Dictionaries → Tree columns). `null` on a list column
 keeps a list that is empty or has an item with no value.
+
+**On a period** (`to_period()`: see **Versions and column mapping → Periods**)
+`between` keeps a row whose period **overlaps** the dates, both ends in, and an
+empty start or end is open. A period takes nothing else.
 
 `filters` is a list of these; all must match (AND) for a row to pass. There is no `or` and no nesting.
 
@@ -739,6 +744,60 @@ which is what dashboards' column pickers, autocomplete and the assistant are
 offered: no chart can name it (one that does gets "column not found"), and
 nothing suggests it.
 
+**Periods.** A period is a column with a start and an end: a stay, a
+contract, a sprint. `to_period(<start>, <end>)` makes one of two of the
+mapping's own date-and-time columns, its **parts** — a whole formula, of two
+column names (`period.py`):
+
+```yaml
+columns:
+  check_in: {formula: 'str2dt(check_in, YYYY-MM-DD HH:mm)', service: true}
+  check_out: {formula: 'str2dt(check_out, YYYY-MM-DD HH:mm)', service: true}
+  stay: {formula: 'to_period(check_in, check_out)', name: Stay}
+```
+
+* **For people, the period is the column.** The dataset's author decides if
+  the parts show: a part with `service: true` stays in `data.parquet` under a
+  hidden name (`.check_in` — a dot can't start a column's name), but is in
+  nothing people pick (`period.shown`): not in `Dataset.columns`, the pickers,
+  the filter panel's **+**, a raw table with no `columns:`, the assistant or a
+  role filter. A service column that is not a part keeps the rule above.
+* **The data stays in the parts.** Parquet has no period type, and a filter on
+  the fields of a Struct column can't use the row groups' statistics (15 times
+  slower, measured on 10 M rows). So a period is a Polars `Struct` whose two
+  fields are named after its parts. The build writes it into `data.parquet`
+  as a **marker** — the Struct with no values, which costs nothing — and each
+  scan builds it again from its parts, after the dates are in the viewer's
+  zone (`period.rebuild` in `scan.scan`). `scan_chart` reads a period's parts
+  with it.
+* **The build checks it.** Each part must be a date and time (`str2dt()`, or a
+  date from a query): text or a number is refused, with the `str2dt()` to
+  write. A row that ends before it starts fails the build, with its number.
+  `to_period()` names two other columns of the mapping, neither a period.
+* **Filter: `between` means "overlaps".** On a period, `between` keeps a row
+  whose period overlaps the filter's dates: `start <= high and end >= low`,
+  both ends in, to the minute. An empty part is open: no start is "from
+  always", no end is "still open". A start equal to its end is one moment.
+  The filter tests the parts as columns (`period.overlap`); a row whose end
+  is before its start matches nothing (a column calc is not built, so this is
+  its check). `in` and `ni` are refused, as on a date. The editor offers
+  `between` only, with the date picker, opening on the latest start. Default,
+  global, role and crossfilters all take it, and the URL token is the same.
+* **No chart groups by a period.** A chart decides if a param takes one
+  (`takes_periods`): only a raw table does. A bar's `x` / `y`, a pie's
+  `column`, a heat map's `x` / `y` and a table with `measures` refuse it
+  (`scan.ColumnError`), and the single-column pickers don't offer it. A raw
+  table shows it as one cell, `2026-06-08 14:00 – 2026-06-11 11:00` (an
+  empty end `…`), sorts it by its start, then its end (an empty start
+  first), and its search does not read it. A click on its row carries the
+  period's own start and end (an empty end: the start), with the row's other
+  columns.
+* A dashboard's column calc makes a period too, over inline data or a managed
+  dataset's columns: `stay: {formula: 'to_period(check_in, check_out)'}`.
+* The dataset page shows a period with its icon, and its first values as
+  start – end. In edit mode, a part renamed in its row is renamed in the
+  period's formula. The assistant sees its type as `period`.
+
 **Permissions.** The mapping also says who may read the dataset —
 `permissions:`, each role by name with `full` or the filters that narrow the
 rows it sees (the `{column, op, values}` shape of **Filters**). A role not named
@@ -1221,7 +1280,8 @@ against a dashboard's `calcs:` block. See `fireflyer/calcs.py`.
 This is an **owner-approved extension** to the count-only MVP aggregation — it
 unlocks ratios, conditional aggregates and calculated columns, but stays a tiny
 expression language, not SQL: no joins, no `case`/string ops, and `str2dt()`,
-`to_number()`, `to_bool()` and `to_list()` are the only functions.
+`to_number()`, `to_bool()` and `to_list()` are the only functions, with the
+whole formulas `lookup()` and `to_period()`.
 
 ## Charts section
 

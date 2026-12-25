@@ -187,6 +187,11 @@ A tree column as `x` or `y` (see `architecture.md` → Dictionaries → Tree
 columns) gives a bar for each unit of its first level: the root, or each unit
 a filter picks. A row under two picks counts in both bars.
 
+A **period** (`to_period()`, see `architecture.md` → Periods) can't be the
+bar's `x` or `y`: a bar groups its rows, and a period puts a row in no one
+group. The chart then shows an error (`scan.ColumnError`), and the column
+picker doesn't offer it. A filter on a period works as on any column.
+
 ## Theming
 - Card, text, legend, and tooltip colors come from the shared light/dark token set (see architecture.md "Theming"). The chart follows the viewer's OS preference unless a `data-ff-theme="light|dark"` override sits on the chart, the dashboard, or `<html>`; `to_html(theme=...)` forces one palette for standalone rendering.
 - Segment **fills** are the fixed categorical palette (theme-independent). The baseline axis and the value/label text are themed (`.fireflyer-bar-axis`/`-value`/`-label` read tokens via CSS rather than inline attributes).

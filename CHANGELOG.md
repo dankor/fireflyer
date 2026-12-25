@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-26
+
+### Added
+
+- **A period column.** `to_period(<start>, <end>)` makes a column with a start
+  and an end from two date-and-time columns of the mapping, or in a
+  dashboard's column calc.
+  - A filter on it uses the date picker. `between` keeps every row whose
+    period overlaps the dates. Both ends are in, and an empty start or end is
+    open.
+  - A raw table shows it as `2026-06-08 14:00 – 2026-06-11 11:00`, sorts it by
+    its start, and a click on it filters to its start and end. A bar, a pie, a
+    heat map or a grouped table can't group by it.
+  - The data stays in the two date columns, so a filter reads them directly.
+    A part with `service: true` stays in the data but is hidden from people.
+  - The build refuses a part that is not a date and time, and a row that ends
+    before it starts.
+  - The dataset page shows a period with its own icon. In edit mode, a part
+    renamed in its row is renamed in the period too. The assistant and the
+    YAML completion know it.
+
 ## [0.42.0] - 2026-12-25
 
 ### Added
@@ -2018,7 +2039,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/dankor/fireflyer/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/dankor/fireflyer/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/dankor/fireflyer/compare/v0.40.1...v0.41.0
 [0.40.1]: https://github.com/dankor/fireflyer/compare/v0.40.0...v0.40.1

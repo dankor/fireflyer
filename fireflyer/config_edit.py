@@ -23,9 +23,10 @@ from fireflyer import calcs as calcs_mod
 from fireflyer import dictionaries
 from fireflyer import filters as filters_mod
 from fireflyer import inline_data
+from fireflyer import period
 from fireflyer.dashboard import CHART_TYPES, DashboardError, column_texts
 from fireflyer.params import (
-    DICT_KIND, PICKABLE_OPS, TREE_KIND, ParamContext, ValueChoices, column_type, filter_fields,
+    DATE_KINDS, DICT_KIND, PICKABLE_OPS, TREE_KIND, ParamContext, ValueChoices, column_type, filter_fields,
     filter_ops, value_list, with_levels,
 )
 from fireflyer.scan import scan
@@ -54,7 +55,7 @@ def _columns(dataset: str | None, resolve=None) -> list[str]:
     if not dataset:
         return []
     try:
-        return list(scan(dataset, resolve).collect_schema().names())
+        return period.shown(scan(dataset, resolve).collect_schema().names())
     except Exception:
         return []
 
@@ -196,7 +197,7 @@ def _types(config: dict, dataset, resolve=None) -> dict[str, str]:
         schema = _scan(config, dataset, resolve).collect_schema()
     except Exception:
         return {}
-    types = {name: column_type(dtype) for name, dtype in schema.items()}
+    types = {name: column_type(dtype) for name, dtype in schema.items() if not period.is_hidden(name)}
     return dictionaries.with_types(types, _dicts(config, dataset, resolve), DICT_KIND, TREE_KIND)
 
 
@@ -277,7 +278,10 @@ def _latest(config: dict, dataset, column: str, resolve=None) -> str:
     """The latest day in a date column (ISO), "" when it can't be read — where
     a fresh range picker opens, rather than on a today the data may not reach."""
     try:
-        latest = _scan(config, dataset, resolve).select(pl.col(column).max()).collect().item()
+        frame = _scan(config, dataset, resolve)
+        # A period opens on its latest start.
+        value = pl.col(column).struct[0] if period.is_period(frame.collect_schema().get(column)) else pl.col(column)
+        latest = frame.select(value.max()).collect().item()
     except Exception:
         return ""
     return str(latest)[:10] if latest is not None else ""
@@ -378,7 +382,7 @@ def filter_fields_for(
     choices = _distinct(config, dataset, column, resolve) if op in PICKABLE_OPS else None
     if choices is not None:
         values = _present(config, dataset, column, values, resolve)
-    anchor = _latest(config, dataset, column, resolve) if kind == "date" else ""
+    anchor = _latest(config, dataset, column, resolve) if kind in DATE_KINDS else ""
     extent = _extent(config, dataset, column, resolve) if kind == "number" and op == "between" else None
     return filter_fields(
         columns, column, op, values, choices,
