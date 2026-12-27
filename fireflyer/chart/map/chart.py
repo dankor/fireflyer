@@ -190,8 +190,9 @@ class Map:
         if self.zoom is not None:
             self.zoom = max(ZOOM_MIN, min(ZOOM_MAX, int(self.zoom)))
 
-    def _weight(self):
-        """(weight_expr, calc_filters, formatter) for the per-hex bin. A hex
+    def _weight(self, lf: pl.LazyFrame):
+        """(weight_expr, calc_filters, formatter) for the per-hex bin, over the
+        scan `lf`. A hex
         can only show an additive density, so the calc must be `count` (one
         per row) or `sum` (a per-row weight expression)."""
         if isinstance(self.calc, dict):
@@ -210,7 +211,7 @@ class Map:
         if m.agg == "count":
             weight = pl.lit(1.0)
         else:
-            weight, _ = calcs_mod.compile_formula(m.formula, pl.col)
+            weight = calcs.row_expr(m.formula, lf, m.filters)
         return weight, m.filters, (lambda v: calcs.fmt(key, v))
 
     def to_html(self, *, theme: str | None = None) -> str:
@@ -219,10 +220,10 @@ class Map:
         when nested). Only the card chrome is themed — the tile basemap and its
         hex overlay stay fixed."""
         ff_theme = theme if theme in ("dark", "light") else ""
-        weight, calc_filters, fmt = self._weight()
         # Lazy scan: only lat/lng (+ calc / filter columns) are read from the
         # Parquet. Chart filters and the calc's own filters both narrow rows.
         lf = scan_chart(self)
+        weight, calc_filters, fmt = self._weight(lf)
         schema = lf.collect_schema()
         preds = filters_mod.predicates(self.filters, schema) + filters_mod.predicates(
             calc_filters, schema

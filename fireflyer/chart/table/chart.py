@@ -258,7 +258,11 @@ class Table:
         cells = []
         for name, col, value in zip(names, columns, row):
             if name not in measures:
-                cells.append({"text": _format(value, col["is_num"]), "is_num": col["is_num"],
+                # A column calc with a `format` (`0.0<s>`) reads as its calc says.
+                formatted = (self._calcs is not None and name in self._calcs and self._calcs.get(name).format
+                             and isinstance(value, (int, float)) and not isinstance(value, bool))
+                text = self._calcs.fmt(name, value) if formatted else _format(value, col["is_num"])
+                cells.append({"text": text, "is_num": col["is_num"],
                               "is_unknown": value is None,
                               # A dictionary's item: its id, in the cell's title.
                               "id": filters_mod.id_of(value) if isinstance(value, str) else ""})

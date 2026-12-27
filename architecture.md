@@ -105,8 +105,9 @@ formula language — including per-calc row-level expressions, derived ratios an
 calculated columns. None relaxes the rest: no auth beyond the portal's simple
 login, no multi-user, no caching, no SQL/joins, and calcs stay an expression
 language — no `case`/string ops, and `str2dt()`, `to_number()`, `to_bool()` and
-`to_list()` are the only functions, with the whole formulas `lookup()` and
-`to_period()`. (A dataset's data can come from a SQL query
+`to_list()`, `greater()`, `lesser()`, `filter_value()` and
+`filter_operator()` are the only functions, with the whole formulas `lookup()`
+and `to_period()`. (A dataset's data can come from a SQL query
 on a **connection** — see **Connections**. Charts and calcs still never run
 SQL.)
 
@@ -768,8 +769,10 @@ columns:
   fields are named after its parts. The build writes it into `data.parquet`
   as a **marker** — the Struct with no values, which costs nothing — and each
   scan builds it again from its parts, after the dates are in the viewer's
-  zone (`period.rebuild` in `scan.scan`). `scan_chart` reads a period's parts
-  with it.
+  zone (`period.rebuild` in `scan.scan`) — before the column calcs, which
+  may read it, and again after them, for their own periods. `scan_chart`
+  reads a period's parts with it. A formula reads a part as `stay[0]` /
+  `stay[1]` (see **Calcs**).
 * **The build checks it.** Each part must be a date and time (`str2dt()`, or a
   date from a query): text or a number is refused, with the `str2dt()` to
   write. A row that ends before it starts fails the build, with its number.
@@ -1156,8 +1159,9 @@ transform as well as relabel (`amount: {formula: amount * 2}` reads the raw
 column and materializes over it).
 
 All three formula kinds allow `+ - * /`, parentheses and numeric literals — the
-grammar is identical; only the leaf meaning differs (column vs calc) — plus two
-functions. **`to_number(<expr>)`** reads text as a number: spaces trimmed, an
+grammar is identical; only the leaf meaning differs (column vs calc) — plus the
+functions below (and `to_bool()`, `to_list()`, see **Versions and column
+mapping**). **`to_number(<expr>)`** reads text as a number: spaces trimmed, an
 empty cell missing, anything else that isn't a number null (a dataset mapping,
 which uses it to make a column numeric, checks first and fails the build naming
 the column and a bad value). And:
@@ -1197,6 +1201,57 @@ comma splits the flow mapping, so the formula arrives truncated. Quote it
 "missing ')'" error says so. A bar chart whose `x` is
 temporal is ordered chronologically instead of by size.
 
+**`greater(<a>, <b>, …)`** and **`lesser(<a>, <b>, …)`** give the largest and
+the smallest of two or more values, for each row (Polars' `max_horizontal` /
+`min_horizontal`). A null is left out; all null gives null. The values are
+dates, numbers or durations, of one kind. Text is an error, as Polars would
+compare it as text (`"10" < "9"`): read it with `to_number()` or `str2dt()`
+first (`_Parser._check_kinds`, when the schema is known — in a mapping and on
+each read). They work in a dataset's mapping too: `lesser(closed_at,
+deadline)`.
+
+**An index** reads a period's start or end, for each row: `stay[0]` and
+`stay[1]` (the Struct's fields, so a hidden part — `service: true` — is read
+this way). Only a period, or `filter_value()`, takes one. `stay[2]`, or an
+index on another column or call, is an error.
+
+**`filter_value(<column>)`** reads the filters that narrow the rows, on that
+column — the same value for every row (a literal, made on each read):
+
+* **The filters:** the chart's own, the global and default filters, a
+  crossfilter (a click on another chart), the role's (preview and the rows a
+  reader may see, from the resolver), and an aggregate calc's own `filters`,
+  for that calc only. `scan.scan_chart` gives the chart's calcs the set
+  (`CalcSet.seen_with`); a filter on a period's part does not count for the
+  period.
+* **Merged into one** (`filters.merged`), as all of them narrow the rows.
+  Ranges meet: the latest start, the earliest end. Value lists: `in` keeps the
+  values each `in` names and no `ni` names; with no `in`, `ni` the values any
+  `ni` names.
+* **On a date or a period column** it is the range: a list of two instants in
+  the column's zone, `filter_value(stay)[0]` its start and `[1]` its end — as
+  the filter holds them (`12-12 23:59`, no minute added). With no range it is
+  null, so `greater()` / `lesser()` leave it out.
+* **On another column** it is the filter's values as text (a dictionary's key
+  as its id): a list, or one item with an index (`filter_value(room)[0]`).
+  With no filter, null.
+* **`filter_operator(<column>)`** is the merged filter's op — `between`, `in`
+  or `ni` — or null.
+* Both are for a dashboard's calcs only: a dataset's mapping is built before
+  any filter exists, so there they are an error (`in_mapping`).
+* A column calc with one can be filtered: the value comes from the filters'
+  definitions, not from the rows, so the order does not matter.
+
+The part of each stay inside the filter's dates — with no filter on `stay`,
+the whole stay; an open end counts to the filter's end (`null` is left out):
+
+```yaml
+stay_time:
+  agg: sum
+  formula: lesser(filter_value(stay)[1], stay[1]) - greater(filter_value(stay)[0], stay[0])
+  format: 0.00<s>            # 10d 4h 57m
+```
+
 Shared metadata (all kinds): `name` (display label), `description`, and
 `format`. A format token is `<text><number pattern>[<unit>]<text>`:
 
@@ -1225,8 +1280,11 @@ unit that fits and the units under it. A zero part is dropped (3605 with
 `0.0<s>` → `1h`), and the last part shown is cut (7199 with `0<s>` → `1h`).
 `,` groups the first part (`0,0.0<s>` → `1,157d 9h`). A value in another unit
 is a formula: `ms / 1000`, `days * 86400`, `km * 1000`. A **date difference**
-(`closed_at - opened_at`) is a Polars `Duration`; as a calc's value it is
-**seconds** (`calcs._in_seconds`), so every chart gets a number.
+(`closed_at - opened_at`) is a Polars `Duration`; as a value it is **seconds**
+everywhere — an aggregate's formula, a column calc (`CalcSet.row_expr`, via
+`calcs._in_seconds`) and a dataset's mapping (`column_map.apply`: whole
+seconds as integers) — so every chart gets a number. A raw table shows a column
+calc with a `format` in that format (`11h`).
 
 An unknown unit (`<sec>`), or a unit with no pattern before it, is the calc's
 error. There is **no auto-scaling** of percentages: `%` is plain text, so a
@@ -1280,8 +1338,9 @@ against a dashboard's `calcs:` block. See `fireflyer/calcs.py`.
 This is an **owner-approved extension** to the count-only MVP aggregation — it
 unlocks ratios, conditional aggregates and calculated columns, but stays a tiny
 expression language, not SQL: no joins, no `case`/string ops, and `str2dt()`,
-`to_number()`, `to_bool()` and `to_list()` are the only functions, with the
-whole formulas `lookup()` and `to_period()`.
+`to_number()`, `to_bool()`, `to_list()`, `greater()`, `lesser()`,
+`filter_value()` and `filter_operator()` are the only functions, with the whole
+formulas `lookup()` and `to_period()`.
 
 ## Charts section
 

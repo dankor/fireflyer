@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-27
+
+### Added
+
+- **A calc can read the filters.** `filter_value(<column>)` is the filter on
+  the column that narrows the chart's rows: its own, the dashboard's, a click
+  on another chart, a role's and an aggregate calc's own.
+  - On a date or a period, it is the range: `filter_value(stay)[0]` is its
+    start, `[1]` its end. If two ranges are set, it is the dates in both.
+  - On another column, it is the filter's values as text.
+  - `filter_operator(<column>)` is the filter's operator: `in`, `ni` or
+    `between`.
+  - Both are for a dashboard's calcs. A dataset's mapping can't have them.
+- **`greater()` and `lesser()`** give the largest and the smallest of two or
+  more dates or numbers, for each row. They ignore an empty value. They work
+  in a dataset's mapping too.
+- **`stay[0]` and `stay[1]`** are the start and the end of a period.
+- Together, they count the time inside the dates:
+  `lesser(filter_value(stay)[1], stay[1]) - greater(filter_value(stay)[0], stay[0])`.
+- A raw table shows a column calc with a `format` in that format.
+- The YAML completion offers the functions in a calc's `formula`.
+
+### Changed
+
+- A date minus a date is a number of seconds everywhere: in a column calc and
+  in a dataset's mapping too, as in an aggregate's formula before.
+
 ## [0.43.0] - 2026-12-26
 
 ### Added
@@ -2039,7 +2066,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/dankor/fireflyer/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/dankor/fireflyer/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/dankor/fireflyer/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/dankor/fireflyer/compare/v0.40.1...v0.41.0

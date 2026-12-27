@@ -38,6 +38,7 @@ column of every type to filter.
   - [Filter yes / no](#filter-yes--no)
   - [Filter a list](#filter-a-list)
   - [Filter on a period](#filter-on-a-period)
+  - [Count the time inside the dates](#count-the-time-inside-the-dates)
   - [Filter on a dictionary level](#filter-on-a-dictionary-level)
   - [Filter a tree](#filter-a-tree)
 - [Datasets](#datasets)
@@ -391,6 +392,42 @@ A raw table shows a period as `2026-12-08 14:00 – 2026-12-13 11:00`. A bar, a
 pie or a heat map can't group by a period.
 
 ![Filtering a period: the stays that overlap three days](../media/period.webp)
+
+### Count the time inside the dates
+
+A filter on a period keeps every stay that overlaps the dates. To count only
+the time inside the dates, write a calc in code mode:
+
+```yaml
+calcs:
+  stays:
+    stay_time:
+      name: Time stayed
+      agg: sum
+      formula: lesser(filter_value(stay)[1], stay[1]) - greater(filter_value(stay)[0], stay[0])
+      format: 0.0<s>
+```
+
+- `stay[0]` and `stay[1]` are the start and the end of each stay.
+- `filter_value(stay)` is the range of the filters on `stay`: `[0]` is its
+  start, `[1]` its end. Every filter that narrows the chart counts: its own,
+  the dashboard's, a click on another chart and a role's. If two ranges are
+  set, the calc uses the dates that are in both.
+- `greater()` and `lesser()` give the later and the earlier date. They ignore
+  an empty value, so with no filter on `stay` the calc counts each whole stay,
+  and a stay with no end counts to the end of the filter.
+- A date minus a date is a number of seconds. The format `0.0<s>` shows it as
+  `10d 4h`.
+
+The same formula with no `agg` is a column calc: a table shows the time of
+each stay inside the dates. On a column that is not a date, `filter_value()`
+gives the values of the filter as text, and `filter_operator()` gives its
+operator (`in`, `ni` or `between`).
+
+Here the dashboard opens on the 10th to the 12th. When the dates change to the
+14th to the 18th, every chart follows.
+
+![Counting the time inside the dates: the dates changed, every chart follows](../media/filter-value.webp)
 
 ### Filter on a dictionary level
 

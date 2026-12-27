@@ -32,6 +32,11 @@ Display the contents of a CSV as a tabular HTML view.
   column without renaming it; `columns:`, filters and crossfilter tokens all keep
   using the key. A plain dataset column shows its own name (see architecture.md,
   "Calcs").
+- **A column calc with a `format`** shows each cell in that format: a
+  number of seconds with `0.0<s>` reads `11h`, as a measure would. A date
+  difference is seconds (see architecture.md, "Calcs"), so
+  `inside: {formula: 'lesser(filter_value(stay)[1], stay[1]) - greater(filter_value(stay)[0], stay[0])', format: 0.0<s>}`
+  shows the part of each stay inside the filter's dates.
 - **A null grouping key is one group.** Polars' `group_by` treats every null as
   a single group, and every measure is computed in that one `group_by`
   (`CalcSet.aggregate_many`), so no join splits it. The cell renders blank, not

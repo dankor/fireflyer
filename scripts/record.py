@@ -933,17 +933,21 @@ _STAYS = "Hotel stays"
 _STAYS_TABLE = f".fireflyer-dashboard-cell[data-cid=stays] {_BADGE}"
 
 
-def _stays(clip: Clip) -> None:
-    """Remove the period scene's data, then make it again: `stays`, whose
+_HOTEL_TIME = "Hotel time"
+
+
+def _stays(clip: Clip, dashboard: str = _STAYS, seed: str = "hotel-stays.yaml") -> None:
+    """Remove the period scenes' data, then make it again: `stays`, whose
     `stay` is a period of its service columns `check_in` and `check_out`
-    (scenes/stays.mapping.yaml), and the dashboard "Hotel stays"."""
+    (scenes/stays.mapping.yaml), and the `dashboard` of `seed`."""
     req, base = clip.page.request, clip.base
-    req.post(f"{base}/d/_admin/{quote(_STAYS)}/delete")
+    for name in (_STAYS, _HOTEL_TIME):
+        req.post(f"{base}/d/_admin/{quote(name)}/delete")
     req.post(f"{base}/datasets/_admin/stays/delete")
     _upload(clip, "stays", (SEEDS / "stays.csv").read_bytes(), "One row per stay in the hotel, December 2026")
     req.post(f"{base}/datasets/_admin/stays/mapping", form={"mapping": (SEEDS / "stays.mapping.yaml").read_text()})
-    req.post(f"{base}/d/_admin/new", form={"name": _STAYS})
-    req.post(f"{base}/d/_admin/{quote(_STAYS)}/save", form={"yaml_text": (SEEDS / "hotel-stays.yaml").read_text()})
+    req.post(f"{base}/d/_admin/new", form={"name": dashboard})
+    req.post(f"{base}/d/_admin/{quote(dashboard)}/save", form={"yaml_text": (SEEDS / seed).read_text()})
     time.sleep(1.5)                                      # the build runs in the background
 
 
@@ -971,6 +975,28 @@ def period(clip: Clip) -> None:
     _look(clip, _STAYS_TABLE, 4.0)                        # every stay those days touch
 
 
+def filter_value(clip: Clip) -> None:
+    """docs/use-cases.md → "Count the time inside the dates": the dashboard
+    opens on the 10th to the 12th — the time each stay was in the hotel in
+    those days, not its whole length; the range changed to the 14th to the
+    18th, every chart follows."""
+    page = clip.page
+    badge = f".fireflyer-dashboard-cell[data-cid=total] {_BADGE}"
+    form = f"{badge} form.fireflyer-filter-add"
+    _stays(clip, _HOTEL_TIME, "hotel-time.yaml")
+    clip.goto(f"/d/_admin/{quote(_HOTEL_TIME)}")
+    page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(2.0)
+    clip.move(".fireflyer-dashboard-cell[data-cid=stays] th:has-text('In the dates')")
+    clip.hold(2.4)                                       # each stay's part inside the dates
+    _open(clip, badge, settle=1.0)
+    clip.tap(f"{badge} .fireflyer-filter-table tr.is-editable:has-text('Stay') .vals", settle=1.4)
+    clip.tap(f"{form} .ff-cal-month[data-side=left] .ff-cal-day >> text='14'", settle=0.8)
+    clip.tap(f"{form} .ff-cal-month[data-side=right] .ff-cal-day >> text='18'", settle=1.2)
+    _add(clip, badge)
+    _look(clip, badge, 4.0)                              # every chart, the new dates
+
+
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
@@ -980,6 +1006,7 @@ SCENES = {
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
     "filter-level": filter_level, "group-level": group_level, "heat": heat, "tree": tree, "filter-tree": filter_tree,
     "same-name": same_name, "switch": switch, "column-names": column_names, "period": period,
+    "filter-value": filter_value,
 }
 
 

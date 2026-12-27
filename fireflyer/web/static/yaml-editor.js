@@ -234,7 +234,7 @@ function mount(ta) {
       return [];
     }
     if (where.section === 'calcs' && key === 'agg') return AGGS.map(a => option(a, 'aggregate'));
-    if (where.section === 'calcs' && key === 'formula') return columns;
+    if (where.section === 'calcs' && key === 'formula') return [...columns, ...FUNCTIONS.map(f => option(f + '(', 'function'))];
     if (where.section !== 'charts' || !where.chart) return [];
     if (key === 'type') return Object.keys(schema.charts).map(c => option(c, 'chart type'));
     const spec = (schema.charts[where.chart.type] || {})[key];
@@ -269,6 +269,9 @@ const CALC_KEYS = [
   {label: 'format', detail: 'number format'}, {label: 'filters', detail: 'list'},
 ];
 const AGGS = ['count', 'sum', 'dcount', 'min', 'max', 'avg'];
+// The formula grammar's functions (`calcs.py`), offered with the columns.
+const FUNCTIONS = ['str2dt', 'to_number', 'to_bool', 'to_list', 'greater', 'lesser',
+  'filter_value', 'filter_operator', 'lookup', 'to_period'];
 
 const indentOf = text => text.length - text.trimStart().length;
 const keyOf = text => { const m = text.match(/^\s*(?:-\s+)?([\w-]+)\s*:/); return m ? m[1] : null; };

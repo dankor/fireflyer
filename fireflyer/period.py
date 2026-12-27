@@ -94,8 +94,8 @@ def overlap(column: str, found: tuple[str, str], low: datetime, high: datetime, 
     the row groups that can match; else it is read from the period."""
     start, end = (pl.col(p) if p in schema else pl.col(column).struct.field(p) for p in found)
     zone = _zone(schema, column, found)
-    low = _in(low.replace(second=0, microsecond=0), zone)
-    after_high = _in(high.replace(second=0, microsecond=0) + _MINUTE, zone)
+    low = literal(low.replace(second=0, microsecond=0), zone)
+    after_high = literal(high.replace(second=0, microsecond=0) + _MINUTE, zone)
     starts = (start < after_high) | start.is_null()
     ends = (end >= low) | end.is_null()
     ordered = (start <= end) | start.is_null() | end.is_null()
@@ -108,9 +108,13 @@ def _zone(schema, column: str, found: tuple[str, str]) -> str | None:
     return dtype.time_zone
 
 
-def _in(at: datetime, zone: str | None) -> pl.Expr:
+def literal(at: datetime | None, zone: str | None) -> pl.Expr:
     """`at` as a literal in the parts' zone: a comparison across zones is an
-    error in Polars. A part with no zone is read as UTC, as the scan does."""
+    error in Polars. A part with no zone is read as UTC, as the scan does.
+    None is a null of that type (`calcs.py`'s `filter_value()` with no
+    filter)."""
+    if at is None:
+        return pl.lit(None, dtype=pl.Datetime("us", zone))
     naive = at.astimezone(timezone.utc).replace(tzinfo=None) if at.tzinfo else at
     utc = pl.lit(naive, dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
     return utc.dt.convert_time_zone(zone) if zone else utc.dt.replace_time_zone(None)

@@ -1,0 +1,30 @@
+name: Hotel time
+description: How long the rooms were in use in the dates.
+filters:
+  - {column: stay, op: between, values: ['2026-12-10 00:00+02:00', '2026-12-12 23:59+02:00']}
+calcs:
+  stays:
+    stay_time:
+      name: Time stayed
+      description: The part of each stay inside the dates of the filter
+      agg: sum
+      formula: lesser(filter_value(stay)[1], stay[1]) - greater(filter_value(stay)[0], stay[0])
+      format: 0.0<s>
+    inside:
+      name: In the dates
+      description: The part of this stay inside the dates of the filter
+      formula: lesser(filter_value(stay)[1], stay[1]) - greater(filter_value(stay)[0], stay[0])
+      format: 0.0<s>
+charts:
+  total: {type: number, dataset: stays, title: Time stayed, calc: stay_time}
+  by_room: {type: bar, dataset: stays, title: Time stayed by room, x: room, calc: stay_time}
+  stays:
+    type: table
+    dataset: stays
+    title: Stays
+    columns: [guest, room, stay, inside]
+    sort: [stay]
+    pagination: 8
+layout:
+  - ["@18", total]
+  - ["@62", "by_room:40", "stays:60"]

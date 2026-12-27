@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from fireflyer import filters as filters_mod
 from fireflyer import period
 
 
@@ -46,10 +47,13 @@ def scan(dataset: str, resolve=None, calcs=None) -> pl.LazyFrame:
     lf = pl.scan_parquet(uri, storage_options=storage_options)
     if len(resolved) > 2:
         lf = narrow(lf, resolved[2])
-    if calcs is not None:
-        lf = calcs.attach(lf)
-    # A period is built from its parts once they are in the viewer's zone.
-    return period.rebuild(in_zone(lf))
+    # A period is built from its parts once they are in the viewer's zone —
+    # before the column calcs, which may read it (`stay[0]`), and again after
+    # them, for theirs.
+    lf = period.rebuild(in_zone(lf))
+    if calcs is None:
+        return lf
+    return period.rebuild(in_zone(calcs.attach(lf)))
 
 
 def in_zone(lf: pl.LazyFrame, zone: str = "") -> pl.LazyFrame:
@@ -113,7 +117,13 @@ def scan_chart(chart) -> pl.LazyFrame:
     out."""
     from fireflyer.params import columns_read
 
-    lf = scan(chart.dataset, chart._resolve, chart._calcs)
+    # The rows a reader may see (a role's, from the resolver), and the
+    # chart's own filters, are what its calcs' `filter_value()` reads.
+    resolved = chart._resolve(chart.dataset) if chart._resolve else (chart.dataset, None)
+    if chart._calcs is not None:
+        rows = filters_mod.normalize(list(resolved[2])) if len(resolved) > 2 else []
+        chart._calcs = chart._calcs.seen_with(rows + list(getattr(chart, "filters", ())))
+    lf = scan(chart.dataset, lambda _: resolved, chart._calcs)
     values = {p.name: getattr(chart, p.name, None) for p in chart.PARAMS}
     # A column of a dictionary's ids (set by the dashboard): the chart reads
     # their names, and an id with no item as null (`dictionaries.py`). A

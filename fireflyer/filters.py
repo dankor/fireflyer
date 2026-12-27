@@ -335,6 +335,52 @@ def _is_number(value: str) -> bool:
     return True
 
 
+def merged(found: Iterable[Filter], column: str) -> tuple[str, tuple] | None:
+    """The filters on `column` as one — what `filter_value()` and
+    `filter_operator()` read (`calcs.py`): `(op, values)`, or None when no
+    filter names the column. All of them narrow the rows, so:
+
+    - ranges meet: the latest start, the earliest end — instants for a date
+      range (`when.resolve`), else the values as text, compared as numbers
+      when they are numbers. A range comes before a value list;
+    - value lists: `in` the values that each `in` names and no `ni` names;
+      with no `in`, `ni` the values that any `ni` names.
+
+    A dictionary's key (`KEY_SEP`) gives its id, as the YAML writes it."""
+    mine = [f for f in found if f.column == column]
+    if not mine:
+        return None
+    ranges = [f for f in mine if f.op == "between"]
+    if ranges:
+        return "between", _meeting(ranges)
+    lists = [tuple(_plain(v) for v in f.values) for f in mine if f.op == "in"]
+    out = list(dict.fromkeys(_plain(v) for f in mine if f.op == "ni" for v in f.values))
+    if not lists:
+        return "ni", tuple(out)
+    kept = [v for v in lists[0] if all(v in other for other in lists[1:]) and v not in out]
+    return "in", tuple(dict.fromkeys(kept))
+
+
+def _meeting(ranges: list[Filter]) -> tuple:
+    """Where the ranges meet: `(latest start, earliest end)`."""
+    if all(f.is_dates for f in ranges):
+        bounds = [tuple(when.resolve(str(v), f.zone) for v in f.values) for f in ranges]
+    else:
+        bounds = [tuple(str(v) for v in f.values) for f in ranges]
+    numbers = all(_is_number(v) for b in bounds for v in b if isinstance(v, str))
+    order = float if numbers and isinstance(bounds[0][0], str) else None
+    return max((b[0] for b in bounds), key=order), min((b[1] for b in bounds), key=order)
+
+
+def _plain(value):
+    """A filter's value as the YAML writes it: a dictionary's key as its id,
+    any other value as text (null stays null)."""
+    if value is None:
+        return None
+    text = _text(value)
+    return text.partition(KEY_SEP)[2] if KEY_SEP in text else text
+
+
 # --- Crossfilter URL tokens ----------------------------------------------------
 #
 # A crossfilter travels between client and server as a flat list of strings:

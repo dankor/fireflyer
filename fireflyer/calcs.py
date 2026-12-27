@@ -30,6 +30,7 @@ formula: the ids of a dictionary (`dictionaries.py`).
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, replace
 from decimal import ROUND_DOWN, Decimal
@@ -37,7 +38,7 @@ from decimal import ROUND_DOWN, Decimal
 import polars as pl
 
 from fireflyer import filters as filters_mod
-from fireflyer import when
+from fireflyer import period, when
 
 # The reductions a calc's `agg` may name. `count` needs no formula (row
 # count); the rest reduce the calc's row-level formula. Deliberately small —
@@ -64,9 +65,12 @@ class CalcError(ValueError):
 # become `pl.col(<column>)`, for a derived formula `pl.col(<leaf calc>)` —
 # same grammar, different leaf meaning. Numbers are literals; `+ - * /`, parens
 # and unary minus compose them. No comparisons — aggregation is expressed by
-# `agg:`, not inside the formula. There are four functions — `str2dt()`,
-# `to_number()`, `to_bool()` and `to_list()` (see their `_expr`s); anything else
-# is rejected.
+# `agg:`, not inside the formula. The functions are `str2dt()`, `to_number()`,
+# `to_bool()`, `to_list()` (see their `_expr`s), `greater()` / `lesser()` (the
+# largest / smallest of two or more values), and `filter_value()` /
+# `filter_operator()`, which read the filters that narrow the rows (`Seen`).
+# An index — `stay[0]` — reads a period's start or end, or an item of a
+# `filter_value()`. Anything else is rejected.
 
 _TOKEN_RE = re.compile(r"\d+(?:\.\d+)?|[A-Za-z_]\w*|\S")
 _NAME_RE = re.compile(r"[A-Za-z_]\w*")
@@ -93,15 +97,27 @@ def _tokenize(text: str) -> list[tuple[str, int]]:
 
 class _Parser:
     """expr := term (('+'|'-') term)* ; term := factor (('*'|'/') factor)* ;
-    factor := number | call | name | '(' expr ')' | '-' factor ;
+    factor := number | call | name [index] | '(' expr ')' | '-' factor ;
     call := 'str2dt' '(' name ',' <raw pattern> ')' | 'to_number' '(' expr ')'
-          | 'to_bool' '(' expr ')' | 'to_list' '(' name [',' <raw separator>] ')'."""
+          | 'to_bool' '(' expr ')' | 'to_list' '(' name [',' <raw separator>] ')'
+          | ('greater' | 'lesser') '(' expr (',' expr)+ ')'
+          | 'filter_value' '(' name ')' [index] | 'filter_operator' '(' name ')' ;
+    index := '[' digits ']'.
 
-    def __init__(self, text: str, tokens: list[tuple[str, int]], resolve):
+    `schema` (the frame's, when known) lets it check what a value is: a
+    period's index, `greater()`'s kinds, `filter_value()`'s type. `filters`
+    are what `filter_value()` reads; `in_mapping` refuses it — a dataset's
+    mapping is built before any filter exists."""
+
+    def __init__(self, text: str, tokens: list[tuple[str, int]], resolve,
+                 schema=None, filters=(), in_mapping: bool = False):
         self.text = text
         self.tokens = tokens
         self.pos = 0
         self.resolve = resolve
+        self.schema = schema
+        self.filters = filters
+        self.in_mapping = in_mapping
         self.names: set[str] = set()
 
     def _peek(self) -> str | None:
@@ -160,10 +176,40 @@ class _Parser:
         if _NAME_RE.fullmatch(tok):
             self._eat()
             if self._peek() == "(":
-                return self._call(tok)
+                expr = self._call(tok)
+                if self._peek() == "[":
+                    raise CalcError(f"{tok}() takes no index: only a period, or filter_value(), takes one")
+                return expr
             self.names.add(tok)
-            return self.resolve(tok)
+            expr = self.resolve(tok)
+            index = self._index()
+            return expr if index is None else self._part(tok, expr, index)
         raise CalcError(f"unexpected {tok!r} in formula")
+
+    def _index(self) -> int | None:
+        """`[<digits>]` after a value, or None when there is none."""
+        if self._peek() != "[":
+            return None
+        self._eat()
+        tok = self._peek()
+        if tok is None or not tok.isdigit():
+            raise CalcError("an index is a whole number in brackets, e.g. stay[0]")
+        self._eat()
+        if self._peek() != "]":
+            raise CalcError("missing ']' after the index")
+        self._eat()
+        return int(tok)
+
+    def _part(self, name: str, expr: pl.Expr, index: int) -> pl.Expr:
+        """`stay[0]` / `stay[1]`: a period's start / end, for each row — a
+        hidden part (`service: true`) is read this way."""
+        dtype = self.schema.get(name) if self.schema is not None else None
+        if dtype is not None and not period.is_period(dtype):
+            raise CalcError(f"{name}[{index}]: only a period, or filter_value(), takes an index — "
+                            f"{name!r} is {_kind(dtype)}")
+        if index > 1:
+            raise CalcError(f"{name}[{index}]: a period has [0], its start, and [1], its end")
+        return expr.struct[index]
 
     def _call(self, name: str) -> pl.Expr:
         """`str2dt(<column>, <pattern>)` or `to_number(<expr>)`. A str2dt
@@ -180,6 +226,10 @@ class _Parser:
             return to_number_expr(inner) if name == "to_number" else to_bool_expr(inner)
         if name == "to_list":
             return self._to_list()
+        if name in ("greater", "lesser"):
+            return self._extreme(name)
+        if name in ("filter_value", "filter_operator"):
+            return self._filter(name)
         if name == "lookup":
             # Cut short at its comma, it's the inline-YAML mistake str2dt() has.
             hint = "" if ")" in self.text else _FLOW_MAPPING_HINT.replace(
@@ -193,7 +243,8 @@ class _Parser:
         if name != "str2dt":
             raise CalcError(
                 f"unknown function {name!r} in formula — there are str2dt(), to_number(), "
-                "to_bool(), to_list(), lookup() and to_period()"
+                "to_bool(), to_list(), greater(), lesser(), filter_value(), filter_operator(), "
+                "lookup() and to_period()"
             )
         self._eat()  # '('
         column = self._peek()
@@ -211,6 +262,70 @@ class _Parser:
         self.pos = close + 1
         self.names.add(column)
         return _str2dt_expr(column, pattern)
+
+    def _extreme(self, name: str) -> pl.Expr:
+        """`greater(a, b, …)` / `lesser(a, b, …)`: the largest / smallest of
+        two or more dates or numbers, for each row. A null is left out; all
+        null gives null."""
+        self._eat()  # '('
+        values = [self._expr()]
+        while self._peek() == ",":
+            self._eat()
+            values.append(self._expr())
+        if self._peek() != ")":
+            raise CalcError(f"missing ')' in {name}()")
+        self._eat()
+        if len(values) < 2:
+            raise CalcError(f"{name}() takes two values or more, e.g. {name}(closed_at, deadline)")
+        self._check_kinds(name, values)
+        return pl.max_horizontal(*values) if name == "greater" else pl.min_horizontal(*values)
+
+    def _check_kinds(self, name: str, values: list[pl.Expr]) -> None:
+        """`greater()` / `lesser()` compare dates, or numbers, or durations —
+        one kind. Polars would compare text too, as text: `"10" < "9"`."""
+        if self.schema is None:
+            return
+        try:
+            types = pl.LazyFrame(schema=self.schema).select(
+                [v.alias(f"_{i}") for i, v in enumerate(values)]).collect_schema()
+        except pl.exceptions.PolarsError:
+            return                  # a value Polars can't make: it says why when it runs
+        kinds = set()
+        for dtype in types.values():
+            if dtype == pl.Null:
+                continue
+            if dtype in (pl.Date, pl.Datetime):
+                kinds.add("dates")
+            elif dtype == pl.Duration:
+                kinds.add("durations")
+            elif dtype.is_numeric():
+                kinds.add("numbers")
+            else:
+                raise CalcError(f"{name}() takes dates or numbers, and one of its values is {_kind(dtype)} — "
+                                "read it with to_number() or str2dt() first")
+        if len(kinds) > 1:
+            raise CalcError(f"{name}() takes values of one kind, and these are {' and '.join(sorted(kinds))}")
+
+    def _filter(self, name: str) -> pl.Expr:
+        """`filter_value(<column>)` / `filter_operator(<column>)`: the
+        filters on the column that narrow these rows, as one
+        (`filters.merged`) — a literal, the same for each row."""
+        self._eat()  # '('
+        column = self._peek()
+        if column is None or not _NAME_RE.fullmatch(column):
+            raise CalcError(f"{name}() takes a column name, e.g. {name}(stay)")
+        self._eat()
+        if self._peek() != ")":
+            raise CalcError(f"missing ')' in {name}()")
+        self._eat()
+        if self.in_mapping:
+            raise CalcError(f"{name}() reads a dashboard's filters, so a dataset's mapping can't have it")
+        self.names.add(column)
+        found = filters_mod.merged(self.filters, column)
+        if name == "filter_operator":
+            return pl.lit(found[0] if found else None, dtype=pl.String)
+        dtype = self.schema.get(column) if self.schema is not None else None
+        return _filter_value(found, dtype, self._index())
 
     def _to_list(self) -> pl.Expr:
         """`to_list(<column>)` or `to_list(<column>, <separator>)`. Like a
@@ -246,9 +361,53 @@ class _Parser:
         raise CalcError(f"missing ')' in {function}().{_FLOW_MAPPING_HINT}")
 
 
-def compile_formula(text: str, resolve) -> tuple[pl.Expr, set[str]]:
+def _kind(dtype) -> str:
+    """A type as a message names it."""
+    if dtype == pl.String:
+        return "text"
+    if period.is_period(dtype):
+        return "a period"
+    return str(dtype)
+
+
+def _filter_value(found: tuple | None, dtype, index: int | None) -> pl.Expr:
+    """`filter_value()`'s literal, from the merged filter `found`. A date or
+    a period column: its range, two instants in the column's zone (null
+    without a range). Any other column: the filter's values as text. With
+    `index`, one item, null when there is none."""
+    op, values = found or (None, ())
+    moment = _moment_type(dtype)
+    if moment is not None:
+        if found is None and index is None:
+            return pl.lit(None, dtype=pl.List(moment))
+        pair = [period.literal(v, moment.time_zone) for v in (values if op == "between" else (None, None))]
+        if index is None:
+            return pl.concat_list(pair)
+        return pair[index] if index < 2 else pl.lit(None, dtype=moment)
+    texts = list(values) if found else None
+    if index is None:
+        return pl.lit(texts, dtype=pl.List(pl.String))
+    return pl.lit(texts[index] if texts and index < len(texts) else None, dtype=pl.String)
+
+
+def _moment_type(dtype):
+    """The Datetime type of a date column, or of a period's parts; else None."""
+    if isinstance(dtype, pl.Datetime):
+        return dtype
+    if dtype == pl.Date:
+        return pl.Datetime("us", "UTC")
+    if period.is_period(dtype):
+        return dtype.fields[0].dtype
+    return None
+
+
+def compile_formula(text: str, resolve, *, schema=None, filters=(), in_mapping: bool = False) -> tuple[pl.Expr, set[str]]:
     """Compile a formula to `(expr, referenced_names)`. `resolve(name)` maps a
-    bare identifier to a polars expression."""
+    bare identifier to a polars expression. `schema`, `filters` and
+    `in_mapping`: see `_Parser`."""
+    def parser_of(source: str) -> _Parser:
+        return _Parser(source, _tokenize(source), resolve, schema, filters, in_mapping)
+
     parts = period_of(text)
     if parts is not None:
         # The fields are named after the parts: the schema says what a
@@ -260,9 +419,9 @@ def compile_formula(text: str, resolve) -> tuple[pl.Expr, set[str]]:
             # Not cast to text here: the column may be a list already. A chart
             # reads it through `dictionaries.with_names`, which casts.
             return resolve(found.column), {found.column}
-        parser = _Parser(found.source, _tokenize(found.source), resolve)
+        parser = parser_of(found.source)
         return parser.parse(), parser.names
-    parser = _Parser(text, _tokenize(text), resolve)
+    parser = parser_of(text)
     return parser.parse(), parser.names
 
 
@@ -606,7 +765,13 @@ def _classify(calcs: dict[str, Calc]) -> dict[str, Calc]:
 
 class CalcSet:
     """The calcs for a single dataset, keyed by name. Resolves a calc to
-    Polars and to display strings; classifies and validates at construction."""
+    Polars and to display strings; classifies and validates at construction.
+
+    `filters` are the filters that narrow the rows of one chart, which its
+    formulas' `filter_value()` reads: `seen_with` gives the set for that
+    chart (`scan.scan_chart`)."""
+
+    filters: tuple = ()
 
     def __init__(self, calcs: dict[str, Calc]):
         self.calcs = _classify(calcs)
@@ -624,6 +789,20 @@ class CalcSet:
 
     def __contains__(self, key: str) -> bool:
         return key in self.calcs
+
+    def seen_with(self, filters) -> "CalcSet":
+        """This set for rows that `filters` narrow."""
+        out = copy.copy(self)
+        out.filters = tuple(filters)
+        return out
+
+    def row_expr(self, formula: str, lf: pl.LazyFrame, extra=()) -> pl.Expr:
+        """A row-level `formula` over `lf`, its `filter_value()` reading this
+        set's filters and `extra` (an aggregate's own). A date difference is
+        seconds (`_in_seconds`)."""
+        expr, _ = compile_formula(formula, pl.col, schema=lf.collect_schema(),
+                                  filters=self.filters + tuple(extra))
+        return _in_seconds(expr, lf)
 
     def get(self, key: str) -> Calc:
         if key not in self.calcs:
@@ -650,7 +829,8 @@ class CalcSet:
         works anywhere a column name does — a chart's `x`, a filter, another
         calc's formula. Added one at a time in declaration order, so a later
         column calc can build on an earlier one; Polars' projection pushdown
-        prunes the ones a given chart doesn't touch."""
+        prunes the ones a given chart doesn't touch. A date difference is
+        seconds, and `filter_value()` reads this set's `filters`."""
         lookups = self.lookups()
         if lookups:
             have = set(lf.collect_schema().names()) | set(self.calcs)
@@ -660,8 +840,7 @@ class CalcSet:
                     raise CalcError(f"calc {key!r}: {wrong_order}")
         for calc in self.calcs.values():
             if calc.is_column:
-                expr, _ = compile_formula(calc.formula, pl.col)
-                lf = lf.with_columns(expr.alias(calc.key))
+                lf = lf.with_columns(self.row_expr(calc.formula, lf).alias(calc.key))
         return lf
 
     def columns_of(self, key: str) -> set[str]:
@@ -726,7 +905,7 @@ class CalcSet:
         if m.agg == "count" and not m.formula.strip():
             rows = pl.col(flag).fill_null(False).sum() if flag else pl.len()
             return rows.cast(pl.Float64)
-        base = _in_seconds(compile_formula(m.formula, pl.col)[0], lf)
+        base = self.row_expr(m.formula, lf, m.filters)
         if flag:
             base = base.filter(pl.col(flag).fill_null(False))
         reductions = {

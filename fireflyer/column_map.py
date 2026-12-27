@@ -574,7 +574,7 @@ def _rule(name: str, spec) -> Rule:
     description = _text(name, "description", spec.get("description"), DESCRIPTION_LIMIT)
     formula = str(spec.get("formula") or name).strip()
     try:
-        compile_formula(formula, pl.col)
+        compile_formula(formula, pl.col, in_mapping=True)
     except CalcError as exc:
         raise MappingError(f"column {name!r}: {exc}") from exc
     return Rule(name, formula, service, label, description)
@@ -631,7 +631,10 @@ def apply(df: pl.DataFrame, rules: list[Rule]) -> pl.DataFrame:
     for r in rules:
         if period_of(r.formula):
             continue
-        expr, _ = compile_formula(r.formula, pl.col)
+        try:
+            expr, _ = compile_formula(r.formula, pl.col, schema=df.schema, in_mapping=True)
+        except CalcError as exc:
+            raise MappingError(f"column {r.name!r}: {exc}") from exc
         try:
             column = df.select(expr.alias(r.name)).to_series()
         except pl.exceptions.PolarsError as exc:
@@ -639,6 +642,8 @@ def apply(df: pl.DataFrame, rules: list[Rule]) -> pl.DataFrame:
             raise MappingError(f"column {r.name!r} ({r.formula}): {str(exc).splitlines()[0]}{hint}") from exc
         if lookup_of(r.formula) and column.dtype == pl.List(pl.String):
             _check_tree(r.name, column)
+        if column.dtype == pl.Duration:          # a date difference: seconds, as in a calc
+            column = (column.dt.total_microseconds() / 1_000_000).alias(r.name)
         columns.append(_narrow(column) if column.dtype == pl.Float64 else column)
     built = {c.name: c for c in columns}
     periods = {r.name: _period(r.name, period_of(r.formula), built) for r in rules if period_of(r.formula)}
