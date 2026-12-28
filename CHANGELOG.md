@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-27
+
+### Added
+
+- **A new dataset page.** View mode and edit mode are a list of the columns
+  beside an inspector of the column that you pick.
+  - The list starts with the dataset's own entry: its rows, columns, size,
+    version, source and state, and checks such as "3 columns have no
+    description". A click on a check filters the list.
+  - The columns are A–Z by the name shown. **Dataset order** in the filter
+    menu shows the mapping's order. Only there can you drag a column to
+    another place.
+  - A search (`/`) finds a key or a name. One filter menu has the order, the
+    tags and the types. A pick shows as a chip.
+  - The inspector shows the column's name, key, type, tags, description,
+    formula, values and the dashboards that read it.
+  - `?column=<key>` in the link opens the page on that column. ↑ and ↓ go to
+    the next column. **E** opens edit mode.
+- **A profile of each column's values.** The build counts the empty rows, the
+  range of a number or a date, and the 10 most frequent values. The inspector
+  shows the most frequent values as bars.
+- **Tags on a column.** `tags: [money, sales]` in the mapping. Use them to
+  find columns on the dataset page. A change to tags makes a new version with
+  no build.
+  - `hidden` is the tag of a service column (`service: true`).
+  - Fireflyer adds **auto tags** that you can't edit: no description, not
+    used and empty values.
+  - The tag field offers the tags of the group's other datasets.
+- **A dictionary column has its own icon** (the book), and a tree column the
+  tree icon. The type filter lists them as types of their own. The column's
+  type chip links to the dictionary.
+- **Edit mode checks a formula as you write it.** A moment after a change, it
+  shows the type and a few values from the upload's first 1000 rows, or the
+  error. A badge beside **Save** counts the columns with an error.
+  - **Read as** beside the formula wraps the column in `to_number()`,
+    `str2dt()`, `to_bool()` or `to_list()`.
+  - A `lookup()` of a dictionary that the group does not have is an error.
+  - The list marks a changed, a new and a removed column. A removed column
+    comes back with ↶ until you save.
+  - ⌥↓ and ⌥↑ go to the next and the previous column, with the cursor in the
+    same field.
+  - The dataset's entry holds the settings: a dictionary's row limit, the
+    uploads to keep and a query's SQL.
+
+### Changed
+
+- The dataset page has no columns table. Its filters and its value popover
+  are now in the list and in the inspector.
+
 ## [0.44.0] - 2026-12-27
 
 ### Added
@@ -2066,7 +2115,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.45.0...HEAD
+[0.45.0]: https://github.com/dankor/fireflyer/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/dankor/fireflyer/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/dankor/fireflyer/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/dankor/fireflyer/compare/v0.41.0...v0.42.0

@@ -499,15 +499,6 @@ def test_a_role_with_filters_gets_the_count_of_its_own_rows(store):
     assert store.distinct("orders", rows=[{"column": "city", "op": "in", "values": ["Kyiv"]}]) == {}
 
 
-def test_the_page_shows_the_count_after_the_examples():
-    from fireflyer.web import portal
-
-    html = portal._examples(["paid", "new"], 1234)
-    assert html.endswith('<span class="col-distinct" title="Distinct values">1,234</span></span>')
-    # A version built before the count: the examples only.
-    assert "col-distinct" not in portal._examples(["paid"])
-
-
 def test_the_page_script_gets_the_counts(store):
     """dataset-columns.js draws the view from the page's data: the counts are there."""
     import json

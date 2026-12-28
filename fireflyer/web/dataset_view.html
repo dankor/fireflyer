@@ -1,0 +1,124 @@
+{#- A dataset's columns in view mode: the list, then an inspector for the
+    dataset and one for each column, all but the selected one hidden
+    (dataset_view.py). dataset-columns.js filters, sorts and selects. -#}
+<div class="ds-split" id="ds-split">
+<aside class="ds-pane" aria-label="Columns">
+  <div class="ds-pane-head">
+    <label class="ds-search">{{ icon("search", 14) }}<input id="ds-q" type="search" placeholder="Search"
+      aria-label="Search columns" spellcheck="false" autocomplete="off"><kbd>/</kbd></label>
+    <button type="button" class="ds-btn" id="ds-filter" title="Filter and sort" aria-label="Filter and sort"
+      aria-haspopup="menu" aria-expanded="false">{{ icon("filter") }}</button>
+  </div>
+  <div class="ds-chips" id="ds-chips" hidden></div>
+  <ul class="ds-list" id="ds-list">
+    <li><a class="ds-item ds-item-set{% if not selected %} is-sel{% endif %}" href="{{ base }}" data-key=""
+      {%- if not selected %} aria-current="true"{% endif %}>
+      <span class="ds-tbox ds-tbox-set">{{ dataset.icon }}</span>
+      <span class="ds-item-text"><span class="ds-item-name">{{ dataset.name }}</span>
+        <span class="ds-item-sub">{{ dataset.facts[0].value }} rows · {{ items|length }} columns</span></span>
+      {{ dataset.state }}</a></li>
+    <li class="ds-list-rule" role="separator"></li>
+    {%- for it in items %}
+    <li><a class="ds-item{% if it.key == selected %} is-sel{% endif %}" href="?column={{ it.key|urlencode }}"
+      data-key="{{ it.key }}" data-kind="{{ it.kind }}" data-order="{{ it.order }}"
+      data-tags="{{ it.tags|join(' ') }}{% if it.hidden %} hidden{% endif %}" data-auto="{{ it.auto|join(' ') }}"
+      data-name="{{ it.shown|lower }}" data-search="{{ (it.key ~ ' ' ~ it.shown)|lower }}"{% if it.key == selected %} aria-current="true"{% endif %}>
+      <span class="ds-tbox" title="{{ it.kind_word }}">{{ it.kind_icon }}</span>
+      <span class="ds-item-text"><span class="ds-item-name">{{ it.shown }}</span>
+        {%- if it.label or it.tags %}<span class="ds-item-sub">{% if it.label %}<span class="ds-key">{{ it.key }}</span>{% endif %}
+        {%- for t in it.tags %}<span class="ds-tag is-mini">{{ t }}</span>{% endfor %}</span>{% endif %}</span>
+      <span class="ds-flags">
+        {%- if it.hidden %}<span class="ds-flag" title="{{ hidden_title }}">{{ icon("hidden", 13) }}</span>{% endif %}
+        {%- if "nodesc" in it.auto %}<span class="ds-flag" title="No description">{{ icon("nodesc", 13) }}</span>{% endif %}
+        {%- if "empty" in it.auto %}<span class="ds-flag is-warn" title="Empty values">{{ icon("empty", 13) }}</span>{% endif %}
+        {%- if it.used %}<span class="ds-used" title="Read by {{ it.used|length }} dashboard{{ 's' if it.used|length != 1 }}">{{ icon("dashboards", 12) }}{{ it.used|length }}</span>{% endif -%}
+      </span></a></li>
+    {%- endfor %}
+  </ul>
+</aside>
+<div class="ds-insp" id="ds-insp">
+  <section class="ds-card" data-key=""{% if selected %} hidden{% endif %}>
+    <header class="ds-card-head">
+      <span class="ds-tbox is-big ds-tbox-set">{{ dataset.icon }}</span>
+      <div class="ds-card-title"><h2>{{ dataset.name }}</h2>
+        {%- if dataset.description %}<p class="ds-lead">{{ dataset.description }}</p>{% endif %}</div>
+    </header>
+    <div class="ds-facts">
+      {%- for f in dataset.facts %}
+      <div class="ds-fact" title="{{ f.title }}">{{ icon(f.icon, 15) }}<b>{{ f.value }}</b><span>{{ f.sub }}</span></div>
+      {%- endfor %}
+    </div>
+    <div class="ds-row"><span class="ds-gut" title="Source">{{ icon(dataset.source_icon) }}</span>
+      <div class="ds-row-body">{{ dataset.source }}</div></div>
+    <div class="ds-row"><span class="ds-gut" title="Dashboards">{{ icon("dashboards") }}</span>
+      <div class="ds-row-body ds-links">
+        {%- for href, label in dataset.dashboards %}<a href="{{ href }}">{{ label }}</a>
+        {%- else %}<span class="muted">Not used yet</span>{% endfor %}</div></div>
+    {%- if checks %}
+    <div class="ds-row"><span class="ds-gut" title="To check">{{ icon("checks") }}</span>
+      <div class="ds-row-body ds-checks">
+        {%- for c in checks %}
+        <button type="button" class="ds-check" data-auto="{{ c.auto }}" title="Show them">
+          <span class="ds-check-ic{% if c.auto == 'empty' %} is-warn{% endif %}">{{ icon(c.icon, 15) }}</span>
+          <span>{{ c.text }}</span>{{ icon("chev", 14) }}</button>
+        {%- endfor %}</div></div>
+    {%- endif %}
+  </section>
+  {%- for it in items %}
+  <section class="ds-card" data-key="{{ it.key }}"{% if it.key != selected %} hidden{% endif %}>
+    <header class="ds-card-head">
+      <span class="ds-tbox is-big" title="{{ it.kind_word }}">{{ it.kind_icon }}</span>
+      <div class="ds-card-title"><h2>{{ it.shown }}</h2>
+        <div class="ds-tags">
+          <button type="button" class="ds-chip ds-copy" data-copy="{{ it.key }}" title="Copy the key"
+            aria-label="Copy the key {{ it.key }}"><span class="ds-key">{{ it.key }}</span>{{ icon("copy", 12) }}</button>
+          {%- if it.dictionary %}<a class="ds-chip" href="{{ it.dictionary[0] }}" title="Dictionary: {{ it.dictionary[1] }}">{{ it.kind_icon }}{{ it.dictionary[1] }}</a>
+          {%- else %}<span class="ds-chip">{{ it.kind_icon }}{{ it.kind_word }}</span>{% endif %}
+          {%- for t in it.tags %}<span class="ds-tag">{{ t }}</span>{% endfor %}
+          {%- if it.hidden %}<span class="ds-tag" title="{{ hidden_title }}">{{ icon("hidden", 11) }}hidden</span>{% endif %}
+          {%- for a in it.auto %}<span class="ds-tag is-auto" title="{{ auto_tags[a][2] }}">{{ icon(auto_tags[a][0], 11) }}{{ auto_tags[a][1] }}</span>{% endfor %}
+        </div></div>
+      <div class="ds-nav"><span class="ds-pos"></span>
+        <button type="button" class="ds-btn ds-prev" title="The column before (↑)" aria-label="The column before">{{ icon("prev") }}</button>
+        <button type="button" class="ds-btn ds-next" title="The next column (↓)" aria-label="The next column">{{ icon("next") }}</button>
+        {%- if editable %}
+        <button type="button" class="ds-btn ds-edit" title="Edit (E)" aria-label="Edit {{ it.shown }}">{{ icon("edit") }}</button>
+        {%- endif %}</div>
+    </header>
+    {%- if it.description %}<p class="ds-lead">{{ it.description }}</p>{% endif %}
+    <div class="ds-row"><span class="ds-gut" title="Formula">{{ icon("formula") }}</span>
+      <code class="ds-row-body ds-formula">{{ it.formula }}</code></div>
+    <div class="ds-row"><span class="ds-gut" title="Values">{{ icon("values") }}</span>
+      <div class="ds-row-body">
+        {%- set v = it.values %}
+        {%- if v.bars %}
+        <div class="ds-bars">
+          {%- for b in v.bars %}
+          <span class="ds-bar-label" title="{{ b.value }}">{{ b.value }}</span><span class="ds-bar"><span style="width:{{ b.width }}%"></span></span>
+          <span class="ds-bar-n">{{ "{:,}".format(b.count) }}</span><span class="ds-bar-share">{{ b.share }}</span>
+          {%- endfor %}
+        </div>
+        {%- if v.more %}<div class="ds-more">+ {{ "{:,}".format(v.more) }} more</div>{% endif %}
+        {%- endif %}
+        {%- if v.min is not none %}
+        <div class="ds-range"><span>{{ v.min }}</span><span class="ds-range-line"></span><span>{{ v.max }}</span></div>
+        {%- endif %}
+        {%- if v.examples %}
+        <span class="col-examples">{% for e in v.examples %}<span class="col-example" style="--n:{{ e|length }}" title="{{ e }}" data-value="{{ e }}">{{ e }}</span>{% endfor %}</span>
+        {%- endif %}
+        <div class="ds-stats">
+          {%- if v.distinct is not none %}<span><b>{{ "{:,}".format(v.distinct) }}</b> values</span>{% endif %}
+          {%- if v.empty is not none %}<span{% if v.empty %} class="is-warn"{% endif %}><b>{{ "{:,}".format(v.empty) }}</b> empty</span>{% endif %}
+          <span>{{ "{:,}".format(v.rows) }} rows</span></div>
+      </div></div>
+    <div class="ds-row"><span class="ds-gut" title="Dashboards">{{ icon("dashboards") }}</span>
+      <div class="ds-row-body ds-links">
+        {%- for href, label in it.used %}<a href="{{ href }}">{{ label }}</a>
+        {%- else %}<span class="muted">No dashboard reads it</span>{% endfor %}</div></div>
+  </section>
+  {%- endfor %}
+  <div class="ds-keys" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd>column</span>
+    {%- if editable %}<span><kbd>E</kbd>edit</span>{% endif %}<span><kbd>/</kbd>search</span></div>
+</div>
+</div>
+<script type="application/json" id="ds-icons">{{ icons_json }}</script>

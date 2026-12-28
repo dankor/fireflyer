@@ -510,7 +510,9 @@ def dataset_query(clip: Clip) -> None:
     page.wait_for_load_state("networkidle")
     clip._dot()
     clip.hold(2.0)                                       # typed columns: a number, a yes/no
-    clip.click("#ds-modes button[data-mode=edit]", settle=2.6)      # its SQL, under the columns
+    clip.click(".ds-item[data-key=bytes]", settle=1.6)              # a number, its range
+    clip.click("#ds-modes button[data-mode=edit]", settle=0.4)
+    clip.click(".ds-item-set", settle=2.4)                          # its SQL, in the dataset's entry
     clip.click("button[aria-label=Refresh]", settle=1.4)
     clip.click("#ds-history summary", settle=2.6)                   # the next version, from the query
 
@@ -670,15 +672,16 @@ def dictionary_lookup(clip: Clip) -> None:
     clip.hold(2.4)                                       # the ids
     clip.goto("/datasets/_admin/orders")
     clip.hold(0.8)
-    clip.click("#ds-modes button[data-mode=edit]", settle=0.8)
-    field = "input[aria-label='channel formula']"
+    clip.click(".ds-item[data-key=channel]", settle=0.6)
+    clip.click("#ds-modes button[data-mode=edit]", settle=0.6)
+    field = ".ds-card [data-field=formula]"
     clip.click(field, settle=0.2)
     page.keyboard.press("ControlOrMeta+A")
     clip.type("lookup(channel, channels)", per_key=0.05)
-    clip.hold(0.6)
+    clip.hold(1.4)                                       # checked: a dictionary, its values
     clip.click("#ds-save", settle=0.2)
     _built(clip)
-    clip.move("tr:has-text('channel') a.type-icon")     # the book: a link to the dictionary
+    clip.move(".ds-card:not([hidden]) a.ds-chip")       # the book: a link to the dictionary
     clip.hold(1.6)
     clip.goto(dashboard)
     clip.hold(3.4)                                       # the names, and Unknown
@@ -703,24 +706,167 @@ def filter_level(clip: Clip) -> None:
     _look(clip, badge, 3.0)
 
 
+def _orders(clip: Clip, mapping: str | None = None) -> None:
+    """The dictionary scenes' data (`_channels`), `orders` mapped by `mapping`
+    when given — the next version, built."""
+    _channels(clip)
+    if mapping is not None:
+        clip.page.request.post(f"{clip.base}/datasets/_admin/orders/mapping", form={"mapping": mapping})
+        time.sleep(1.5)                                  # the build runs in the background
+
+
+def dataset_upload(clip: Clip) -> None:
+    """docs/use-cases.md → "Upload a dataset": `orders` from the New dataset
+    dialog, built; its columns, then the values of `status` and `segment`."""
+    page = clip.page
+    _channels(clip, seed=False)
+    clip.goto("/datasets/_admin")
+    clip.hold(1.0)
+    _dialog(clip, "th.actions button[title='New dataset']")
+    _fast(clip, "orders", 3)
+    clip.click("#upload-dialog textarea[name=description]", settle=0.1)
+    _fast(clip, "One row per order, the last 70 days")
+    clip.move("#upload-dialog input[name=file]")
+    page.set_input_files("#upload-dialog input[name=file]", files=[{
+        "name": "orders.csv", "mimeType": "text/csv", "buffer": _orders_csv(),
+    }])
+    clip.hold(0.8)
+    clip.click("#upload-dialog button.ok", settle=1.0)
+    page.reload()
+    _built(clip)
+    clip.hold(2.0)                                       # its rows, columns, size, checks
+    clip.click(".ds-item[data-key=status]", settle=2.2)  # the values, as bars
+    clip.click(".ds-item[data-key=segment]", settle=2.2)  # some rows have no value
+
+
+def _raw_orders() -> str:
+    """The orders' mapping with `gift` and `tags` still text."""
+    return ((SEEDS / "orders.mapping.yaml").read_text()
+            .replace("to_bool(gift)", "gift").replace("to_list(tags, ;)", "tags"))
+
+
+def dataset_edit(clip: Clip) -> None:
+    """docs/use-cases.md → "Edit columns with UI": `tags` read as a list and
+    `gift` as yes / no with Read as, `lat` hidden; saved, built."""
+    _orders(clip, _raw_orders())
+    clip.goto("/datasets/_admin/orders?column=tags")
+    clip.hold(1.4)                                       # text: "new;vip"
+    clip.click("#ds-modes button[data-mode=edit]", settle=0.6)
+    clip.click(".ds-card .ds-read-as", settle=0.6)
+    clip.click(".ds-card .ds-menu .ds-mi:has-text('list')", settle=1.6)   # to_list(tags, ;), checked
+    clip.click(".ds-item[data-name=gift]", settle=0.4)
+    clip.click(".ds-card .ds-read-as", settle=0.5)
+    clip.click(".ds-card .ds-menu .ds-mi:has-text('yes / no')", settle=1.6)
+    clip.click(".ds-item[data-name=lat]", settle=0.4)
+    clip.click(".ds-card [data-field=tags]", settle=0.6)
+    clip.click(".ds-tag-box .ds-mi:has-text('hidden')", settle=1.0)       # a service column
+    clip.click("#ds-save", settle=0.2)
+    _built(clip)                                         # 1.2
+    clip.click(".ds-item[data-key=tags]", settle=2.4)    # a list: its items
+
+
+def dataset_code(clip: Clip) -> None:
+    """docs/use-cases.md → "Edit columns with code": a computed column
+    `amount_cents` typed as YAML; saved, built, and its values."""
+    page = clip.page
+    _orders(clip)
+    clip.goto("/datasets/_admin/orders")
+    clip.hold(0.8)
+    clip.click("#ds-modes button[data-mode=code]", settle=0.8)
+    clip.click("#ds-columns .cm-content", settle=0.2)
+    page.keyboard.press("ControlOrMeta+End")            # the empty last line
+    clip.type("  amount_cents:", per_key=0.05)
+    page.keyboard.press("Enter")                         # Enter keeps the key's indent
+    clip.type("  formula: to_number(amount) * 100", per_key=0.04)
+    clip.hold(1.2)
+    clip.click("#ds-save", settle=0.2)
+    _built(clip)
+    clip.click(".ds-item[data-key=amount_cents]", settle=2.6)
+
+
+def dataset_compare(clip: Clip) -> None:
+    """docs/use-cases.md → "Compare dataset versions": compare mode on the last
+    change, a step older, then the version chip's history."""
+    mapping = (SEEDS / "orders.mapping.yaml").read_text().replace(
+        "  channel: channel", "  channel:\n    formula: channel\n    name: Sales channel")
+    _orders(clip, mapping)
+    clip.goto("/datasets/_admin/orders")
+    clip.hold(0.8)
+    clip.click("#ds-modes button[data-mode=compare]", settle=2.4)          # 1.1 → 1.2
+    clip.click("button[aria-label='One revision older (both sides)']", settle=2.4)
+    clip.click("#ds-history summary", settle=2.6)
+
+
+def dataset_permissions(clip: Clip) -> None:
+    """docs/use-cases.md → "Set dataset permissions": a new role `consumers`
+    that reads only the consumer orders; how many rows it sees, saved."""
+    _orders(clip)
+    clip.page.request.post(f"{clip.base}/access/consumers/delete")
+    clip.goto("/datasets/_admin/orders")
+    clip.hold(0.8)
+    clip.click("#ds-modes button[data-mode=access]", settle=1.0)
+    clip.click(".ds-access-add > summary", settle=0.5)
+    clip.click(".ds-access-new input", settle=0.2)
+    clip.type("consumers", per_key=0.06)
+    clip.press("Enter", settle=1.0)                      # a new role, reading all of it
+    clip.tap(".ds-access-row[data-role=consumers] .ds-full-chip", settle=0.8)
+    draft = ".ds-access-row[data-role=consumers] .ds-draft"
+    item = clip.page.locator(f"{draft} .ff-colpick-item[data-column=segment]").first
+    item.evaluate("e => e.scrollIntoView({block: 'nearest'})")
+    clip.tap(f"{draft} .ff-colpick-item[data-column=segment]", settle=1.0)
+    clip.tap(f"{draft} label.ff-filter-choice:has(input[value='consumer'])", settle=0.4)
+    clip.tap(f"{draft} .ds-filter-ok", settle=1.6)       # the rows it sees
+    clip.click("#ds-save", settle=2.0)
+
+
+def column_tags(clip: Clip) -> None:
+    """docs/use-cases.md → "Find a column": the search; the filter menu's
+    dataset order and numbers; in edit mode, the tag `money` on `unit_price`
+    and, ⌥↓ later, on `amount`; then the list filtered to it."""
+    _orders(clip)
+    clip.goto("/datasets/_admin/orders")
+    clip.hold(1.2)
+    clip.click("#ds-q", settle=0.2)
+    clip.type("price", per_key=0.12)
+    clip.hold(1.4)                                       # by key or by name
+    clip.press("Escape", settle=0.4)
+    clip.click("#ds-filter", settle=1.4)                 # the order, the tags, the types
+    clip.click(".ds-menu .ds-mi[data-pick='sort:order']", settle=0.6)
+    clip.click(".ds-menu .ds-mi[data-pick='kind:number']", settle=0.8)
+    clip.press("Escape", settle=1.0)                     # the numbers, in the dataset's order
+    clip.click(".ds-item[data-key=unit_price]", settle=0.8)
+    clip.press("e", settle=0.6)                          # edit mode, the same column
+    clip.click(".ds-card [data-field=tags]", settle=0.3)
+    clip.type("money", per_key=0.07)
+    clip.press("Enter", settle=0.4)
+    clip.press("Alt+ArrowDown", settle=0.8)              # amount, the cursor in Tags
+    clip.type("mo", per_key=0.1)
+    clip.hold(0.8)                                       # money, from the column before
+    clip.tap(".ds-tag-box .ds-mi:has-text('money')", settle=0.6)
+    clip.click("#ds-save", settle=0.2)
+    _built(clip)                                         # no build: tags only; the filter starts again
+    clip.click("#ds-filter", settle=0.6)
+    clip.click(".ds-menu .ds-mi[data-pick='tag:money']", settle=0.4)
+    clip.press("Escape", settle=2.4)
+
+
 def column_names(clip: Clip) -> None:
     """docs/use-cases.md → "Name and describe a column": in edit mode, a name
     for `channel` beside its key and a description under its row; saved with no build; then
     the dashboard's table shows the name, and the description on hover."""
     page = clip.page
     _channels(clip)
-    clip.goto("/datasets/_admin/orders")
+    clip.goto("/datasets/_admin/orders?column=channel")
     clip.hold(0.8)
-    clip.click("#ds-modes button[data-mode=edit]", settle=0.8)
-    clip.click("input[aria-label='Name of channel']", settle=0.3)
+    clip.click("#ds-modes button[data-mode=edit]", settle=0.6)
+    clip.click(".ds-card [data-field=label]", settle=0.3)
     clip.type("Sales channel", per_key=0.05)
-    clip.click("textarea[aria-label='Description of channel']", settle=0.2)
+    clip.click(".ds-card [data-field=description]", settle=0.2)
     _fast(clip, "Where the customer placed the order: web, shop or phone.")
     clip.hold(0.6)
     clip.click("#ds-save", settle=0.2)
     _built(clip)                                         # the next version, at once
-    clip.move("tr:has-text('Sales channel')")
-    clip.hold(1.6)
+    clip.hold(1.6)                                       # the name in the list, the key under it
     clip.goto(f"/d/_admin/{quote(_DASHBOARD)}")
     page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
     clip.hold(1.0)
@@ -959,8 +1105,7 @@ def period(clip: Clip) -> None:
     _stays(clip)
     clip.goto("/datasets/_admin/stays")
     clip.hold(1.0)
-    clip.move("tr:has-text('Stay')")
-    clip.hold(2.4)                                       # the period, its parts hidden
+    clip.click(".ds-item[data-key=stay]", settle=2.4)  # the period, its parts hidden
     clip.goto(f"/d/_admin/{quote(_STAYS)}")
     page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
     clip.hold(1.6)
@@ -1006,7 +1151,9 @@ SCENES = {
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
     "filter-level": filter_level, "group-level": group_level, "heat": heat, "tree": tree, "filter-tree": filter_tree,
     "same-name": same_name, "switch": switch, "column-names": column_names, "period": period,
-    "filter-value": filter_value,
+    "filter-value": filter_value, "dataset-upload": dataset_upload, "dataset-edit": dataset_edit,
+    "dataset-code": dataset_code, "dataset-compare": dataset_compare, "dataset-permissions": dataset_permissions,
+    "column-tags": column_tags,
 }
 
 

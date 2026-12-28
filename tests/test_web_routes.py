@@ -680,7 +680,7 @@ def test_a_mapping_that_does_not_fit_is_refused_at_once(client, versioned):
     r = client.post("/datasets/local/sales/mapping", data={"mapping": "columns:\n  x: nope\n"})
     assert r.status_code == 400 and "no column 'nope'" in r.json()["error"]
     r = client.post("/datasets/local/sales/mapping/check", data={"mapping": "columns:\n  id: to_number(id)\n"})
-    assert r.json()["rules"] == [{"name": "id", "formula": "to_number(id)", "service": False, "label": "",
+    assert r.json()["rules"] == [{"name": "id", "formula": "to_number(id)", "service": False, "label": "", "tags": [],
                                   "description": ""}]
 
 
@@ -708,7 +708,7 @@ def test_the_uploads_to_keep_are_the_mappings_history(client, versioned):
     client.post("/datasets/local/sales/replace", files={"file": ("x.csv", b"id,status,amount\n3,paid,1\n")})
     page = client.get("/datasets/local/sales").text
     data = json.loads(re.search(r'<script type="application/json" id="ds-data">(.*?)</script>', page, re.S).group(1))
-    assert data["history"] == 5 and "historyIcon" in data
+    assert data["history"] == 5
     mapping = datasets.mapping("sales")
     assert mapping.startswith("history: 5\n")
     fewer = mapping.replace("history: 5\n", "")
@@ -725,11 +725,13 @@ def test_the_dataset_page_has_the_column_modes_and_history(client, versioned):
     assert '<summary title="Versions">v1.0</summary>' in page
     assert '"fireflyer/yaml-look"' in page and "dataset-columns.js" in page
     data = json.loads(re.search(r'<script type="application/json" id="ds-data">(.*?)</script>', page, re.S).group(1))
-    assert data["rules"][0] == {"name": "id", "formula": "id", "service": False, "label": "", "description": ""}
-    assert data["kinds"]["id"][1] == "text"                 # from the built data
+    assert data["rules"][0] == {"name": "id", "formula": "id", "service": False, "label": "", "description": "",
+                                "tags": []}
+    assert data["columnKinds"]["id"] == ["text", "text"]    # from the built data
     assert data["examples"]["status"] == ["paid", "open"]
-    assert ('<span class="col-example" style="--n:4" title="paid" data-value="paid">paid</span>'
-            in page)
+    # No status there twice: its first values, then the counts made at build.
+    assert ('<span class="col-example" style="--n:4" title="paid" data-value="paid">paid</span>' in page
+            and "<b>0</b> empty" in page)
 
 
 def test_a_version_can_be_fetched_for_restoring(client, versioned):
@@ -746,7 +748,9 @@ def test_the_dataset_page_says_which_dashboards_use_each_column(client, versione
     page = client.get("/datasets/local/sales").text
     data = json.loads(re.search(r'<script type="application/json" id="ds-data">(.*?)</script>', page, re.S).group(1))
     assert data["usedIn"] == {"status": [[f"/d/local/{dash_id}", "S"]]}
-    assert "<th>Dashboards</th>" in page and f'href="/d/local/{dash_id}"' in page
+    card = re.search(r'<section class="ds-card" data-key="status".*?</section>', page, re.S).group(0)
+    assert f'<a href="/d/local/{dash_id}">S</a>' in card
+    assert 'title="Read by 1 dashboard"' in page            # its mark in the list
 
 
 # --- the chart modal's preview ---------------------------------------------------------

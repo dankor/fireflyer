@@ -28,6 +28,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import yaml
+from markupsafe import Markup
 
 from fireflyer import column_map
 from fireflyer import connections as connections_mod
@@ -37,9 +38,10 @@ from fireflyer import groups
 from fireflyer import when
 from fireflyer.dashboard import Dashboard, DashboardError
 from fireflyer.datasets import Dataset, Version
-from fireflyer.params import COLUMN_TYPES, DICT_KIND, column_type, type_icon_svg
+from fireflyer.params import DICT_KIND, type_icon_svg
 from fireflyer.web import assets
 from fireflyer.web import auth
+from fireflyer.web import dataset_view
 
 # Portal mode runs on Postgres and nothing else; sqlite is local mode's (a
 # roles file) and the tests'.
@@ -1574,16 +1576,6 @@ def render_gallery(
 
 
 
-def _type_icon(dtype: str) -> str:
-    """A small badge glyph for a Parquet column type — the same classification
-    the filter fields show (`params.column_type`)."""
-    kind = column_type(dtype)
-    _, name = COLUMN_TYPES[kind]
-    if kind == "other":
-        name = dtype
-    return f'<span class="type-icon" title="{escape(name)}">{type_icon_svg(kind)}</span>'
-
-
 def _upload_dialog(action: str, heading: str, ok_label: str, dialog_id: str, name_field: bool) -> str:
     # Name and description belong to a new dataset; a new version of one only
     # brings a file (its description is edited from the dataset's title).
@@ -2312,6 +2304,9 @@ def render_dataset_detail(
     sources: list[str] | None = None,
     facts: list[tuple[str, str]] | None = None,
     distinct: dict[str, int] | None = None,
+    profile: dict[str, dict] | None = None,
+    selected: str = "",
+    tags: dict[str, int] | None = None,
 ) -> str:
     """Group `group`'s dataset `ds`. `used_by`: (href, label) of the dashboards
     in its own group that read it — while there are any it can't be removed;
@@ -2322,10 +2317,12 @@ def render_dataset_detail(
     change, no service column, version history or permissions. `sources`:
     the connections its query may read from — for one who may change it; None
     shows a query dataset's SQL read-only. `distinct`: column -> its number
-    of distinct values (`DatasetStore.distinct`), shown after the examples."""
+    of distinct values (`DatasetStore.distinct`); `profile`: column -> what
+    its values are like (`DatasetStore.profile`). `selected`: the column whose
+    inspector shows (`?column=`). `tags`: the group's tags, for the tag field."""
     if readonly:
         return _dataset_read_only(ds, title, user_menu, group_label, mapping, versions or [], distinct or {},
-                                  examples or {}, used_in or {}, group)
+                                  examples or {}, used_in or {}, group, selected)
     url = groups.dataset_url(group, ds.name)
     # The trash button: when the dataset is in use in its group it shows a count
     # badge and opens the list of dashboards (open in a new tab) instead of
@@ -2400,6 +2397,7 @@ def render_dataset_detail(
     )
     topbar_right = (
         '<span class="ff-savebar" role="group" aria-label="Unsaved changes">'
+        '<button class="ds-errors" id="ds-errors" type="button" hidden></button>'
         '<button class="ff-discard" id="ds-discard" type="button" title="Discard unsaved changes"'
         f' aria-label="Discard unsaved changes" hidden>{_icon("cross")}</button>'
         '<button class="ff-save" id="ds-save" type="button" title="Save (⌘/Ctrl+S)" aria-label="Save"'
@@ -2417,16 +2415,16 @@ def render_dataset_detail(
               if unreadable else _build_status(ds))
     body = f"""
   {status}
-  <section class="ds-columns" id="ds-columns" data-mode="view">{_columns_view(ds, mapping, versions, examples or {}, used_in or {}, group=group, distinct=distinct or {})}</section>
+  <section class="ds-columns" id="ds-columns" data-mode="view">{columns_page(ds, mapping, versions, examples or {}, used_in or {}, group=group, distinct=distinct or {}, profile=profile or {}, used_by=used_by + (elsewhere or []), selected=selected)}</section>
   <div class="ds-toast" id="ds-toast" role="status" hidden></div>
-  <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources, distinct)}</script>"""
+  <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources, distinct, tags, profile)}</script>"""
     replace = _upload_dialog(f"{url}/replace", "Upload a new version", "Upload", "replace-dialog", False)
     page_head = (
-        assets.stylesheets("code.css", "filters.css")
+        assets.stylesheets("code.css", "filters.css", "dataset-view.css")
         # htmx for the permissions' filter rows: their date-range picker is htmx.
         + '<script src="/static/vendor/htmx@1.9.12.min.js"></script>\n'
         + assets.script("filter-builder.js")
-        + assets.import_map("yaml-look.js", "diff-view.js", "sql-editor.js")
+        + assets.import_map("yaml-look.js", "diff-view.js", "sql-editor.js", "dataset-view.js")
         + assets.module("dataset-columns.js")
     )
     return _shell(
@@ -2439,9 +2437,10 @@ def render_dataset_detail(
 
 def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str, mapping: str,
                        versions: list[Version], distinct: dict[str, int], examples: dict[str, list[str]],
-                       used_in: dict[str, list[tuple[str, str]]], group: str) -> str:
+                       used_in: dict[str, list[tuple[str, str]]], group: str, selected: str = "") -> str:
     """Someone else's dataset: back, its name and description, and its columns
-    — no service column — with the examples the viewer's role lets them see."""
+    — no service column — with the examples the viewer's role lets them see
+    (no profile: its counts are of rows the role may not see)."""
     head = (
         f'<span class="thead"><span class="tname">{escape(ds.name)}</span>'
         f'<span class="tsub"{"" if ds.description else " hidden"}>{escape(ds.description)}</span></span>'
@@ -2453,9 +2452,12 @@ def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str
         + "</div>"
     )
     seen = Dataset(**{**ds.__dict__, "service": []})
-    body = (f'<section class="ds-columns" id="ds-columns" data-mode="view">'
-            f"{_columns_view(seen, mapping, versions, examples, used_in, service=False, group=group, distinct=distinct)}</section>")
-    return _shell(title, user_menu, "datasets", body, topbar_left=topbar_left, picker=group_label, detail=True)
+    body = (f'<section class="ds-columns" id="ds-columns" data-mode="view" data-readonly="1">'
+            + columns_page(seen, mapping, versions, examples, used_in, service=False, group=group,
+                           distinct=distinct, selected=selected, editable=False) + "</section>")
+    head = assets.stylesheets("dataset-view.css") + assets.module("dataset-view.js")
+    return _shell(title, user_menu, "datasets", body, topbar_left=topbar_left, picker=group_label, detail=True,
+                  head=head)
 
 
 # --- a dataset's columns: view / edit / code / compare -----------------------------
@@ -2499,34 +2501,6 @@ def _mapping_error(mapping: str, versions: list[Version]) -> str:
     return ""
 
 
-SERVICE_TITLE = "Service column — in the dataset, never in dashboards"
-
-
-def _service_mark() -> str:
-    return (f'<span class="col-service" title="{SERVICE_TITLE}" aria-label="{SERVICE_TITLE}">'
-            f'{_icon("service")}</span>')
-
-
-def _kinds(ds: Dataset, group: str = groups.LOCAL_GROUP) -> dict[str, tuple[str, str]]:
-    """Column name -> (icon, kind) from the built data: a column's type is what
-    its formula gave (text, a number from to_number(), a date from str2dt(),
-    yes / no from to_bool(), a list from to_list()). A column of a
-    dictionary's ids (`lookup()`) is a dictionary's: its icon links to it."""
-    out = {}
-    for c in ds.columns + ds.service:
-        kind = column_type(c.dtype)
-        out[c.name] = (_type_icon(c.dtype), COLUMN_TYPES[kind][1] if kind in COLUMN_TYPES else c.dtype)
-    for column, ref in ds.lookups.items():
-        where, name = groups.split(ref, group)
-        href = groups.dataset_url(where, name)
-        out[column] = (
-            f'<a class="type-icon" href="{escape(href, quote=True)}" title="Dictionary: {escape(ref)}">'
-            f'{type_icon_svg(DICT_KIND)}</a>',
-            COLUMN_TYPES[DICT_KIND][1],
-        )
-    return out
-
-
 def _type_mark(ds: Dataset, button: bool = False) -> str:
     """Before a dataset's name: its type's icon — a table for a regular one,
     the book for a dictionary. On the dataset's page it's a `button`, as big
@@ -2542,54 +2516,56 @@ def _type_mark(ds: Dataset, button: bool = False) -> str:
     return f'<span class="ds-type-mark{kind}" title="{title}">{icon}</span>'
 
 
-def _columns_view(ds: Dataset, mapping: str, versions: list[Version], examples: dict[str, list[str]],
-                  used_in: dict[str, list[tuple[str, str]]], service: bool = True,
-                  group: str = groups.LOCAL_GROUP, distinct: dict[str, int] | None = None) -> str:
-    """`used_in`: column -> (href, label) of the dashboards reading it.
-    `service`: whether service columns are shown (to its group, not others)."""
-    kinds = _kinds(ds, group)
-    rows = "".join(
-        f'<tr{" class=\"col-main\"" if r.description else ""}>'
-        f"<td>{kinds.get(r.name, ('', ''))[0]}<span class=\"col-name\">{escape(r.name)}</span>"
-        + (_service_mark() if r.service else "") + "</td>"
-        + f'<td class="col-about">{escape(r.label)}</td>'
-        + f'<td class="muted mono">{escape(r.formula)}</td>'
-        f'<td class="ex">{_examples(examples.get(r.name, []), (distinct or {}).get(r.name))}</td>'
-        f"<td>{_ref_links(used_in.get(r.name, []))}</td></tr>"
-        + _description_row(r.description)
-        for r in _mapping_rules(ds, mapping, versions) if service or not r.service
-    )
-    return (
-        # The type is the icon before the name — what the column's formula gave,
-        # read from the built data. "Dashboards": the ones whose charts read it.
-        '<table class="ds-cols"><thead><tr><th>Column</th><th>Name</th><th>Formula</th><th>Examples</th>'
-        '<th>Dashboards</th></tr></thead>'
-        f"<tbody>{rows}</tbody></table>"
-    )
+def columns_page(ds: Dataset, mapping: str, versions: list[Version], examples: dict[str, list[str]],
+                 used_in: dict[str, list[tuple[str, str]]], service: bool = True,
+                 group: str = groups.LOCAL_GROUP, distinct: dict[str, int] | None = None,
+                 profile: dict[str, dict] | None = None, used_by: list[tuple[str, str]] | None = None,
+                 selected: str = "", editable: bool = True) -> str:
+    """The columns in view mode: the list and an inspector each, the dataset's
+    own first (`dataset_view`). `used_in`: column -> (href, label) of the
+    dashboards reading it; `used_by`: those reading the dataset. `service`:
+    whether service columns are shown (to its group, not others)."""
+    kinds = dataset_view.column_kinds(ds.columns + ds.service, ds.lookups, ds.paths)
+    dictionaries = {column: (groups.dataset_url(*groups.split(ref, group)), ref) for column, ref in ds.lookups.items()}
+    found = dataset_view.items(_mapping_rules(ds, mapping, versions), kinds, used_in, profile or {},
+                               examples, distinct or {}, ds.rows, service, dictionaries)
+    return dataset_view.render(found, dataset=_dataset_entry(ds, mapping, versions, used_by or []),
+                               selected=selected, base=groups.dataset_url(group, ds.name), editable=editable)
 
 
-def _description_row(desc: str) -> str:
-    """A column's description: a line of its own under the column's row, so
-    the row stays one line (cut to the width, the whole text in its tooltip)."""
-    if not desc:
-        return ""
-    return (f'<tr class="col-desc-row"><td colspan="5">'
-            f'<div class="col-desc" title="{escape(desc, quote=True)}">{escape(desc)}</div></td></tr>')
-
-
-def _examples(values: list[str], distinct: int | None = None) -> str:
-    """A column's first distinct values as it was uploaded, each in a label,
-    then how many distinct values it has (`distinct`; none for a version
-    built before the count)."""
-    labels = '<span class="col-examples">' + "".join(
-        f'<span class="col-example" style="--n:{len(v)}" title="{escape(v, quote=True)}"'
-        f' data-value="{escape(v, quote=True)}">{escape(v)}</span>'
-        for v in values
-    ) + "</span>"
-    if distinct is None:
-        return labels
-    return (f'<span class="col-ex">{labels}'
-            f'<span class="col-distinct" title="Distinct values">{distinct:,}</span></span>')
+def _dataset_entry(ds: Dataset, mapping: str, versions: list[Version], used_by: list[tuple[str, str]]) -> dict:
+    """What the dataset's own entry shows: its facts, where its data comes from
+    and the dashboards reading it."""
+    in_use = next((v for v in versions if v.label == ds.version), versions[0] if versions else None)
+    made = Markup(_stamp(datetime.fromtimestamp(in_use.created_at, timezone.utc).isoformat())) if in_use else ""
+    query = column_map.source(mapping)
+    if query:
+        source = Markup(f'<span class="ds-key">{escape(query["connection"])}</span> · a query')
+    elif in_use:
+        source = Markup(f"{_size(in_use.size, 'Uploaded file')} · " + (f"{escape(in_use.author)} · " if in_use.author else "")) + made
+    else:
+        source = Markup("")
+    dictionary = ds.kind == column_map.DICTIONARY
+    if ds.building:
+        state = Markup('<span class="ds-flag" title="Building"><span class="ds-spin"></span></span>')
+    elif ds.error:
+        state = Markup(f'<span class="ds-flag is-error" title="{escape(ds.error, quote=True)}">'
+                       f'{dataset_view.icon("error", 14)}</span>')
+    else:
+        state = Markup(f'<span class="ds-flag is-ok" title="Built">{dataset_view.icon("check", 14)}</span>')
+    return {
+        "name": ds.name, "description": ds.description, "state": state,
+        "icon": Markup(type_icon_svg(DICT_KIND) if dictionary else dataset_view.icon("table")),
+        "facts": [
+            {"icon": "rows", "value": f"{ds.rows:,}", "sub": "rows", "title": "Rows"},
+            {"icon": "columns", "value": f"{len(ds.columns) + len(ds.service):,}", "sub": "columns", "title": "Columns"},
+            {"icon": "size", "value": human_size(ds.size), "sub": "kept",
+             "title": f"Kept: every upload and the built data, {ds.size:,} bytes"},
+            {"icon": "version", "value": ds.version or "—", "sub": made, "title": "The version in use"},
+        ],
+        "source_icon": "database" if query else "file", "source": source,
+        "dashboards": used_by,
+    }
 
 
 def _history_menu(ds: Dataset, versions: list[Version], authors: bool = True,
@@ -2657,7 +2633,8 @@ def _build_status(ds: Dataset) -> str:
 
 def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dict[str, list[str]],
                used_in: dict[str, list[tuple[str, str]]], group: str = groups.LOCAL_GROUP,
-               ref: str = "", sources: list[str] | None = None, distinct: dict[str, int] | None = None) -> str:
+               ref: str = "", sources: list[str] | None = None, distinct: dict[str, int] | None = None,
+               tags: dict[str, int] | None = None, profile: dict[str, dict] | None = None) -> str:
     """What dataset-columns.js works from. `</` is escaped so no value can end
     the <script> it sits in."""
     rules = _mapping_rules(ds, mapping, versions)
@@ -2670,13 +2647,18 @@ def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dic
         "group": group,
         "mapping": mapping,
         "rules": [{"name": r.name, "formula": r.formula, "service": r.service, "label": r.label,
-                   "description": r.description} for r in rules],
+                   "description": r.description, "tags": list(r.tags)} for r in rules],
+        # Tag -> how many columns of the group's datasets have it: the tag field's offers.
+        "tags": tags or {},
+        "tagLimit": column_map.TAG_LIMIT,
+        # Each built column's type, and those with empty values: edit mode's list shows them.
+        "columnKinds": dataset_view.column_kinds(ds.columns + ds.service, ds.lookups, ds.paths),
+        "empties": sorted(c for c, p in (profile or {}).items() if p.get("empty")),
         # How long a column's name and description may be (`column_map`).
         "nameLimit": column_map.NAME_LIMIT,
         "descriptionLimit": column_map.DESCRIPTION_LIMIT,
         "serviceIcon": _icon("service"),
         "databaseIcon": _icon("database"),
-        "historyIcon": _icon("history"),
         "regularIcon": _icon("full"),
         "dictionaryIcon": type_icon_svg(DICT_KIND),
         # `type: dictionary`: its row limit (None: a regular dataset), and the
@@ -2691,9 +2673,6 @@ def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dic
         "examples": examples,
         "distinct": distinct or {},                 # column -> its distinct values, after the examples
         "usedIn": used_in,
-        # Column name -> [icon, kind] from the built data (a column not built
-        # yet — an unsaved edit — has none).
-        "kinds": _kinds(ds, group),
         "version": ds.version,
         "building": ds.building,
         "versions": [

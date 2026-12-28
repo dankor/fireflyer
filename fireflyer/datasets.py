@@ -511,6 +511,46 @@ class DatasetStore:
             return {c["name"]: c["distinct"] for c in version.get("columns", []) if "distinct" in c}
         return dict((version.get("distinct_seen") or {}).get(_filters_key(rows), {}))
 
+    def profile(self, name: str) -> dict[str, dict]:
+        """Column -> its profile (`_profile`), from when the version in use was
+        built; none for a version built before profiles."""
+        doc = self._require(name)
+        version = _find(doc, doc.get("current")) or {}
+        return {c["name"]: c["profile"] for c in version.get("columns", []) if "profile" in c}
+
+    def preview(self, name: str, mapping: str, column: str) -> dict:
+        """What `column` of an unsaved `mapping` gives over the upload's first
+        thousand rows — its dtype, how many values and empties, the most
+        frequent ones and a number's or a date's range — so the page can say
+        what a formula makes before it is saved. A MappingError says why it
+        doesn't build."""
+        latest = _latest(self._require(name))
+        rules = {r.name: r for r in column_map.parse(mapping, latest["sources"])}
+        rule = rules.get(column)
+        if rule is None:
+            raise column_map.MappingError(f"no column {column!r} in the mapping")
+        parts = [rules[p] for p in column_map.period_of(rule.formula) or ()]
+        raw = _read(self._store.get(_raw_key(name, latest["major"], latest["raw"])),
+                    self._require(name).get("delimiter", ","), latest["raw"], rows=1000)
+        out = column_map.apply(column_map.as_text(raw), parts + [rule]).select(column)
+        found = _profile(out).get(column, {})
+        return {"dtype": str(out.schema[column]), "rows": out.height, "distinct": _distinct(out)[column],
+                **found, "top": (found.get("top") or [])[:3]}
+
+    def tags(self) -> dict[str, int]:
+        """Tag -> how many columns have it, over every dataset here (the published
+        mappings) — what a tag field offers."""
+        out: dict[str, int] = {}
+        for name in self._catalog.names():
+            try:
+                found = column_map.rules(self.mapping(name))
+            except (DatasetError, column_map.MappingError):
+                continue
+            for r in found:
+                for tag in r.tags:
+                    out[tag] = out.get(tag, 0) + 1
+        return dict(sorted(out.items()))
+
     def _examples_seen(self, name: str, n: int, rows: list[dict]) -> dict[str, list[str]]:
         from fireflyer.scan import NoAccess, narrow
 
@@ -756,9 +796,10 @@ class DatasetStore:
         if mine is None or mine["status"] != "building":
             return None
         self._store.put(_data_key(name), buf.getvalue())
-        counts = _distinct(out)
+        counts, profile = _distinct(out), _profile(out)
         mine.update(status="ready", rows=out.height, columns=[
-            {"name": n, "dtype": str(t), **({"service": True} if n in service else {}), "distinct": counts[n]}
+            {"name": n, "dtype": str(t), **({"service": True} if n in service else {}), "distinct": counts[n],
+             **({"profile": profile[n]} if n in profile else {})}
             for n, t in out.schema.items()
         ])
         seen = _distinct_seen(out.drop(service), column_map.permissions(pending["mapping"]))
@@ -1073,6 +1114,48 @@ def _distinct(frame: pl.DataFrame) -> dict[str, int]:
             values = values.explode()
         out[column] = values.drop_nulls().n_unique()
     return out
+
+
+TOP_VALUES = 10
+
+
+def _profile(frame: pl.DataFrame) -> dict[str, dict]:
+    """Column -> what its values are like, counted at build for the dataset's
+    page: `empty` (rows with no value — an empty list too), `top` (the most
+    frequent values with their counts, when a value is there more than once)
+    and `min` / `max` (a number's or a date's). A period has none: its parts
+    have theirs. Values are text, as the page shows them."""
+    out = {}
+    for column, dtype in frame.schema.items():
+        if isinstance(dtype, pl.Struct):
+            continue
+        values = frame.get_column(column)
+        entry = {"empty": values.null_count()}
+        if isinstance(dtype, pl.List):
+            entry["empty"] = int((values.list.len().fill_null(0) == 0).sum())
+            values = values.explode()
+        present = values.drop_nulls()
+        if present.len() and (dtype.is_numeric() or dtype.is_temporal()):
+            entry["min"], entry["max"] = _shown(present.min()), _shown(present.max())
+        # Renamed: a column may be called anything, `n` too.
+        counts = (present.alias("value").value_counts(name="n")
+                  .sort(["n", "value"], descending=[True, False]).head(TOP_VALUES))
+        if counts.height and counts.get_column("n").max() > 1:
+            entry["top"] = [[_shown(v), int(n)] for v, n in counts.iter_rows()]
+        out[column] = entry
+    return out
+
+
+def _shown(value) -> str:
+    """A value as the page shows it: a date to the minute, a number as
+    written, yes / no as true / false."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M") + (" UTC" if value.tzinfo else "")
+    if isinstance(value, float):
+        return f"{value:.10g}"
+    return str(value)
 
 
 def _distinct_seen(frame: pl.DataFrame, permissions: dict[str, list[dict]]) -> dict[str, dict[str, int]]:

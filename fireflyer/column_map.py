@@ -134,6 +134,11 @@ _TO_NUMBER_ARG = re.compile(r"\bto_number\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)")
 _STR2DT_ARG = re.compile(r"\bstr2dt\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,")
 # How long a column's `name:` and `description:` may be.
 NAME_LIMIT, DESCRIPTION_LIMIT = 60, 500
+# A column's tags: labels a person gives it to find it by. `hidden` is the
+# one with a meaning: the column is a service column (`service: true`).
+TAG = re.compile(r"[a-z0-9][a-z0-9-]*")
+TAG_LIMIT = 30
+HIDDEN = "hidden"
 
 
 class MappingError(ValueError):
@@ -147,6 +152,7 @@ class Rule:
     service: bool = False             # in the dataset, never in what charts read
     label: str = ""                   # `name:` — what people see in place of the key
     description: str = ""             # `description:` — shown on hover
+    tags: tuple[str, ...] = ()        # `tags:` — labels to find it by (`hidden` is `service`)
 
 
 # --- reading and writing ------------------------------------------------------
@@ -288,6 +294,8 @@ def dump(rules: list[Rule], permissions: dict[str, list[dict]] | None = None,
             lines.append(f"    name: {_scalar(r.label)}")
         if r.description:
             lines += _text_lines("description", r.description)
+        if r.tags:
+            lines.append(f"    tags: [{', '.join(_scalar(t) for t in r.tags)}]")
         if r.service:
             lines.append("    service: true")
     if permissions:
@@ -490,7 +498,8 @@ def labels(text: str) -> dict[str, tuple[str, str]]:
 
 def only_labels_differ(before: str, after: str) -> bool:
     """Two mappings that build the same data: they differ in no more than
-    the columns' `name:` and `description:` — a text change, with no build."""
+    the columns' `name:`, `description:` and `tags:` — a text change, with
+    no build."""
     try:
         old, new = rules(before), rules(after)
     except MappingError:
@@ -559,12 +568,12 @@ def _rule(name: str, spec) -> Rule:
         spec = {"formula": spec}
     if not isinstance(spec, dict):
         raise MappingError(f"column {name!r}: expected a formula, or {{formula: …}}")
-    extra = set(spec) - {"formula", "service", "name", "description"}
+    extra = set(spec) - {"formula", "service", "name", "description", "tags"}
     if extra:
         hint = (" — a column's type comes from its formula now: to_number(), str2dt()"
                 if extra & {"type", "format"} else "")
         raise MappingError(f"column {name!r}: unknown key {sorted(extra)[0]!r} "
-                           f"(takes formula, name, description, service){hint}")
+                           f"(takes formula, name, description, tags, service){hint}")
     service = spec.get("service", False)
     if not isinstance(service, bool):
         raise MappingError(f"column {name!r}: `service` is true or false")
@@ -572,12 +581,31 @@ def _rule(name: str, spec) -> Rule:
     if "\n" in label:
         raise MappingError(f"column {name!r}: `name` is one line")
     description = _text(name, "description", spec.get("description"), DESCRIPTION_LIMIT)
+    tags = _tags(name, spec.get("tags"))
     formula = str(spec.get("formula") or name).strip()
     try:
         compile_formula(formula, pl.col, in_mapping=True)
     except CalcError as exc:
         raise MappingError(f"column {name!r}: {exc}") from exc
-    return Rule(name, formula, service, label, description)
+    return Rule(name, formula, service or HIDDEN in tags, label, description,
+                tuple(t for t in tags if t != HIDDEN))
+
+
+def _tags(column: str, raw) -> list[str]:
+    """A column's `tags:` — a list of short lower-case names, each once."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise MappingError(f"column {column!r}: `tags` is a list — tags: [geo, money]")
+    out = []
+    for tag in raw:
+        text = str(tag).strip() if isinstance(tag, (str, int)) and not isinstance(tag, bool) else None
+        if text is None or not TAG.fullmatch(text) or len(text) > TAG_LIMIT:
+            raise MappingError(f"column {column!r}: a tag is lower-case letters, digits and -, "
+                               f"at most {TAG_LIMIT} characters — not {tag!r}")
+        if text not in out:
+            out.append(text)
+    return out
 
 
 def _text(column: str, key: str, raw, limit: int) -> str:

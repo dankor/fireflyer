@@ -22,7 +22,6 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
 /* Detail topbar lead: back button (+ switch/path dropdown in local mode) +
    the name block, evenly spaced. */
 .topbar-lead { display:inline-flex; align-items:center; gap:14px; }
-/* Detail context in the topbar: name + small description under it. */
 /* The name, then its ⓘ beside it (the description used to sit underneath). */
 .topbar-title { position:relative; display:flex; align-items:center; line-height:1.2; }
 /* A dataset's name with its description's first line under it: one button,
@@ -52,11 +51,6 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
 .ff-title-about input:focus, .ff-title-about textarea:focus { border-color:var(--accent); }
 .ff-title-error { display:block; color:#e04355; font-size:12px; }
 .ff-title-error[hidden] { display:none; }
-/* Column type icon: a small monospaced glyph badge. */
-.type-icon { display:inline-flex; align-items:center; justify-content:center;
-  width:18px; height:18px; border-radius:4px; font-size:11px; font-weight:700;
-  font-family:ui-monospace,Menlo,monospace; background:var(--bg);
-  border:1px solid var(--border); color:var(--muted); margin-right:8px; }
 /* Rounded by its corner cells (`separate` borders let them take the radius). */
 table.dash-table { width:100%; border-collapse:separate; border-spacing:0; background:var(--panel);
   border:1px solid var(--border); border-radius:8px; }
@@ -226,23 +220,7 @@ button.ds-type-mark:not(:disabled):hover { border-color:var(--accent); color:var
 /* The columns panel. */
 .ds-columns { margin-bottom:18px; border:1px solid var(--border); border-radius:8px;
   background:var(--panel); overflow:hidden; }
-table.ds-cols { border-collapse:collapse; width:100%; font-size:13px; }
-.ds-cols th { text-align:left; padding:7px 12px; color:var(--muted); font-weight:600; font-size:12px;
-  border-bottom:1px solid var(--border); }
-.ds-cols td { padding:5px 12px; border-bottom:1px solid var(--border); vertical-align:middle; }
-.ds-cols tr:last-child td { border-bottom:0; }
-.ds-cols .muted { color:var(--muted); }
-.ds-cols .mono, .ds-cols input.mono { font-family:ui-monospace, Menlo, monospace; font-size:12px; }
 .col-name { font-weight:500; }
-.col-from, .col-source { margin-left:8px; color:var(--muted); font-size:12px; }
-.col-source { margin-left:0; font-family:ui-monospace, Menlo, monospace; }
-.col-icon { display:inline-flex; }
-.ds-cols td input, .ds-cols td select { width:100%; box-sizing:border-box; padding:4px 7px;
-  border:1px solid var(--border); border-radius:4px; background:var(--bg); color:var(--text); font:inherit; }
-.ds-cols td input:focus, .ds-cols td select:focus { outline:0; border-color:var(--accent); }
-.ds-cols td input:disabled { opacity:.45; }
-.ds-cols td input { min-width:180px; }
-.ds-cols td select { min-width:110px; }
 .ds-code { height:min(60vh, 520px); }
 .ds-code .cm-editor { height:100%; }
 .ds-columns[data-mode="compare"] { display:flex; flex-direction:column; height:min(70vh, 640px); }
@@ -252,18 +230,7 @@ table.ds-cols { border-collapse:collapse; width:100%; font-size:13px; }
   color:var(--bg); font-size:13px; box-shadow:0 8px 24px rgba(0,0,0,.25); }
 .ds-toast[hidden] { display:none; }
 .dash-table td.mono { font-family:ui-monospace, Menlo, monospace; font-size:12.5px; }
-/* One line: long labels shrink, each cutting its value with an ellipsis
-   (whole on hover); the cell takes only the width that's left (`max-width:0` keeps its
-   content from widening the table). */
-.ds-columns[data-mode="view"] .ds-cols td.ex { width:100%; max-width:0; }
-/* "Dashboards" keeps its links on one line, beside the examples. */
-.ds-columns[data-mode="view"] .ds-cols td:last-child .refs { flex-wrap:nowrap; }
-/* …which must never push a column's name under its icon. */
-.ds-columns[data-mode="view"] .ds-cols td:first-child { white-space:nowrap; }
-.col-ex { display:flex; align-items:center; gap:8px; min-width:0; }
-.col-ex .col-examples { flex:0 1 auto; min-width:0; }
 /* How many distinct values the column has: after its examples, never faded. */
-.col-distinct { flex:none; color:var(--muted); font:11.5px ui-monospace, Menlo, monospace; font-variant-numeric:tabular-nums; }
 .col-examples { display:flex; flex-wrap:nowrap; gap:4px; overflow:hidden;
   /* When they don't all fit, the line fades out instead of stopping dead. */
   -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 28px), transparent);
@@ -287,91 +254,11 @@ a.ref:hover { border-color:var(--accent); color:var(--accent); }
 .dash-table tr.is-builtin td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
 /* Data not (all) shared with you: listed last, greyed — it still opens. */
 .dash-table tr.is-inactive td { opacity:.45; }
-.ds-cols th { white-space:nowrap; }
-/* Edit mode: drop a column (✕), add one (＋). */
-.col-drop, .col-add { border:1px solid var(--border); border-radius:4px; background:none;
-  color:var(--muted); cursor:pointer; font-size:12px; line-height:1; padding:5px 8px; }
-.col-drop:hover, .col-add:hover { color:var(--text); border-color:var(--muted); }
 /* Edit mode: the columns and a query's SQL are two boxes, not one. */
 .ds-columns[data-mode="edit"] { border:0; background:none; overflow:visible; }
 .ds-box { border:1px solid var(--border); border-radius:8px; background:var(--panel); overflow:hidden; }
 .ds-box + .ds-box { margin-top:12px; }
-/* The ＋ heads the actions column, right-aligned over the ✕ (as on the list pages). */
-.ds-columns[data-mode="edit"] .ds-cols th:last-child { text-align:right; padding-top:4px; padding-bottom:4px; }
-.col-head-actions { display:inline-flex; align-items:center; gap:6px; }
-/* The uploads to keep: a clock and the number, a field while it's changed. */
-.col-keep { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--border); border-radius:4px;
-  background:none; color:var(--muted); cursor:pointer; padding:3px 7px; font:12px ui-monospace, Menlo, monospace; }
-.col-keep:hover { color:var(--text); border-color:var(--muted); }
-.col-keep svg { width:13px; height:13px; display:block; }
-.ds-cols th input.col-keep-field { width:4.5em; box-sizing:border-box; margin:0; padding:3px 6px;
-  border:1px solid var(--accent); border-radius:4px; background:var(--bg); color:var(--text); outline:0;
-  font:12px ui-monospace, Menlo, monospace; }
-/* The name as wide as its field, the formula everything else, the ✕ its own. */
-.ds-columns[data-mode="edit"] .ds-cols td:first-child { width:1%; white-space:nowrap; }
-.ds-columns[data-mode="edit"] .ds-cols td:first-child input { width:240px; min-width:0; margin-left:6px; }
-/* Key and name have a width of their own; the formula takes the rest. */
-.ds-columns[data-mode="edit"] .ds-cols tr.col-main td:nth-child(2) { width:1%; }
-.ds-columns[data-mode="edit"] .ds-cols tr.col-main td:nth-child(2) input { width:220px; min-width:0; }
-.ds-columns[data-mode="edit"] .ds-cols tr.col-main td:nth-child(3) { width:100%; }
-.ds-columns[data-mode="edit"] .ds-cols td:last-child { width:1%; }
-.ds-columns[data-mode="edit"] .col-icon { display:inline-flex; width:26px; }
-/* A column's name and description. The name is a column of its own (a field
-   in edit mode). The description is a line of its own under the row, as the
-   dashboard's description is under its name: cut to one line in view mode, a
-   field for every column in edit mode. */
-.ds-cols td.col-about { min-width:120px; }
-.col-desc { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted); }
-.ds-cols tr.col-main td { border-bottom:0; padding-bottom:2px; }
-/* max-width 0: the cell is as wide as the row's columns, not its text. */
-.ds-cols tr.col-desc-row td { padding:0 12px 6px; max-width:0; }
-/* 5px: the text of the field (its 7px padding) starts under the icon. */
-.ds-columns[data-mode="edit"] .ds-cols tr.col-desc-row td { padding:0 12px 6px 5px; }
-.ds-cols td textarea.col-desc-field { display:block; width:100%; box-sizing:border-box; padding:3px 7px;
-  overflow:hidden; resize:none; border:1px solid transparent; border-radius:4px; background:none;
-  color:var(--muted); font:inherit; font-size:12px; line-height:1.4; }
-.ds-cols td textarea.col-desc-field:hover { border-color:var(--border); }
-.ds-cols td textarea.col-desc-field:focus { outline:0; border-color:var(--accent); background:var(--bg); color:var(--text); }
-/* View mode: a formula stays on one line beside its column. */
-.ds-columns[data-mode="view"] .ds-cols td.mono { white-space:nowrap; }
-/* View mode's filters live in the header: a type button before "Column", a
-   search behind a lens after it, and "Dashboards" as the dashboard picker. */
-.ds-th { display:inline-flex; align-items:center; gap:6px; }
-.ds-th-btn { display:inline-flex; padding:2px; border:1px solid transparent; border-radius:5px;
-  background:none; color:var(--muted); cursor:pointer; }
-.ds-th-btn[hidden] { display:none; }
-.ds-th-btn .type-icon { margin-right:0; }
-.ds-th-btn:hover { border-color:var(--border); color:var(--text); }
-.ds-th-btn.active { border-color:var(--accent); color:var(--accent); }
-.ds-th-search { width:200px; padding:2px 7px; border:1px solid var(--accent); border-radius:4px;
-  background:var(--bg); color:var(--text); font:inherit; font-size:12px; font-weight:400; outline:0; }
-.ds-th-search[hidden] { display:none; }
-.ds-cols th { position:relative; }
-.ds-th-label { gap:5px; font:inherit; font-weight:600; font-size:12px; align-items:center; }
-/* A filter that's on: its count, small, in the corner. */
-.ds-th-count[data-count]:not([data-count=""])::after { content:attr(data-count); margin-left:3px;
-  font-size:10px; font-weight:700; line-height:1; }
-/* The checkbox list a filter opens. */
-.ds-check-menu { position:absolute; top:calc(100% - 4px); left:8px; z-index:30; min-width:160px;
-  max-height:280px; overflow:auto; padding:4px; background:var(--panel); border:1px solid var(--border);
-  border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18); text-transform:none; letter-spacing:0; }
-.ds-cols th:last-child .ds-check-menu { left:auto; right:8px; }
-.ds-check-item { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:4px;
-  color:var(--text); font-size:13px; font-weight:400; white-space:nowrap; cursor:pointer; }
-.ds-check-item:hover { background:color-mix(in srgb, var(--accent) 14%, transparent); }
-.ds-check-item input { margin:0; accent-color:var(--accent); }
-.ds-check-icon { display:inline-flex; }
-.ds-check-icon .type-icon { margin-right:0; }
-/* Service columns: a crossed-out eye beside the name; in edit, a toggle before ✕. */
-.col-service { display:inline-flex; margin-left:6px; color:var(--muted); vertical-align:middle; }
-.col-service svg, .col-service-toggle svg { width:14px; height:14px; }
-.col-actions { white-space:nowrap; }
-.col-service-toggle { display:inline-flex; margin-right:4px; padding:4px 6px; border:1px solid var(--border);
-  border-radius:4px; background:none; color:var(--muted); cursor:pointer; vertical-align:middle; }
-.col-service-toggle:hover { color:var(--text); border-color:var(--muted); }
-.col-service-toggle.active { color:var(--accent); border-color:var(--accent); }
-/* Edit mode: a dictionary's row limit, over the columns; the dialog's regular | dictionary switch. */
-.ds-type { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+/* A dictionary's row limit, in the dataset's entry; the dialog's regular | dictionary switch. */
 .ds-type-switch button svg { display:block; }
 .ds-row-limit-wrap { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; }
 /* Its own ×10 / ÷10 arrows in place of the browser's ±1 spinner. */

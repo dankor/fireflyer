@@ -35,6 +35,8 @@ from fireflyer import groups
 from fireflyer import pg
 from fireflyer.scan import NoAccess
 from fireflyer.datasets import DatasetError, DatasetStore, SqlCatalog, fit_name
+from fireflyer import params as params_mod
+from fireflyer.calcs import lookup_of
 from fireflyer.params import PERIOD_KIND, column_type, filter_fields as builder_fields, parse_filters
 from fireflyer.storage import make_object_store
 from fireflyer.chart.map.chart import Map
@@ -2070,8 +2072,9 @@ def dataset_detail(group: str, ds: str, request: Request):
     readers = _readers(group, name)
     writer = _can_write(request, group)
     grants = _grants_of(request)
+    profile: dict[str, dict] = {}
     if writer or grants is None:
-        examples, distinct = datasets.examples(name), datasets.distinct(name)
+        examples, distinct, profile = datasets.examples(name), datasets.distinct(name), datasets.profile(name)
     else:
         # Someone else's: the values their role lets them see — none, unshared.
         seen = grants.get((group, name))
@@ -2086,6 +2089,9 @@ def dataset_detail(group: str, ds: str, request: Request):
             versions=datasets.versions(name),
             examples=examples,
             distinct=distinct,
+            profile=profile,
+            selected=request.query_params.get("column", ""),
+            tags=datasets.tags() if writer else None,
             used_in=_columns_used_in(group, name, [c.name for c in found.columns]),
             group_label=_group_label(group),
             authors=_authors(), group=group, readonly=not writer,
@@ -2189,9 +2195,68 @@ async def dataset_mapping_check(group: str, ds: str, request: Request, mapping: 
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"rules": [
         {"name": r.name, "formula": r.formula, "service": r.service, "label": r.label,
-         "description": r.description} for r in rules
+         "description": r.description, "tags": list(r.tags)} for r in rules
     ], "source": source, "history": column_map.history(mapping),
         "dictionary": column_map.dictionary(mapping)})
+
+
+@app.post("/datasets/{group}/{ds}/view", response_class=HTMLResponse)
+async def dataset_view(group: str, ds: str, request: Request, mapping: str = Form(""), column: str = Form("")):
+    """The columns' view drawn for an unsaved `mapping` — what view mode shows
+    while an edit is not saved: its names, tags and formulas, with the values
+    of the version in use."""
+    if refused := _read_only(request):
+        return refused
+    name = groups.from_url(ds)
+    group = groups.from_url(group)
+    datasets = _dataset_store(request)
+    found = datasets.get(name)
+    if found is None:
+        return HTMLResponse("Dataset not found", status_code=404)
+    readers = _readers(group, name)
+    versions = [dataclasses.replace(v, mapping=mapping) if i == 0 else v
+                for i, v in enumerate(datasets.versions(name))]
+    try:                                 # its dictionary columns, as the edit has them
+        found = dataclasses.replace(found, lookups={c: look.dictionary for c, look in column_map.lookups(mapping).items()})
+    except column_map.MappingError:
+        pass
+    return HTMLResponse(portal_mod.columns_page(
+        found, mapping, versions, datasets.examples(name),
+        _columns_used_in(group, name, [c.name for c in found.columns]), group=group,
+        distinct=datasets.distinct(name), profile=datasets.profile(name),
+        used_by=list(dict.fromkeys(_use_link(u, group) for u in readers)), selected=column,
+    ))
+
+
+@app.post("/datasets/{group}/{ds}/column/check")
+async def dataset_column_check(group: str, ds: str, request: Request, mapping: str = Form(""),
+                               column: str = Form("")) -> JSONResponse:
+    """What `column`'s formula in an unsaved `mapping` gives over the upload's
+    first rows — its type and a few values — or why it doesn't build (400,
+    with the column it names, when the error names one)."""
+    if refused := _read_only(request):
+        return _json_refused(refused)
+    name = groups.from_url(ds)
+    datasets = _dataset_store(request)
+    try:
+        found = datasets.preview(name, mapping, column)
+    except (DatasetError, column_map.MappingError) as exc:
+        named = re.match(r"column '([^']+)'", str(exc))
+        return JSONResponse({"error": str(exc), "column": named.group(1) if named else ""}, status_code=400)
+    rule = next((r for r in column_map.rules(mapping) if r.name == column), None)
+    look = lookup_of(rule.formula) if rule is not None else None
+    # The build joins nothing, so it can't see a wrong dictionary: a dashboard
+    # would. One of the dataset's own group is looked up here.
+    if look and ":" not in look.dictionary:
+        named = datasets.get(look.dictionary)
+        if named is None or named.kind != column_map.DICTIONARY:
+            why = "there is no dictionary" if named is None else "is not a dictionary:"
+            return JSONResponse({"error": f"column {column!r}: {why} {look.dictionary!r}", "column": column},
+                                status_code=400)
+    kind = params_mod.column_type(found["dtype"])
+    if look:
+        kind = params_mod.TREE_KIND if kind == params_mod.LIST_KIND else params_mod.DICT_KIND
+    return JSONResponse({**found, "kind": kind, "word": params_mod.COLUMN_TYPES[kind][1]})
 
 
 @app.get("/datasets/{group}/{ds}/status")

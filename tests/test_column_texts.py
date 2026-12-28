@@ -58,7 +58,7 @@ def test_a_description_of_more_lines_is_a_block():
     ("{description: " + "x" * 501 + "}", "`description` is at most 500 characters"),
     ('{name: "a\\nb"}', "`name` is one line"),
     ("{name: [a]}", "`name` is text"),
-    ("{label: a}", "takes formula, name, description, service"),
+    ("{label: a}", "takes formula, name, description, tags, service"),
 ])
 def test_a_name_and_a_description_have_limits(spec, problem):
     with pytest.raises(cm.MappingError, match=re.escape(problem)):
@@ -90,17 +90,18 @@ def test_the_dataset_gives_each_column_its_name_and_description(store):
     assert (columns["id"].label, columns["id"].description) == ("", "")
 
 
-def test_the_dataset_page_has_a_name_column_and_the_description_on_a_line_under_the_row(store):
+def test_the_dataset_page_lists_a_column_by_its_name_and_shows_its_description(store):
     from fireflyer.web import portal
     ds = store.get("orders")
-    html = portal._columns_view(ds, store.mapping("orders"), store.versions("orders"), {}, {})
-    assert "<th>Column</th><th>Name</th><th>Formula</th>" in html
-    row = re.search(r'<tr class="col-main"><td>(?:(?!</tr>).)*?status</span></td>(.*?)</tr>(<tr[^>]*>.*?</tr>)', html)
-    assert '<td class="col-about">Order status</td>' in row.group(1)
-    assert row.group(2) == ('<tr class="col-desc-row"><td colspan="5"><div class="col-desc"'
-                            ' title="How far the order got.">How far the order got.</div></td></tr>')
-    assert '<td class="col-about"></td>' in html                 # a column with neither
-    assert html.count("col-desc-row") == 1                       # only a column with a description
+    html = portal.columns_page(ds, store.mapping("orders"), store.versions("orders"), {}, {})
+    # The list: the name, the key under it — a column with no name shows its key alone.
+    item = re.search(r'<a class="ds-item" href="\?column=status".*?</a>', html, re.S).group(0)
+    assert '<span class="ds-item-name">Order status</span>' in item and '<span class="ds-key">status</span>' in item
+    assert '<span class="ds-item-name">amount</span>' in html
+    # The inspector: the name over the description.
+    card = re.search(r'<section class="ds-card" data-key="status" hidden>.*?</section>', html, re.S).group(0)
+    assert "<h2>Order status</h2>" in card and '<p class="ds-lead">How far the order got.</p>' in card
+    assert html.count('<p class="ds-lead">') == 1                # only a column with a description
 
 
 def test_a_new_name_is_the_next_version_with_no_build(store, monkeypatch):

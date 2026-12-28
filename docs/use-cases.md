@@ -46,6 +46,7 @@ column of every type to filter.
   - [Read a dataset from a database](#read-a-dataset-from-a-database)
   - [Edit columns with UI](#edit-columns-with-ui)
   - [Edit columns with code](#edit-columns-with-code)
+  - [Find a column](#find-a-column)
   - [Name and describe a column](#name-and-describe-a-column)
   - [Compare dataset versions](#compare-dataset-versions)
   - [Set dataset permissions](#set-dataset-permissions)
@@ -451,9 +452,11 @@ at South, and the bar shows South. `≠` keeps every row that is not under it.
 
 ### Upload a dataset
 
-Upload a CSV under **Datasets** with a name and a description; its page opens
-on the columns it has, with example values. The number after the examples is
-how many distinct values the column has.
+Upload a CSV under **Datasets** with a name and a description. Its page opens
+on the dataset: its rows, columns, size and version, and checks such as
+"2 columns have empty values". The columns are in a list on the left. Click a
+column to see its values: the most frequent ones as bars, the range of a number
+or a date, and how many values and empty rows it has.
 
 ![Uploading a dataset](../media/dataset-upload.webp)
 
@@ -477,7 +480,7 @@ Then, on **Datasets**, click **+** and select **SQL**. Give the dataset a
 name, select the connection and write the query. Fireflyer runs the query and
 finds the type of each column, for example a number or yes / no. The query is
 in the dataset's YAML, under `source:`. To change it, use **edit** mode: the
-connection and the query are in a box under the columns. To get new data, click
+connection and the query are in the dataset's entry, at the top of the list. To get new data, click
 **Refresh** (↻).
 Each refresh is the next version. If the query is wrong, you see the error
 from the database and the line of the query.
@@ -489,11 +492,16 @@ Only an admin can add connections and write queries.
 ### Edit columns with UI
 
 Every column is a formula over the file you uploaded, so you can fix it without
-touching the file. In **edit** mode, make a column a number with
-`to_number()`, a list with `to_list()` (it reads `["a", "b"]`, `{a,b}` or
-`a, b`; filter it on what it contains), rename it, or hide it from dashboards
-with the crossed-out eye.
-Saving builds the next version (1.0 → 1.1).
+touching the file. In **edit** mode, click a column and change its formula. To
+read a column as another type, click **Read as** beside the formula. It writes
+`to_number()`, `str2dt()`, `to_bool()` or `to_list()` for you. `to_list()`
+reads `["a", "b"]`, `{a,b}` or `a, b`; filter a list on what it contains.
+
+A moment after a change, the form checks the formula on the first 1000 rows.
+It shows the type and a few values, or the error. A badge beside **Save**
+counts the columns with an error. To hide a column from dashboards, give it the
+tag `hidden`. The list marks the columns that you changed, added or removed.
+Saving builds the next version (1.1 → 1.2).
 
 ![Editing a dataset's columns in the form](../media/dataset-edit.webp)
 
@@ -509,12 +517,40 @@ a line and you have a new computed column.
 
 ![Adding a computed column as YAML](../media/dataset-code.webp)
 
+### Find a column
+
+The list shows the columns A–Z by their names. To find one, type a part of
+its key or name in the search (`/`). The filter button gives:
+
+- **Dataset order**: the order of the columns in the dataset. Only in this
+  order can you drag a column to another place in **edit** mode.
+- **Tags**: the tags of the columns, and the tags that Fireflyer gives:
+  no description, not used, empty values.
+- **Types**: number, text, date / time, dictionary and the other types.
+
+Each pick shows as a chip under the search. The link keeps the column that
+you picked (`?column=amount`). ↑ and ↓ go to the next column, and **E** opens
+edit mode.
+
+To give a column a tag, type it in the **Tags** field in **edit** mode and
+press Enter. The field offers the tags of the group's other datasets. ⌥↓ goes
+to the next column with the cursor in the same field, so you can tag a few
+columns quickly. A tag changes no data, so saving needs no build.
+
+```yaml
+  unit_price:
+    formula: to_number(unit_price)
+    tags: [money]
+```
+
+![Finding the numbers, then tagging two of them money](../media/column-tags.webp)
+
 ### Name and describe a column
 
 A column key such as `net_amount` is for code. Give the column a name that
 people read, and a description that says what it means. In **edit** mode,
-type the name in the **Name** field, between the key and the formula. Type the
-description on the line under them.
+type them in the **Name** and the **Description** fields. The list then shows
+the name, with the key under it.
 Saving makes the next version at once: a name needs no build.
 
 ```yaml
@@ -540,7 +576,8 @@ datasets list shows what each dataset keeps in all.
 
 A dataset keeps only the upload in use. When a new upload or refresh is in
 use, the older uploads and their versions are deleted. To keep more, open
-**edit** mode and click the clock beside the **+**, then type a number. For
+**edit** mode, click the dataset's entry at the top of the list, and type a
+number in **Uploads to keep**. For
 example, 2 keeps two uploads before the one in use. The number is in the
 dataset's YAML as `history:`, so a change is the next version.
 
@@ -566,8 +603,8 @@ The file must have an `id` and a `name` column. Every column stays text, and
 each `id` must be there once. Two items can have the same name. If the file breaks a rule, Fireflyer refuses it
 and tells you why. To make an older dataset a dictionary, click the icon before
 its name in **edit** mode. A dictionary has at most 100 000 rows. To change
-this, use the **limit** field in **edit** mode: its arrows multiply or divide
-it by 10.
+this, use the **Row limit** field in the dataset's entry in **edit** mode: its
+arrows multiply or divide it by 10.
 
 ![Making a dictionary of the sales channels](../media/dictionary-create.webp)
 
@@ -575,7 +612,8 @@ it by 10.
 
 Open the dataset that has the ids, for example `orders`. In **edit** mode, set
 the formula of its column to `lookup(channel, channels)` and click **Save**.
-The icon of the column changes to the book, a link to the dictionary. Pie, bar
+The check under the formula says "dictionary". After the build, the column has
+the book icon, and its type chip is a link to the dictionary. Pie, bar
 and table charts on `channel` now show the names. The ids that the dictionary
 doesn't have show as one item, **Unknown**. A filter on `channel` lists the
 names and keeps the ids.

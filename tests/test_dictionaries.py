@@ -404,7 +404,7 @@ def test_a_renamed_dictionary_is_renamed_in_the_datasets_that_look_it_up(client,
 
 def test_a_fact_page_links_its_dictionary(client):
     page = client.get("/datasets/local/orders").text
-    assert 'title="Dictionary: cities"' in page
+    assert 'href="/datasets/local/cities" title="Dictionary: cities"' in page
     # The type's icon before the name: a button, which edit mode turns on.
     assert 'class="ds-type-mark ds-dictionary" id="ds-type-mark" disabled' in client.get("/datasets/local/cities").text
     assert 'class="ds-type-mark" id="ds-type-mark" disabled title="Regular dataset"' in page

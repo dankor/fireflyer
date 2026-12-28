@@ -622,8 +622,8 @@ A managed dataset is **versioned**, `major.minor` — `orders:3.4`:
   (`DatasetStore._prune`). A failed or waiting build deletes nothing. The
   mapping carries it like `permissions:` (an upload or refresh keeps it), so a
   change is the next minor, and a smaller count deletes the older majors when
-  that minor is built. In edit mode, the clock in the header of the actions
-  column shows the count; a click opens a number field (`keepButton`).
+  that minor is built. In edit mode, the dataset's entry has a number field
+  for it (`keepField`).
 * The **minor** counts changes to the **column mapping** — one counter for the
   dataset, never reset by an upload (`datasets._next_minor`). A new upload keeps
   the minor when the mapping it carries forward is unchanged (1.3 → 2.3) and
@@ -680,8 +680,9 @@ A column's key is its name (any script, written as it is); `formula` defaults to
 the column of that name, and `name: formula` is the short form. Columns appear
 in the order written; an uploaded column that isn't mentioned isn't in the
 dataset. The dataset page shows each column's type — read from the built data —
-with its first five values and its number of distinct values; its edit form is a name and a formula per column (✕
-drops one, ＋ adds one). A **rename** is the same formula under a new key. A new
+and a profile of its values (see **The dataset page**); its edit form has a key,
+a name, a description, tags and a formula per column (the trash drops one, ＋
+adds one). A **rename** is the same formula under a new key. A new
 upload **carries the mapping forward**: columns whose formulas still find what
 they read are kept, columns new in the upload arrive as they are, and one
 dropped before stays dropped. Mappings saved before formulas (a `type:` per
@@ -716,12 +717,11 @@ columns:
   chart, from the store's `Dataset.columns` (`Column.label`,
   `Column.description`, read from the published mapping) on every render. The
   Parquet does not change. The charts read the map through `calcs.column_text`.
-* The dataset page's view mode has a **Name** column after **Column**. The
-  description is a line of its own under the column's row, so the row stays
-  one line. It is cut to the width (the whole text on hover). Edit mode has a **Name** field between the key and the formula, and
-  a description field on the line under them, for every column (a
-  dictionary's `id` and `name` too).
-* A version that changes **only** names and descriptions is not built:
+* The dataset page lists a column by its name, the key under it, and shows
+  the description under the name in the column's inspector. Edit mode has a
+  **Name** and a **Description** field for every column (a dictionary's `id`
+  and `name` too).
+* A version that changes **only** names, descriptions and tags is not built:
   `DatasetStore.build` gives it the data, the row count and the columns of the
   version in use (`column_map.only_labels_differ`).
 * The assistant gets them in each dataset's schema, a line for each column that
@@ -739,11 +739,35 @@ columns:
 
 It's built like any column — so a bad formula on it still fails the build — and
 kept in the version's schema, shown on the dataset's page (a crossed-out eye
-beside its name, with its formula, type and values; a toggle in the edit form).
+beside its name, with its formula, type and values; the `hidden` tag in the edit
+form).
 But it's **left out of the Parquet charts read** and out of `Dataset.columns`,
 which is what dashboards' column pickers, autocomplete and the assistant are
 offered: no chart can name it (one that does gets "column not found"), and
 nothing suggests it.
+
+**Tags.** A column can have `tags:`, labels to find it by on the dataset page:
+
+```yaml
+columns:
+  amount:
+    formula: to_number(amount)
+    tags: [money, sales]
+```
+
+* A tag is lower-case letters, digits and `-`, at most 30 characters
+  (`column_map.TAG`); a column's tags are unique. They are for the dataset's
+  page only: charts, filters and the assistant do not read them, and a change
+  to them alone is not built (`only_labels_differ`).
+* **`hidden`** is the tag the page shows for `service: true`. `tags: [hidden]`
+  reads as `service: true`; `dump` writes `service: true`, never the tag.
+* The edit form's tag field offers `hidden` first, then the tags of the
+  group's datasets with their counts (`DatasetStore.tags`, from the published
+  mappings); Enter or a comma makes a new tag, Backspace removes the last one.
+* Fireflyer gives a column **auto tags**, which nobody can edit and which are
+  never stored: **no description**, **not used** (no dashboard reads it, from
+  the uses index) and **empty values** (the profile counts an empty row). The
+  list's filter menu shows them beside the column's own tags.
 
 **Periods.** A period is a column with a start and an end: a stay, a
 contract, a sprint. `to_period(<start>, <end>)` makes one of two of the
@@ -898,9 +922,10 @@ before the dataset's name shows the type: a table for a regular dataset, the
 book for a dictionary. The datasets list shows it before each name too. In
 edit mode, a click on the icon switches the type (`dataset-columns.js`
 `paintType`); in the other modes it only shows the type being edited. While it
-is a dictionary, a whole-number field over the columns, **limit**, sets
-`row_limit:` (its arrows and the ↑ ↓ keys multiply or divide it by 10), and
-the service toggles are hidden (a dictionary can't have service columns). The
+is a dictionary, a whole-number field in the dataset's entry, **Row limit**,
+sets `row_limit:` (its arrows and the ↑ ↓ keys multiply or divide it by 10),
+and the tag field does not offer `hidden` (a dictionary can't have service
+columns). The
 **New dataset** dialog has a regular | dictionary switch (`type` in its form): a new
 dictionary (CSV or SQL) has every column as text and the default row limit,
 and the checks below run before anything is kept, so a file that can't be a
@@ -2266,24 +2291,79 @@ bytes it keeps: every upload's original once, plus the built Parquet (the exact
 count in the tooltip) — and, as its last column, links to the dashboards reading it (the dashboards list likewise
 links each dashboard's datasets; one that isn't uploaded shows dashed). A
 dataset's page leads with the **columns**, in five modes as the dashboard editor
-has its own — **view** (each column's name, type and its first five distinct
-uploaded values as small labels — enough to see what a column holds, so the page
-carries no separate data preview — then the number of distinct values: no value
-is not counted, a list column counts the distinct items of all its lists. The
-build counts them on all the rows (the examples read the first 1000 only) and
-keeps them with the version (`columns[].distinct`; `DatasetStore.distinct`); a
-version built before the count shows none. For each role with filters in
-`permissions:` the build counts the rows that role sees too, kept by its
-filters (`distinct_seen`), so a reader through a role gets their count with no
-read of the data. And, per column, the dashboards whose charts
-read it: a **Dashboards** column, from the index in **What each dashboard reads**;
-the header filters them — a type checkbox list, a name search, a dashboards
-checkbox list — and a click on a value shows it whole, selectable, with a copy
-button), **edit** (a name and a formula per column, a service toggle, ✕; the clock (`history:`) and the ＋ head the actions column, as on the list pages; a
-query dataset's connection and SQL in a box of their own under the columns),
-**code** (the mapping as YAML, in the same CodeMirror editor), **compare** (two
-mapping revisions side by side, with restore and step older/newer) and
-**permissions** (the roles that may read it; see **Permissions**). Its
+has its own: **view**, **edit**, **code** (the mapping as YAML, in the same
+CodeMirror editor), **compare** (two mapping revisions side by side, with
+restore and step older/newer) and **permissions** (the roles that may read it;
+see **Permissions**).
+
+### The dataset page
+
+View and edit mode are a **list** of the columns on the left and an
+**inspector** of the one picked on the right.
+
+* **The list** starts with the dataset's own entry (its rows and columns, and
+  its state: a check when built, a spinner while it builds, a cross with the
+  error), then the columns: each one's type icon, its name, its key under it
+  when it has a name, its tags, and marks — hidden, no description, empty
+  values, the count of dashboards that read it. A dictionary column has the
+  book icon and a tree column the tree icon (`dataset_view.column_kinds`), and
+  the type filter lists them as their own types.
+* **Order.** A–Z by the name shown is the default; the filter menu's
+  **Dataset order** shows the mapping's order. Only there, with nothing
+  filtered, can edit mode drag a column to another place.
+* **Find.** A search (`/`) finds a key or a name. The filter menu (one button)
+  has the order, the tags — the column's own, `hidden` and the auto tags, each
+  with its count — and the types; a pick shows as a chip under the search. The
+  checks in the dataset's entry ("3 columns have no description") set the
+  same filter.
+* **The inspector** of a column: its name, a chip to copy its key, its type
+  (a dictionary's links to the dictionary), its tags, its description, its
+  formula (the functions coloured), its **values** and the dashboards that
+  read it. Of the dataset: its rows, columns, size and version, its source
+  (the upload, or a query's connection), the dashboards that read it and the
+  checks.
+* **Values** come from the **profile** the build makes of each column
+  (`datasets._profile`, kept in the version's `columns[].profile`;
+  `DatasetStore.profile`): the count of empty rows (an empty list counts),
+  the range of a number or a date, and the 10 most frequent values with their
+  counts — kept only when a value is there twice. The inspector shows the
+  most frequent ones as bars, a share of the rows each, then the counts. A
+  column with neither bars nor a range (or a version built before profiles)
+  shows its first values as small labels instead; a click on one shows it
+  whole, to select. The number of distinct values is the build's too: no value
+  is not counted, a list column counts the distinct items of all its lists
+  (`columns[].distinct`; `DatasetStore.distinct`). For each role with filters
+  in `permissions:` the build counts the rows that role sees too, kept by its
+  filters (`distinct_seen`), so a reader through a role gets their count with
+  no read of the data. A reader who can't edit the dataset gets **no
+  profile** (it is of all the rows): the first values their grant lets
+  through and their count only.
+* **The link.** `?column=<key>` opens the page on that column; picking
+  another writes it. ↑ / ↓ go to the next column of the list, **E** opens
+  edit mode.
+* **View mode** is drawn by the server (`web/dataset_view.py`,
+  `dataset_view.html`): every inspector is in the page, all but the picked one
+  hidden, and `web/static/dataset-view.js` (`ColumnList`) does the picking,
+  the search, the filter, the order and the keys — on the editable page and
+  on a reader's page. With an unsaved edit, view mode is drawn again for the
+  edited mapping (`POST /datasets/<group>/<name>/view`), with the values of
+  the version in use.
+* **Edit mode** (`dataset-columns.js`) is the same list, drawn from the
+  columns being edited, beside a form: the **key** (a rename says what the
+  column was and how many dashboards follow), the **name**, the
+  **description** (with a count of its characters), the **tags** and the
+  **formula**. **Read as** beside the formula wraps the column it reads in
+  `to_number()`, `str2dt()`, `to_bool()` or `to_list()`. A moment after a
+  change, the formula is **checked** on the upload's first 1000 rows
+  (`POST /datasets/<group>/<name>/column/check`, `DatasetStore.preview`): a
+  check with the type and a few values, or the error, which marks its column
+  in the list and counts in a badge beside Save (a click goes to the first
+  one). A `lookup()` of a dictionary that its group does not have is an error
+  there, as the build can't see it. The list marks a changed, a new and a
+  removed column; a removed one comes back with ↶ until Save. ⌥↓ / ⌥↑ go to
+  the next / previous column with the cursor in the same field. The dataset's
+  entry holds the settings: a dictionary's row limit, the uploads to keep
+  (`history:`) and a query's connection and SQL. Its
 **version chip** opens the history,
 grouped by upload: a check marks the version in use, a version opens the
 comparison, an upload's first version shows the uploaded file's size, the

@@ -38,6 +38,7 @@ import {MergeView} from '@codemirror/merge';
 import {yamlStyle, scalarColours, editorTheme} from 'fireflyer/yaml-look';
 import {stepPair} from 'fireflyer/diff-view';
 import {sqlEditor as sqlCodeEditor} from 'fireflyer/sql-editor';
+import {ColumnList, svg, esc, AUTO, KIND_ICONS} from 'fireflyer/dataset-view';
 
 const data = JSON.parse(document.getElementById('ds-data').textContent);
 const panel = document.getElementById('ds-columns');
@@ -59,7 +60,7 @@ window.fetch = (url, options) => {
 };
 const look = [yaml(), syntaxHighlighting(yamlStyle), scalarColours, editorTheme];
 
-let rules = data.rules.map(r => ({...r}));
+let rules = [];                    // the columns being edited (`withUid`), set below
 let source = data.source && {...data.source};   // a query dataset's {connection, query}
 let keep = data.history || 0;      // `history:` — uploads kept before the one in use
 let isDict = data.dictionary != null;                    // `type: dictionary`
@@ -99,192 +100,44 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-// The type's icon, rendered by the server.
-function serviceMark() {
-  const mark = el('span', {class: 'col-service', title: 'Service column — in the dataset, never in dashboards'});
-  mark.innerHTML = data.serviceIcon;
-  return mark;
-}
-
-// A column's type icon and kind, from the built data (none yet for a column
-// only in an unsaved edit).
-function icon(name) {
-  const span = document.createElement('span');
-  span.innerHTML = (data.kinds[name] || [''])[0];
-  return span.firstChild || '';
-}
-
 // --- view ------------------------------------------------------------------------
 
-// Filters over the columns, in the header itself: the type (a funnel in the
-// icon slot), a name search (a lens that opens a box in place of "Column") and
-// the dashboards (the "Dashboards" heading). Type and dashboards are checkbox
-// lists — several at once, none checked means no filter. Kept while you switch
-// modes; only the rows redraw, so the search box keeps focus.
-const viewFilter = {q: '', kinds: new Set(), dash: new Set()};
-const SVG = (path, size = 14) =>
-  `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.5" `
-  + `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
-const FUNNEL = '<path d="M2.5 3h11L9.3 8.3v4.2L6.7 13.8V8.3z"/>';
-const LENS = '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>';
-// A funnel, crossed out: uncheck everything in a filter's list.
-const RESET = '<path d="M2.5 3h11L9.3 8.3v4.2L6.7 13.8V8.3z"/><path d="M11 10.5l3.5 3.5M14.5 10.5 11 14"/>';
-const NOT_USED = '-';
+// The server draws view mode (dataset_view.html): the list and an inspector
+// each. With an unsaved edit it draws it again for that mapping (POST …/view);
+// the list's picking, search and filters are dataset-view.js's, kept across modes.
+const initialView = panel.innerHTML;
+const list = new ColumnList(panel, {
+  onSelect: () => { if (mode === 'edit') paintForm(); },
+  onEdit: () => setMode('edit'),
+  kindWords: Object.fromEntries(Object.entries(data.columnKinds || {}).map(([, [k, w]]) => [k, w])),
+  toUrl: key => (mode === 'edit' ? (ruleOf(key) || {}).name || '' : key),
+});
 
-function showView() {
-  const body = el('tbody');
-  // A description is a line of its own under its column's row, so the row stays one line.
-  const draw = () => body.replaceChildren(...rules.filter(shown).flatMap(r => [el('tr', r.description ? {class: 'col-main'} : {},
-    el('td', {}, icon(r.name), el('span', {class: 'col-name'}, r.name), r.service ? serviceMark() : null),
-    el('td', {class: 'col-about'}, r.label || ''),
-    el('td', {class: 'muted mono'}, r.formula),
-    el('td', {class: 'ex'}, examples(r.name)),
-    el('td', {}, usedIn(r.name))),
-    r.description ? el('tr', {class: 'col-desc-row'},
-      el('td', {colspan: 5}, el('div', {class: 'col-desc', title: r.description}, r.description))) : null,
-  ].filter(Boolean)));
-  // The type is the icon before the name — what the formula gave, from the built data.
-  const head = el('thead', {}, el('tr', {},
-    el('th', {}, columnHeading(draw)), el('th', {}, 'Name'), el('th', {}, 'Formula'), el('th', {}, 'Examples'),
-    el('th', {}, dashboardHeading(draw))));
-  panel.replaceChildren(el('table', {class: 'ds-cols'}, head, body));
-  draw();
+async function showView() {
+  // In edit mode an item is a rule's uid: back to its key.
+  const picked = ruleOf(list.selected);
+  if (picked) list.selected = picked.removed ? '' : picked.name;
+  if (!dirty()) {
+    panel.innerHTML = initialView;
+  } else {
+    const res = await fetch(`${base}/view`, {method: 'POST', body: new URLSearchParams({mapping: text, column: list.selected})});
+    if (mode !== 'view') return;
+    panel.innerHTML = res.ok ? await res.text() : initialView;
+  }
+  list.attach();
 }
 
-function shown(r) {
-  const {q, kinds, dash} = viewFilter;
-  if (q && !(r.name + ' ' + (r.label || '')).toLowerCase().includes(q.toLowerCase())) return false;
-  if (kinds.size && !kinds.has((data.kinds[r.name] || [])[1])) return false;
-  if (!dash.size) return true;
-  const users = data.usedIn[r.name] || [];
-  return (dash.has(NOT_USED) && !users.length) || users.some(([id]) => dash.has(id));
-}
-
-// A checkbox list under `anchor`: `options` are {value, label, icon?}; ticking
-// one updates `selected` and calls `onChange`. Its first row resets the list —
-// shown only while something's checked. Closes on a click outside or Esc.
-let openMenu = null;
-function checkMenu(anchor, options, selected, onChange) {
-  if (openMenu) { const was = openMenu.anchor; closeMenu(); if (was === anchor) return; }
-  const boxes = [];
-  const reset = el('button', {type: 'button', class: 'ds-check-reset', hidden: !selected.size,
-    onclick: () => { selected.clear(); boxes.forEach(b => { b.checked = false; }); changed(); }},
-    el('span', {class: 'ds-check-icon'}), el('span', {}, 'Reset'));
-  reset.firstChild.innerHTML = SVG(RESET);
-  const changed = () => { reset.hidden = !selected.size; onChange(); };
-  const menu = el('div', {class: 'ds-check-menu', role: 'menu'}, reset, ...options.map(o => {
-    const box = el('input', {type: 'checkbox', checked: selected.has(o.value),
-      onchange: e => { e.target.checked ? selected.add(o.value) : selected.delete(o.value); changed(); }});
-    boxes.push(box);
-    const mark = el('span', {class: 'ds-check-icon'});
-    mark.innerHTML = o.icon || '';
-    return el('label', {class: 'ds-check-item'}, box, o.icon ? mark : null, el('span', {}, o.label));
-  }));
-  anchor.closest('th').append(menu);
-  openMenu = {menu, anchor};
-  setTimeout(() => document.addEventListener('mousedown', outside), 0);
-  document.addEventListener("keydown", onMenuKey, true);
-}
-function outside(e) { if (openMenu && !openMenu.menu.contains(e.target) && !openMenu.anchor.contains(e.target)) closeMenu(); }
-function onMenuKey(e) { if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); closeMenu(); } }
-function closeMenu() {
-  if (!openMenu) return;
-  openMenu.menu.remove();
-  openMenu = null;
-  document.removeEventListener('mousedown', outside);
-  document.removeEventListener("keydown", onMenuKey, true);
-}
-
-// A filter button's look: highlighted with a count while it filters.
-function paintFilter(button, count, label) {
-  button.classList.toggle('active', count > 0);
-  button.dataset.count = count || '';
-  button.title = count ? `${label}: ${count} checked` : `Filter by ${label.toLowerCase()}`;
-  button.setAttribute('aria-label', button.title);
-}
-
-// [type] Column [search] — the funnel opens the types there are as a checkbox
-// list; the lens opens the search.
-function columnHeading(draw) {
-  const kinds = [...new Map(Object.values(data.kinds).map(([html, kind]) => [kind, html]))];
-  const type = el('button', {type: 'button', class: 'ds-th-btn ds-th-count'});
-  type.innerHTML = SVG(FUNNEL);
-  type.addEventListener('click', () => checkMenu(type, kinds.map(([kind, html]) => ({value: kind, label: kind, icon: html})),
-    viewFilter.kinds, () => { paintFilter(type, viewFilter.kinds.size, 'Type'); draw(); }));
-  paintFilter(type, viewFilter.kinds.size, 'Type');
-
-  const label = el('span', {}, 'Column');
-  const search = el('input', {
-    type: 'search', class: 'ds-th-search', value: viewFilter.q, placeholder: 'Search columns',
-    'aria-label': 'Search columns', spellcheck: 'false',
-    oninput: e => { viewFilter.q = e.target.value.trim(); lens.classList.toggle('active', !!viewFilter.q); draw(); },
-    onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); search.value = ''; search.dispatchEvent(new Event('input')); close(); } },
-    onblur: () => { if (!viewFilter.q) close(); },
-  });
-  const lens = el('button', {type: 'button', class: 'ds-th-btn' + (viewFilter.q ? ' active' : ''),
-    title: 'Search columns', 'aria-label': 'Search columns', onclick: () => open()});
-  lens.innerHTML = SVG(LENS);
-  const open = () => { label.hidden = lens.hidden = true; search.hidden = false; search.focus(); };
-  const close = () => { label.hidden = lens.hidden = false; search.hidden = true; };
-  if (viewFilter.q) { label.hidden = lens.hidden = true; } else { search.hidden = true; }
-  return el('span', {class: 'ds-th'}, type, label, lens, search);
-}
-
-// "Dashboards" opens not used + each dashboard as a checkbox list.
-function dashboardHeading(draw) {
-  const dashboards = new Map(Object.values(data.usedIn).flat().map(([id, name]) => [id, name]));
-  const button = el('button', {type: 'button', class: 'ds-th-btn ds-th-label ds-th-count'});
-  button.innerHTML = SVG(FUNNEL, 12) + '<span>Dashboards</span>';
-  const options = [{value: NOT_USED, label: 'Not used'}, ...[...dashboards].map(([id, name]) => ({value: id, label: name}))];
-  button.addEventListener('click', () => checkMenu(button, options, viewFilter.dash,
-    () => { paintFilter(button, viewFilter.dash.size, 'Dashboards'); draw(); }));
-  paintFilter(button, viewFilter.dash.size, 'Dashboards');
-  return el('span', {class: 'ds-th'}, button);
-}
-
-// A column's first distinct values as uploaded, each in a label — what makes
-// its type obvious at a glance — then how many distinct values it has
-// (`portal._examples` draws the same; none for a version built before the count).
-function examples(source) {
-  const labels = el('span', {class: 'col-examples'},
-    ...(data.examples[source] || []).map(v => el('span', {class: 'col-example', style: `--n:${v.length}`,
-      title: v, 'data-value': v}, v)));
-  const count = (data.distinct || {})[source];
-  if (count == null) return labels;
-  return el('span', {class: 'col-ex'}, labels,
-    el('span', {class: 'col-distinct', title: 'Distinct values'}, count.toLocaleString('en-US')));
-}
-
-// A click on an example shows its whole value — the label may cut it short —
-// in a small popover as plain text, to select as you would any text, with a
-// copy button beside it (a check for a moment once copied; where the clipboard
-// is refused — not https/localhost — the text is selected instead, ready for
-// Cmd/Ctrl+C). A click elsewhere or Esc closes it; a click inside it doesn't.
-const COPY = '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/>';
-const COPIED = '<path d="M3 8.5 6.5 12 13 4.5"/>';
+// A click on an example (a version built before profiles shows a column's
+// first values) shows its whole value — the label may cut it short — in a
+// small popover as plain text, to select. A click elsewhere or Esc closes it.
 let valuePop = null;
 panel.addEventListener('click', e => {
   const label = e.target.closest('.col-example');
   if (!label) return;
   closeValue();
   const rect = label.getBoundingClientRect();
-  const value = label.dataset.value ?? label.textContent;
-  const text = el('span', {class: 'ds-value-text'}, value);
-  const copy = el('button', {type: 'button', class: 'ds-value-copy', title: 'Copy', 'aria-label': 'Copy',
-    onclick: async () => {
-      try {
-        await navigator.clipboard.writeText(value);
-        copy.innerHTML = SVG(COPIED);
-        setTimeout(() => { copy.innerHTML = SVG(COPY); }, 1200);
-      } catch (err) {
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        getSelection().removeAllRanges();
-        getSelection().addRange(range);
-      }
-    }});
-  copy.innerHTML = SVG(COPY);
-  valuePop = el('div', {class: 'ds-value-pop', role: 'tooltip'}, text, copy);
+  valuePop = el('div', {class: 'ds-value-pop', role: 'tooltip'},
+    el('span', {class: 'ds-value-text'}, label.dataset.value ?? label.textContent));
   document.body.append(valuePop);
   valuePop.style.left = `${Math.min(rect.left + scrollX, scrollX + innerWidth - valuePop.offsetWidth - 12)}px`;
   valuePop.style.top = `${rect.bottom + scrollY + 6}px`;
@@ -298,112 +151,480 @@ function closeValue() {
   if (valuePop) { valuePop.remove(); valuePop = null; }
 }
 
-// The dashboards whose charts read the column, as links (the server works it
-// out from what each chart declares it reads).
-function usedIn(column) {
-  const links = (data.usedIn[column] || []).map(([href, name]) => el('a', {class: 'ref', href, title: name}, name));
-  return links.length ? el('span', {class: 'refs'}, ...links) : el('span', {class: 'muted'}, '—');
-}
-
-function table(heads, rows) {
-  return el('table', {class: 'ds-cols'},
-    el('thead', {}, el('tr', {}, ...heads.map(h => el('th', {}, h)))),
-    el('tbody', {}, ...rows));
-}
-
 // --- edit ------------------------------------------------------------------------
 
-// Each column a key, a name and a formula (the calc grammar over the uploaded
-// columns: `status`, `to_number(qty)`, `str2dt(day, YYYY-MM-DD)`, `to_bool(paid)`,
-// `to_list(tags)`), its description on the line under them; ✕ drops one, ＋
-// adds one. The type isn't chosen — it's what the formula gives.
-let sqlView = null;                // edit mode's SQL editor, while it's shown
+// The same list, drawn here from the rules being edited, beside a form for the
+// one picked: its key, name, description, tags and formula. The dataset's
+// own entry holds the settings: a dictionary's row limit, the uploads to keep,
+// a query's SQL. An item is a rule's `uid`, which a rename doesn't change.
+// Each rule remembers what it was (`was`): a changed, a new and a removed one
+// are marked in the list; a removed one can come back until Save.
+let nextUid = 0;
+const withUid = (r, was = r) => ({tags: [], label: '', description: '', service: false, ...r,
+  uid: 'r' + (nextUid++), was: was && {...was, tags: [...(was.tags || [])]}});
+const errors = new Map();          // uid -> why its formula doesn't build
+const previews = new Map();        // uid -> what its formula gives (POST …/column/check)
+let sqlView = null;                // the settings' SQL editor, while it's shown
+
+const ruleOf = uid => rules.find(r => r.uid === uid);
+const shownName = r => r.label || r.name || 'New column';
+const isChanged = r => r.was && ['name', 'formula', 'label', 'description', 'service']
+  .some(k => (r[k] || '') !== (r.was[k] || '')) || (r.was && r.tags.join(' ') !== r.was.tags.join(' '));
+const usedBy = r => (data.usedIn[(r.was || {}).name] || []);
+const kindOf = r => {
+  const p = previews.get(r.uid);
+  if (p) return [p.kind, p.word];
+  return (data.columnKinds || {})[r.name] || (data.columnKinds || {})[(r.was || {}).name] || ['other', 'other'];
+};
+const autoOf = r => [!r.description && 'nodesc', !usedBy(r).length && 'notused',
+  data.empties.includes((r.was || {}).name) && 'empty'].filter(Boolean);
 
 function showEdit() {
-  dropSqlView();
+  // From view mode, an item is a key: to its rule's uid.
+  const byKey = rules.find(r => r.name === list.selected && !r.removed);
+  if (byKey) list.selected = byKey.uid;
+  else if (!ruleOf(list.selected)) list.selected = '';
+  const add = el('button', {type: 'button', class: 'ds-btn is-primary', title: 'Add a column', 'aria-label': 'Add a column',
+    onclick: addColumn});
+  add.innerHTML = svg('plus');
+  const search = el('label', {class: 'ds-search'});
+  search.innerHTML = svg('search', 14) + '<input id="ds-q" type="search" placeholder="Search" aria-label="Search columns"'
+    + ' spellcheck="false" autocomplete="off"><kbd>/</kbd>';
+  const filter = el('button', {type: 'button', class: 'ds-btn', id: 'ds-filter', title: 'Filter and sort',
+    'aria-label': 'Filter and sort', 'aria-haspopup': 'menu', 'aria-expanded': 'false'});
+  filter.innerHTML = svg('filter');
+  const pane = el('aside', {class: 'ds-pane', 'aria-label': 'Columns'},
+    el('div', {class: 'ds-pane-head'}, search, filter, add),
+    el('div', {class: 'ds-chips', id: 'ds-chips', hidden: true}),
+    el('ul', {class: 'ds-list', id: 'ds-list'}));
+  panel.replaceChildren(el('div', {class: 'ds-split', id: 'ds-split'}, pane, el('div', {class: 'ds-insp', id: 'ds-insp'})));
   teardown = dropSqlView;
-  const formulas = new Map();      // rule -> its formula field, for a renamed part
-  const rows = rules.map((r, i) => {
-    let named = r.name;            // the last name it had: a cleared field keeps the link
-    const name = el('input', {
-      value: r.name, 'aria-label': 'Column name', spellcheck: 'false',
-      oninput: e => {
-        r.name = e.target.value.trim();
-        if (r.name && named && r.name !== named) renamePart(named, r.name, formulas);
-        if (r.name) named = r.name;
-        changed();
-      },
+  paintList();
+  paintForm();
+}
+
+// The list: the dataset's entry, then each rule — with what a dataset-view.js
+// filter reads, and a mark for what changed.
+function paintList() {
+  const ul = panel.querySelector('#ds-list');
+  if (!ul) return;
+  const set = el('a', {class: 'ds-item ds-item-set', href: base, 'data-key': ''},
+    el('span', {class: 'ds-tbox ds-tbox-set'}), el('span', {class: 'ds-item-text'},
+      el('span', {class: 'ds-item-name'}, data.name), el('span', {class: 'ds-item-sub'}, 'Settings')));
+  set.firstChild.innerHTML = isDict ? data.dictionaryIcon : svg('table');
+  const items = rules.map((r, i) => {
+    const [kind, word] = kindOf(r);
+    const marks = el('span', {class: 'ds-flags'});
+    const mark = (cls, title, name) => marks.insertAdjacentHTML('beforeend',
+      `<span class="ds-flag ${cls}" title="${esc(title)}">${svg(name, 13)}</span>`);
+    if (errors.has(r.uid)) mark('is-error', errors.get(r.uid), 'error');
+    if (r.removed) {
+      const back = el('button', {type: 'button', class: 'ds-btn', title: 'Keep the column', 'aria-label': `Keep ${shownName(r)}`,
+        style: 'min-width:24px;height:24px;border:0', onclick: e => { e.stopPropagation(); r.removed = false; changed(); paintList(); paintForm(); }});
+      back.innerHTML = svg('undo', 13);
+      marks.append(back);
+    } else if (!r.was) mark('is-new', 'New', 'plus');
+    else if (isChanged(r)) mark('is-changed', 'Changed', 'changed');
+    if (r.service) mark('', 'Hidden', 'hidden');
+    if (!r.description && !r.removed) mark('', 'No description', 'nodesc');
+    if (usedBy(r).length) marks.insertAdjacentHTML('beforeend',
+      `<span class="ds-used" title="Read by ${usedBy(r).length} dashboard(s)">${svg('dashboards', 12)}${usedBy(r).length}</span>`);
+    const sub = el('span', {class: 'ds-item-sub'});
+    if (r.label && r.name) sub.append(el('span', {class: 'ds-key'}, r.name));
+    for (const t of r.tags) sub.append(el('span', {class: 'ds-tag is-mini'}, t));
+    const box = el('span', {class: 'ds-tbox', title: word});
+    box.innerHTML = KIND_ICONS[kind] || KIND_ICONS.other || '';
+    const item = el('a', {
+      class: 'ds-item' + (r.removed ? ' is-removed' : ''), href: '#', 'data-key': r.uid, 'data-kind': kind, 'data-order': i,
+      'data-tags': [...r.tags, r.service ? 'hidden' : ''].join(' ').trim(), 'data-auto': autoOf(r).join(' '),
+      'data-name': shownName(r).toLowerCase(), 'data-search': `${r.name} ${r.label}`.toLowerCase(),
+      ...(r.was ? {} : {'data-new': ''}),
+    }, box, el('span', {class: 'ds-item-text'}, el('span', {class: 'ds-item-name'}, shownName(r)),
+      sub.childNodes.length ? sub : null), marks);
+    return el('li', {}, item);
+  });
+  ul.replaceChildren(el('li', {}, set), el('li', {class: 'ds-list-rule', role: 'separator'}), ...items);
+  list.attach();
+  dragging();
+  paintErrors();
+}
+
+// Moving a column: only in the dataset's order with nothing filtered — in
+// another order a place in the list says nothing of its place in the dataset.
+function dragging() {
+  const on = list.state.sort === 'order' && !list.filtered();
+  for (const a of panel.querySelectorAll('#ds-list .ds-item[data-order]')) {
+    a.draggable = on;
+    if (on && !a.querySelector('.ds-drag')) a.insertAdjacentHTML('afterbegin', `<span class="ds-drag" title="Drag to move">${svg('drag', 14)}</span>`);
+  }
+}
+let dragged = null;
+panel.addEventListener('dragstart', e => {
+  const a = e.target.closest('.ds-item[data-order]');
+  if (!a || mode !== 'edit') return;
+  dragged = a.dataset.key;
+  a.classList.add('is-dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', dragged);
+});
+panel.addEventListener('dragover', e => {
+  const a = e.target.closest('.ds-item[data-order]');
+  if (!dragged || !a) return;
+  e.preventDefault();
+  const after = e.offsetY > a.offsetHeight / 2;
+  for (const x of panel.querySelectorAll('.is-drop-before, .is-drop-after')) x.classList.remove('is-drop-before', 'is-drop-after');
+  a.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+});
+panel.addEventListener('drop', e => {
+  const a = e.target.closest('.ds-item[data-order]');
+  if (!dragged || !a) return;
+  e.preventDefault();
+  const moved = ruleOf(dragged);
+  const target = ruleOf(a.dataset.key);
+  if (moved && target && moved !== target) {
+    rules.splice(rules.indexOf(moved), 1);
+    rules.splice(rules.indexOf(target) + (a.classList.contains('is-drop-after') ? 1 : 0), 0, moved);
+    changed();
+  }
+  dragged = null;
+  paintList();
+});
+panel.addEventListener('dragend', () => { dragged = null; paintList(); });
+
+function addColumn() {
+  const r = withUid({name: '', formula: ''}, null);
+  rules.push(r);
+  changed();
+  list.state.q = '';
+  list.state.tags.clear();
+  list.state.kinds.clear();
+  paintList();
+  list.select(r.uid);
+  panel.querySelector('.ds-card [data-field="name"]')?.focus();
+}
+
+// The inspector: the picked rule's form, or the dataset's settings.
+function paintForm() {
+  const insp = panel.querySelector('#ds-insp');
+  if (!insp) return;
+  dropSqlView();
+  const r = ruleOf(list.selected);
+  insp.replaceChildren(r ? columnForm(r) : settingsForm());
+  list.positions();
+}
+
+function field(label, input, {wide = false, after = null} = {}) {
+  return el('label', {class: 'ds-field' + (wide ? ' is-wide' : '')}, label, input, after);
+}
+
+function columnForm(r) {
+  const [kind, word] = kindOf(r);
+  const head = el('header', {class: 'ds-card-head'});
+  const box = el('span', {class: 'ds-tbox is-big', title: word});
+  box.innerHTML = KIND_ICONS[kind] || '';
+  const title = el('h2', {}, shownName(r));
+  const autos = el('div', {class: 'ds-tags'});
+  const paintAutos = () => {
+    autos.innerHTML = autoOf(r).map(a => `<span class="ds-tag is-auto" title="${esc(AUTO[a][2])}">${svg(AUTO[a][0], 11)}${esc(AUTO[a][1])}</span>`).join('');
+  };
+  paintAutos();
+  const nav = el('div', {class: 'ds-nav'}, el('span', {class: 'ds-pos'}));
+  nav.insertAdjacentHTML('beforeend', `<button type="button" class="ds-btn ds-prev" title="The column before (⌥↑)" aria-label="The column before">${svg('prev')}</button>`
+    + `<button type="button" class="ds-btn ds-next" title="The next column (⌥↓)" aria-label="The next column">${svg('next')}</button>`);
+  head.append(box, el('div', {class: 'ds-card-title'}, title, autos), nav);
+  const card = el('section', {class: 'ds-card', 'data-key': r.uid}, head);
+  if (r.removed) {
+    const back = el('button', {type: 'button', class: 'ds-btn', onclick: () => { r.removed = false; changed(); paintList(); paintForm(); }});
+    back.innerHTML = svg('undo') + '<span>Keep the column</span>';
+    card.append(el('p', {class: 'ds-lead'}, 'Removed: Save drops it.'), back);
+    return card;
+  }
+  const relist = () => { title.textContent = shownName(r); paintAutos(); paintList(); };
+
+  const key = el('input', {class: 'ds-input mono', value: r.name, 'data-field': 'name', spellcheck: 'false',
+    autocomplete: 'off', 'aria-label': 'Key'});
+  const keyNote = el('span', {class: 'ds-note', hidden: true});
+  const paintKeyNote = () => {
+    const was = (r.was || {}).name;
+    const n = usedBy(r).length;
+    keyNote.hidden = !was || was === r.name;
+    keyNote.innerHTML = keyNote.hidden ? '' : `${svg('checks', 13)}Was <span class="ds-key">${esc(was)}</span>`
+      + (n ? ` · ${n} dashboard${n > 1 ? 's' : ''} follow${n > 1 ? '' : 's'}` : '');
+  };
+  key.addEventListener('input', () => {
+    const before = r.name;
+    r.name = key.value.trim();
+    if (before && r.name && before !== r.name) renamePart(before, r.name);
+    label.placeholder = r.name;
+    paintKeyNote();
+    changed();
+    relist();
+    checkSoon(r);
+  });
+  paintKeyNote();
+  const label = el('input', {class: 'ds-input', value: r.label, 'data-field': 'label', placeholder: r.name,
+    maxlength: data.nameLimit, spellcheck: 'false', 'aria-label': 'Name',
+    oninput: e => { r.label = e.target.value.trim(); changed(); relist(); }});
+  const about = el('textarea', {class: 'ds-input', 'data-field': 'description', maxlength: data.descriptionLimit,
+    rows: 2, placeholder: 'What the column holds', 'aria-label': 'Description'});
+  about.value = r.description;
+  const count = el('span', {class: 'ds-count'}, `${r.description.length} / ${data.descriptionLimit}`);
+  about.addEventListener('input', () => {
+    r.description = about.value.trim();
+    count.textContent = `${about.value.length} / ${data.descriptionLimit}`;
+    changed();
+    relist();
+  });
+  const formula = formulaField(r);
+  const foot = el('div', {class: 'ds-form-foot'});
+  const n = usedBy(r).length;
+  const remove = el('button', {type: 'button', class: 'ds-btn is-danger ds-badge-wrap',
+    title: n ? `Remove the column: ${n} dashboard(s) read it` : 'Remove the column', 'aria-label': 'Remove the column',
+    onclick: () => { r.removed = true; changed(); paintList(); paintForm(); }});
+  remove.innerHTML = svg('trash') + (n ? `<span class="ds-badge">${n}</span>` : '');
+  foot.append(remove);
+  foot.insertAdjacentHTML('beforeend', '<span class="ds-keys"><span><kbd>⌥</kbd><kbd>↓</kbd>next, the cursor stays in its field</span></span>');
+  card.append(el('div', {class: 'ds-form'},
+    field('Key', key, {after: keyNote}),
+    field('Name', label),
+    field('Description', about, {wide: true, after: count}),
+    field('Tags', tagField(r, relist), {wide: true}),
+    formula), foot);
+  if (r.was && !errors.has(r.uid) && previews.has(r.uid)) paintCheck(r, card);
+  return card;
+}
+
+// --- the formula: Read as, and what it gives --------------------------------------
+
+// The functions that read text as a type, by type: Read as wraps the column the
+// formula reads in one (the type isn't chosen — the formula gives it).
+const READ_AS = [
+  ['text', 'text', c => c],
+  ['number', 'number', c => `to_number(${c})`],
+  ['date', 'date / time', c => `str2dt(${c}, YYYY-MM-DD)`],
+  ['boolean', 'yes / no', c => `to_bool(${c})`],
+  ['list', 'list', c => `to_list(${c}, ;)`],
+];
+const WRAPPED = /^\s*(?:to_number|to_bool|str2dt|to_list)\(\s*([\p{L}_][\p{L}\p{N}_]*)\s*[,)]/u;
+const BARE = /^\s*([\p{L}_][\p{L}\p{N}_]*)\s*$/u;
+
+function formulaField(r) {
+  const input = el('input', {value: r.formula, 'data-field': 'formula', spellcheck: 'false', autocomplete: 'off',
+    'aria-label': 'Formula', placeholder: r.name || 'e.g. to_number(qty)'});
+  const wrap = el('div', {class: 'ds-input ds-formula-box' + (errors.has(r.uid) ? ' is-error' : '')}, input);
+  const column = () => (WRAPPED.exec(r.formula || '') || BARE.exec(r.formula || r.name || '') || [])[1];
+  {
+    const read = el('button', {type: 'button', class: 'ds-btn ds-read-as', title: 'Read as: writes the formula',
+      'aria-label': 'Read as', hidden: column() === undefined});
+    read.innerHTML = (KIND_ICONS[kindOf(r)[0]] || '') + svg('chev', 11);
+    read.addEventListener('click', () => {
+      if (wrap.querySelector('.ds-menu')) { wrap.querySelector('.ds-menu').remove(); return; }
+      const menu = el('div', {class: 'ds-menu', role: 'menu'});
+      for (const [kind, word, make] of READ_AS) {
+        const b = el('button', {type: 'button', class: 'ds-mi', onclick: () => {
+          const c = column() || r.name;
+          r.formula = input.value = make(c);
+          menu.remove();
+          changed();
+          checkSoon(r, 0);
+        }});
+        b.innerHTML = `<span class="ds-kind">${KIND_ICONS[kind] || ''}</span><span>${esc(word)}</span>`;
+        menu.append(b);
+      }
+      wrap.append(menu);
     });
-    const formula = el('input', {
-      class: 'mono', value: r.formula, 'aria-label': `${r.name} formula`, spellcheck: 'false',
-      placeholder: 'e.g. to_number(qty)',
-      oninput: e => { r.formula = e.target.value.trim(); changed(); },
+    wrap.append(read);
+  }
+  wrap.style.position = 'relative';
+  input.addEventListener('input', () => {
+    r.formula = input.value.trim();
+    wrap.querySelector('.ds-read-as').hidden = column() === undefined;
+    changed();
+    checkSoon(r);
+  });
+  const note = el('span', {class: 'ds-note ds-check-note'});
+  if (errors.has(r.uid)) { note.classList.add('is-error'); note.innerHTML = svg('error', 13) + esc(errors.get(r.uid)); }
+  return field('Formula', wrap, {wide: true, after: note});
+}
+
+// What the formula gives, asked a moment after the last key — over the
+// upload's first rows (POST …/column/check): its type and a few values, or why
+// it doesn't build. The error stays with its column until fixed.
+let checkTimer = 0;
+function checkSoon(r, wait = 450) {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(() => check(r), wait);
+}
+
+async function check(r) {
+  if (!r.name) return;
+  const asked = text;
+  const res = await fetch(`${base}/column/check`, {method: 'POST', body: new URLSearchParams({mapping: text, column: r.name})});
+  const body = await res.json().catch(() => ({}));
+  if (asked !== text) return;                    // edited again meanwhile
+  if (res.ok) {
+    errors.delete(r.uid);
+    previews.set(r.uid, body);
+  } else {
+    const named = rules.find(x => x.name === body.column && !x.removed) || r;
+    if (named !== r) errors.delete(r.uid);
+    errors.set(named.uid, body.error || 'This formula does not build');
+    previews.delete(named.uid);
+  }
+  paintList();
+  const card = panel.querySelector(`.ds-card[data-key="${r.uid}"]`);
+  if (card) paintCheck(r, card);
+}
+
+function paintCheck(r, card) {
+  const note = card.querySelector('.ds-check-note');
+  const box = card.querySelector('.ds-formula-box');
+  if (!note) return;
+  box?.classList.toggle('is-error', errors.has(r.uid));
+  note.classList.toggle('is-error', errors.has(r.uid));
+  note.classList.toggle('is-ok', !errors.has(r.uid));
+  if (errors.has(r.uid)) { note.innerHTML = svg('error', 13) + esc(errors.get(r.uid)); return; }
+  const p = previews.get(r.uid);
+  if (!p) { note.innerHTML = ''; return; }
+  const parts = [p.word, `${p.distinct.toLocaleString('en-US')} values`];
+  if (p.empty) parts.push(`${p.empty.toLocaleString('en-US')} empty`);
+  if (p.min != null) parts.push(`${p.min} to ${p.max}`);
+  else if (p.top && p.top.length) parts.push(p.top.map(([v]) => v).join(', '));
+  note.innerHTML = svg('check', 13) + esc(parts.join(' · '));
+  const big = card.querySelector('.ds-tbox.is-big');
+  if (big) big.innerHTML = KIND_ICONS[p.kind] || '';
+  const read = card.querySelector('.ds-read-as');
+  if (read) read.innerHTML = (KIND_ICONS[p.kind] || '') + svg('chev', 11);
+}
+
+// The count of the columns with an error, beside Save: a click picks the first.
+const errorsBtn = document.getElementById('ds-errors');
+function paintErrors() {
+  if (!errorsBtn) return;
+  const live = [...errors.keys()].filter(uid => ruleOf(uid) && !ruleOf(uid).removed);
+  errorsBtn.hidden = !live.length;
+  errorsBtn.innerHTML = svg('error', 14) + live.length;
+  errorsBtn.title = `${live.length} column${live.length > 1 ? 's have' : ' has'} an error: click to see`;
+}
+errorsBtn?.addEventListener('click', () => {
+  const first = [...errors.keys()].find(uid => ruleOf(uid) && !ruleOf(uid).removed);
+  if (!first) return;
+  if (mode !== 'edit') setMode('edit');
+  list.select(first, {keepUrl: true});
+});
+
+// --- tags -------------------------------------------------------------------------
+
+// A column's tags: its own labels, and `hidden` (a service column — built and
+// kept, never read by a chart). The field offers `hidden` first, then the
+// group's tags; Enter or a comma makes a new one.
+const TAG = /^[a-z0-9][a-z0-9-]*$/;
+function tagField(r, relist) {
+  const box = el('div', {class: 'ds-input ds-tag-box'});
+  const input = el('input', {'data-field': 'tags', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Add a tag',
+    placeholder: 'Add a tag'});
+  let menu = null;
+  const paint = () => {
+    for (const c of box.querySelectorAll('.ds-tag')) c.remove();
+    const chips = [...(r.service ? ['hidden'] : []), ...r.tags].map(t => {
+      const chip = el('span', {class: 'ds-tag', title: t === 'hidden' ? 'Hidden: built and kept, but no chart reads it' : ''});
+      chip.innerHTML = (t === 'hidden' ? svg('hidden', 11) : '') + esc(t);
+      const x = el('button', {type: 'button', class: 'ds-x', 'aria-label': `Remove the tag ${t}`, onclick: () => drop(t)});
+      x.innerHTML = svg('x', 10);
+      chip.append(x);
+      return chip;
     });
-    formulas.set(r, formula);
-    const drop = el('button', {
-      type: 'button', class: 'col-drop', title: 'Drop this column', 'aria-label': `Drop ${r.name}`,
-      onclick: () => { rules.splice(i, 1); changed(); showEdit(); },
-    }, '✕');
-    // A service column stays in the dataset but never reaches dashboards. A
-    // dictionary has none: every column is for the filters.
-    const service = isDict && !r.service ? null : el('button', {
-      type: 'button', class: 'col-service-toggle' + (r.service ? ' active' : ''),
-      title: r.service ? 'Service column — click to allow it in dashboards' : 'Make it a service column (not for dashboards)',
-      'aria-pressed': r.service ? 'true' : 'false', 'aria-label': `Service column ${r.name}`,
-      onclick: () => { r.service = !r.service; changed(); showEdit(); },
-    });
-    if (service) service.innerHTML = data.serviceIcon;
-    // The icon's slot is kept even before a column has a type (new, renamed).
-    // What people read: the name, and under the row the description.
-    const label = el('input', {
-      class: 'col-label-field', value: r.label || '', placeholder: 'Name', maxlength: data.nameLimit,
-      'aria-label': `Name of ${r.name || 'the column'}`, spellcheck: 'false',
-      oninput: e => { r.label = e.target.value.trim(); changed(); },
-    });
-    return [el('tr', {class: 'col-main'}, el('td', {}, el('span', {class: 'col-icon'}, icon(r.name)), name),
-      el('td', {}, label), el('td', {}, formula), el('td', {class: 'col-actions'}, service, drop)),
-      descriptionRow(r)];
-  }).flat();
-  const add = el('button', {
-    type: 'button', class: 'col-add', title: 'Add a column', 'aria-label': 'Add a column',
-    onclick: () => {
-      rules.push({name: '', formula: ''});
-      showEdit();
-      const inputs = panel.querySelectorAll('input[aria-label="Column name"]');
-      inputs[inputs.length - 1].focus();
-    },
-  }, '＋');
-  // The ＋ heads the actions column, as on the list pages, after the clock;
-  // the SQL is a box of its own under the columns.
-  const actions = el('span', {class: 'col-head-actions'}, keepButton(), add);
-  panel.replaceChildren(isDict ? el('div', {class: 'ds-type'}, rowLimitField()) : '', el('div', {class: 'ds-box'}, table(['Column', 'Name', 'Formula', actions], rows)),
-    source ? sqlEditor() : '');
+    box.prepend(...chips);
+  };
+  const add = t => {
+    t = t.trim().toLowerCase();
+    if (!t) return;
+    if (t === 'hidden' && isDict) { toast('A dictionary has no hidden columns'); return; }
+    if (t === 'hidden') r.service = true;
+    else if (!TAG.test(t) || t.length > data.tagLimit) { toast(`A tag is lower-case letters, digits and -, at most ${data.tagLimit} characters`); return; }
+    else if (!r.tags.includes(t)) r.tags.push(t);
+    input.value = '';
+    changed();
+    paint();
+    relist();
+    offer();
+  };
+  const drop = t => {
+    if (t === 'hidden') r.service = false; else r.tags = r.tags.filter(x => x !== t);
+    changed();
+    paint();
+    relist();
+  };
+  const close = () => { menu?.remove(); menu = null; };
+  const offer = () => {
+    close();
+    const q = input.value.trim().toLowerCase();
+    const known = {...data.tags};
+    for (const x of rules) for (const t of x.tags) known[t] = known[t] || 1;
+    const have = new Set([...(r.service ? ['hidden'] : []), ...r.tags]);
+    // A dictionary has no service columns: no `hidden` there.
+    const offers = [...(isDict ? [] : [['hidden', 'built, no chart reads it']]), ...Object.keys(known).sort().map(t => [t, String(known[t])])]
+      .filter(([t]) => !have.has(t) && t.startsWith(q));
+    menu = el('div', {class: 'ds-menu', role: 'listbox'});
+    for (const [t, sub] of offers.slice(0, 12)) {
+      const b = el('button', {type: 'button', class: 'ds-mi', onmousedown: e => { e.preventDefault(); add(t); }});
+      b.innerHTML = `<span class="ds-tag">${t === 'hidden' ? svg('hidden', 11) : ''}${esc(t)}</span><span class="ds-n">${esc(sub)}</span>`;
+      menu.append(b);
+    }
+    if (q && !offers.some(([t]) => t === q)) {
+      menu.insertAdjacentHTML('beforeend', `<div class="ds-mi" style="cursor:default;color:var(--muted)">Enter: make the tag <span class="ds-tag">${esc(q)}</span></div>`);
+    }
+    if (menu.childNodes.length) box.append(menu); else menu = null;
+  };
+  input.addEventListener('focus', offer);
+  input.addEventListener('input', offer);
+  input.addEventListener('blur', () => setTimeout(close, 100));
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(input.value); }
+    else if (e.key === 'Backspace' && !input.value) {
+      const last = r.tags.length ? r.tags[r.tags.length - 1] : (r.service ? 'hidden' : null);
+      if (last) drop(last);
+    } else if (e.key === 'Escape' && menu) { e.stopPropagation(); close(); }
+  });
+  box.append(input);
+  paint();
+  return box;
+}
+
+// ⌥↓ / ⌥↑: the next / previous column, the cursor in the same field — to
+// write the descriptions of a filtered list one after another.
+document.addEventListener('keydown', e => {
+  if (mode !== 'edit' || !e.altKey || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+  e.preventDefault();
+  const fieldName = document.activeElement?.dataset?.field;
+  list.step(e.key === 'ArrowDown' ? 1 : -1);
+  if (fieldName) panel.querySelector(`.ds-card [data-field="${fieldName}"]`)?.focus();
+});
+
+// --- the dataset's settings ---------------------------------------------------------
+
+function settingsForm() {
+  const head = el('header', {class: 'ds-card-head'});
+  const box = el('span', {class: 'ds-tbox is-big ds-tbox-set'});
+  box.innerHTML = isDict ? data.dictionaryIcon : svg('table');
+  head.append(box, el('div', {class: 'ds-card-title'}, el('h2', {}, data.name)));
+  const settings = el('div', {class: 'ds-settings'},
+    isDict ? rowLimitField() : null,
+    keepField(),
+    source ? sqlEditor() : null);
+  return el('section', {class: 'ds-card', 'data-key': ''}, head, settings);
 }
 
 // A period names two columns of the mapping, its parts: `to_period(check_in,
-// check_out)`. A part renamed in its row is renamed in the period too.
+// check_out)`. A part renamed is renamed in the period too.
 const PERIOD = /^\s*to_period\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*$/;
-function renamePart(old, now, formulas) {
-  for (const [r, field] of formulas) {
+function renamePart(old, now) {
+  for (const r of rules) {
     const m = PERIOD.exec(r.formula || '');
     if (!m || (m[1] !== old && m[2] !== old)) continue;
     const [start, end] = [m[1], m[2]].map(p => p === old ? now : p);
-    r.formula = field.value = `to_period(${start}, ${end})`;
+    r.formula = `to_period(${start}, ${end})`;
   }
-}
-
-// Under each column's row, its description: one line that grows with the
-// text, as long as the key, name and formula fields together.
-function descriptionRow(r) {
-  const about = el('textarea', {
-    class: 'col-desc-field', placeholder: 'Description', maxlength: data.descriptionLimit, rows: 1,
-    'aria-label': `Description of ${r.name || 'the column'}`,
-    oninput: e => { r.description = e.target.value.trim(); fit(); changed(); },
-  });
-  about.value = r.description || '';
-  const fit = () => { about.style.height = 'auto'; about.style.height = about.scrollHeight + 'px'; };
-  requestAnimationFrame(fit);
-  return el('tr', {class: 'col-desc-row'}, el('td', {colspan: 3}, about), el('td'));
 }
 
 // The mapping's `type:` — a regular dataset or a dictionary (an `id`, a `name`
@@ -465,42 +686,21 @@ function rowLimitField() {
     onclick: () => { scale(up); field.focus(); },
   }, up ? '▴' : '▾');
   const arrows = el('span', {class: 'ds-row-limit-steps'}, step(true, '×10'), step(false, '÷10'));
-  return el('label', {class: 'ds-row-limit-wrap', title}, el('span', {}, 'limit'),
-    el('span', {class: 'ds-row-limit-box'}, field, arrows));
+  return el('label', {class: 'ds-field', title}, 'Row limit',
+    el('span', {class: 'ds-row-limit-wrap'}, el('span', {class: 'ds-row-limit-box'}, field, arrows)));
 }
 
 // The mapping's `history:` — how many uploads before the one in use to keep
-// (0: only that one). The clock shows the number; a click turns it into a
-// field, which Enter or a click away keeps and Esc leaves.
-function keepButton() {
-  const title = `Uploads to keep before the one in use: ${keep}`;
-  const btn = el('button', {
-    type: 'button', class: 'col-keep', title, 'aria-label': title,
-    onclick: () => {
-      const field = el('input', {
-        type: 'number', min: '0', step: '1', value: String(keep), class: 'col-keep-field',
-        'aria-label': 'Uploads to keep before the one in use',
-      });
-      let done = false;
-      const finish = commit => {
-        if (done) return;
-        done = true;
-        const n = Number(field.value);
-        if (commit && Number.isInteger(n) && n >= 0 && n !== keep) { keep = n; changed(); }
-        showEdit();
-      };
-      field.addEventListener('keydown', e => {
-        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
-      });
-      field.addEventListener('blur', () => finish(true));
-      btn.replaceWith(field);
-      field.focus();
-      field.select();
-    },
-  }, el('span', {class: 'col-keep-count'}, String(keep)));
-  btn.insertAdjacentHTML('afterbegin', data.historyIcon);
-  return btn;
+// (0: only that one).
+function keepField() {
+  const input = el('input', {type: 'number', min: '0', step: '1', value: String(keep), class: 'ds-input ds-num',
+    'data-field': 'keep', 'aria-label': 'Uploads to keep before the one in use'});
+  input.addEventListener('change', () => {
+    const n = Number(input.value);
+    if (Number.isInteger(n) && n >= 0 && n !== keep) { keep = n; changed(); }
+    else input.value = String(keep);
+  });
+  return el('label', {class: 'ds-field'}, 'Uploads to keep before the one in use', input);
 }
 
 // A query dataset's source: the connection and the SQL. A changed query runs
@@ -535,12 +735,14 @@ function changed() {
 
 // The YAML the server writes (column_map.dump): a dictionary's `type:` and
 // `row_limit:` first; each column's formula on a line of its own, then its
-// name and description. A column still without a key is left out until it has one.
-function dump(list) {
-  const lines = list.filter(r => r.name)
+// name, description and tags. A column still without a key is left out until
+// it has one; a removed one is left out.
+function dump(found) {
+  const lines = found.filter(r => r.name && !r.removed)
     .map(r => `  ${scalar(r.name)}:\n    formula: ${scalar(r.formula || r.name)}`
       + (r.label ? `\n    name: ${scalar(r.label)}` : '')
       + (r.description ? '\n' + textLines('description', r.description) : '')
+      + (r.tags.length ? `\n    tags: [${r.tags.map(scalar).join(', ')}]` : '')
       + (r.service ? '\n    service: true' : ''));
   return typeBlock() + sourceBlock() + (keep ? `history: ${keep}\n` : '')
     + 'columns:\n' + lines.join('\n') + '\n' + topBlock(text, 'permissions');
@@ -611,7 +813,9 @@ function showCode() {
 async function reread() {
   const res = await post('/mapping/check', text);
   if (!res.ok) { toast(res.error); return false; }
-  rules = res.rules;
+  rules = res.rules.map(r => withUid(r, data.rules.find(o => o.name === r.name) || null));
+  errors.clear();
+  previews.clear();
   source = res.source;
   keep = res.history || 0;
   isDict = res.dictionary != null;
@@ -1015,7 +1219,9 @@ function updateSave() {
 discardBtn.addEventListener('click', () => {
   if (!confirm('Discard your unsaved changes?')) return;
   text = data.mapping;
-  rules = data.rules.map(r => ({...r}));
+  rules = data.rules.map(r => withUid(r));
+  errors.clear();
+  previews.clear();
   source = data.source && {...data.source};
   keep = data.history || 0;
   isDict = data.dictionary != null;
@@ -1083,4 +1289,5 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
 if (data.building) watch();
-showView();                      // the server drew the table; this adds its filters
+rules = data.rules.map(r => withUid(r));
+list.attach();                   // the server drew the view; this adds its filters
