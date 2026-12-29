@@ -47,6 +47,7 @@ column of every type to filter.
   - [Edit columns with UI](#edit-columns-with-ui)
   - [Edit columns with code](#edit-columns-with-code)
   - [Find a column](#find-a-column)
+  - [Explore a dataset](#explore-a-dataset)
   - [Name and describe a column](#name-and-describe-a-column)
   - [Compare dataset versions](#compare-dataset-versions)
   - [Set dataset permissions](#set-dataset-permissions)
@@ -544,6 +545,32 @@ columns quickly. A tag changes no data, so saving needs no build.
 ```
 
 ![Finding the numbers, then tagging two of them money](../media/column-tags.webp)
+
+### Explore a dataset
+
+Ask a question about a dataset, and get the answer as a chart. Explore mode
+is on while the AI assistant is on.
+
+1. Open the dataset and click **explore** (the magnifying glass) in the mode
+   switch.
+2. Click a column in the list to put it into your question, or click one of
+   the first questions. They come from the columns.
+3. Type your question and press Enter.
+
+The assistant answers in text. When a chart answers the question, the chart
+shows under the answer. It is a dashboard card: its filter button, tooltips
+and clicks work as on a dashboard. A click on a bar filters every chart of the
+thread. **Chart | YAML** under an answer shows the chart's YAML.
+
+The assistant reads the names, types and descriptions of the columns, never
+the rows. Each column's description shows under its name in the list, so you
+can see what to ask about.
+
+The browser keeps the thread for seven days. **＋** starts a new thread. The
+dashboard button makes a dashboard of the thread, under the name that you
+give.
+
+![Asking about orders: revenue by channel, then orders by week, and a click on a week filters both](../media/explore.webp)
 
 ### Name and describe a column
 

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-29
+
+### Added
+
+- **Explore: talk to a dataset.** The dataset page has a sixth mode,
+  **explore** (the magnifying glass), while the AI assistant is on. Someone
+  else's dataset gets a view | explore switch.
+  - Ask a question about the data. The assistant answers in text, and adds a
+    chart when a chart answers the question.
+  - Each chart is a live dashboard card: its filter button, tooltips and
+    clicks work as on a dashboard. A click on a bar filters every card of the
+    thread.
+  - **Chart | YAML** under an answer shows the chart's YAML in place of its
+    card.
+  - The column list stays on the left, with each column's description under
+    its name. A click on a column puts it into the question.
+  - The first questions come from the columns, for example "Sum of amount by
+    Sales channel".
+  - The assistant reads the columns only, never the rows.
+  - The browser keeps the thread for seven days. **＋** starts a new one.
+  - The dashboard button makes a dashboard of the thread, under the name that
+    you give.
+
+### Changed
+
+- `/execute?editing=0` draws a dashboard with no editor controls.
+- `/d/<group>/new` takes `yaml_text`: the new dashboard is that YAML, under
+  the name given.
+- The tests turn the AI assistant off, also when the machine has a key.
+
 ## [0.45.0] - 2026-12-27
 
 ### Added
@@ -2115,7 +2145,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.45.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.0...HEAD
+[0.46.0]: https://github.com/dankor/fireflyer/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/dankor/fireflyer/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/dankor/fireflyer/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/dankor/fireflyer/compare/v0.42.0...v0.43.0

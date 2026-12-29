@@ -17,6 +17,8 @@
 //            (the chart builder's filter rows) —
 //            from the server (GET …/access); a role not listed may not. Save
 //            posts them with the mapping's
+//   explore  ask about the data, answered with charts (dataset-explore.js) —
+//            while the AI assistant is on
 //
 // The mapping's YAML is the one source of truth: the form writes it as you go,
 // the code editor edits it directly, and leaving the code editor has the server
@@ -39,6 +41,7 @@ import {yamlStyle, scalarColours, editorTheme} from 'fireflyer/yaml-look';
 import {stepPair} from 'fireflyer/diff-view';
 import {sqlEditor as sqlCodeEditor} from 'fireflyer/sql-editor';
 import {ColumnList, svg, esc, AUTO, KIND_ICONS} from 'fireflyer/dataset-view';
+import {Explore} from 'fireflyer/dataset-explore';
 
 const data = JSON.parse(document.getElementById('ds-data').textContent);
 const panel = document.getElementById('ds-columns');
@@ -86,7 +89,7 @@ async function setMode(next, opts = {}) {
   for (const b of modes.querySelectorAll('button')) b.classList.toggle('active', b.dataset.mode === mode);
   panel.dataset.mode = mode;
   paintType();
-  ({view: showView, edit: showEdit, code: showCode, compare: showCompare, access: showAccess})[mode](opts);
+  ({view: showView, edit: showEdit, code: showCode, compare: showCompare, access: showAccess, explore: showExplore})[mode](opts);
 }
 
 function el(tag, attrs = {}, ...children) {
@@ -125,6 +128,18 @@ async function showView() {
     panel.innerHTML = res.ok ? await res.text() : initialView;
   }
   list.attach();
+}
+
+// Explore: the published columns' list (what the charts read — not an
+// unsaved edit), and the thread in the inspector's place.
+const exploreData = document.getElementById('dx-data');
+const explore = exploreData && new Explore(panel, JSON.parse(exploreData.textContent));
+
+function showExplore() {
+  panel.innerHTML = initialView;
+  list.attach();
+  explore.show();
+  teardown = () => explore.hide();
 }
 
 // A click on an example (a version built before profiles shows a column's

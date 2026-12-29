@@ -1,7 +1,8 @@
 {#- A dataset's columns in view mode: the list, then an inspector for the
     dataset and one for each column, all but the selected one hidden
     (dataset_view.py). dataset-columns.js filters, sorts and selects. -#}
-<div class="ds-split" id="ds-split">
+{#- `data-starters`: explore mode's first questions (`dataset_view.starters`). -#}
+<div class="ds-split" id="ds-split" data-starters="{{ starters|tojson|forceescape }}">
 <aside class="ds-pane" aria-label="Columns">
   <div class="ds-pane-head">
     <label class="ds-search">{{ icon("search", 14) }}<input id="ds-q" type="search" placeholder="Search"
@@ -26,7 +27,9 @@
       <span class="ds-tbox" title="{{ it.kind_word }}">{{ it.kind_icon }}</span>
       <span class="ds-item-text"><span class="ds-item-name">{{ it.shown }}</span>
         {%- if it.label or it.tags %}<span class="ds-item-sub">{% if it.label %}<span class="ds-key">{{ it.key }}</span>{% endif %}
-        {%- for t in it.tags %}<span class="ds-tag is-mini">{{ t }}</span>{% endfor %}</span>{% endif %}</span>
+        {%- for t in it.tags %}<span class="ds-tag is-mini">{{ t }}</span>{% endfor %}</span>{% endif %}
+        {#- Explore mode shows it: what to ask about (dataset-explore.css). -#}
+        {%- if it.description %}<span class="ds-item-desc" title="{{ it.description }}">{{ it.description }}</span>{% endif %}</span>
       <span class="ds-flags">
         {%- if it.hidden %}<span class="ds-flag" title="{{ hidden_title }}">{{ icon("hidden", 13) }}</span>{% endif %}
         {%- if "nodesc" in it.auto %}<span class="ds-flag" title="No description">{{ icon("nodesc", 13) }}</span>{% endif %}

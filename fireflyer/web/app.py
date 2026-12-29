@@ -1028,8 +1028,11 @@ def _current_author(request: Request) -> str:
 
 @app.post("/d/{group}/new")
 async def portal_new(
-    group: str, request: Request, name: str = Form(""), description: str = Form("")
+    group: str, request: Request, name: str = Form(""), description: str = Form(""),
+    yaml_text: str = Form(""), source: str = Form(""),
 ):
+    """A new dashboard: a blank one — or `yaml_text` (a dataset's explore
+    thread), its bare references read from group `source`."""
     if refused := _read_only(request):
         return refused
     store = _dash_store(request)
@@ -1037,8 +1040,13 @@ async def portal_new(
         return _no_group()
     wanted = name.strip() or _free_name(store, "Untitled dashboard")
     _log(request, "create", "dashboard", wanted, description=description.strip())
+    text = _empty_yaml(wanted, description.strip())
+    if yaml_text.strip():
+        text = portal_mod.set_yaml_name(yaml_text, wanted)
+        if _groups_on() and source and source != store.group_name:
+            text = qualify_refs(text, source, _inline_names(text))
     try:
-        new_id = store.create(_empty_yaml(wanted, description.strip()), _current_author(request))
+        new_id = store.create(text, _current_author(request))
     except DashboardError as exc:                  # the name is taken
         return _error(exc)
     return RedirectResponse(groups.dashboard_url(store.group_name, new_id), status_code=303)
@@ -2100,8 +2108,21 @@ def dataset_detail(group: str, ds: str, request: Request):
             sources=_connections().names() if writer and _may_connect(request) else None,
             facts=[(groups.dataset_url(g, d), groups.join(g, d, group))
                    for g, d in dict.fromkeys((g, d) for g, d, _ in _facts_using(group, name))],
+            explore=_explore_for(request, group, name, writer),
         )
     )
+
+
+def _explore_for(request: Request, group: str, name: str, writer: bool) -> dict | None:
+    """The explore mode's page data — None while the assistant is off. Its
+    thread becomes a dashboard in the dataset's group, for one who writes
+    it; else in the viewer's own."""
+    if not CHAT_ENABLED:
+        return None
+    target = group if writer else _own_group(request)
+    can_save = _dashboards_in(target) is not None and _can_write(request, target)
+    save_to = f"/d/{groups.url_name(target)}/new" if can_save else ""
+    return portal_mod.explore_data(group, name, save_to)
 
 
 @app.post("/datasets/{group}/{ds}/replace")
@@ -2513,14 +2534,15 @@ async def client_activity(request: Request) -> Response:
 
 @app.post("/execute")
 async def execute(request: Request, active_tab: int | None = None, f: str | None = None, role: str = "",
-                  user: str = "", t: str = "", open: str = "") -> dict:
+                  user: str = "", t: str = "", open: str = "", editing: int = 1) -> dict:
     """`f` is the page URL's filter state (see `filters.encode_state`): the
     editor passes it on every render, so a reload, a shared link, or a YAML edit
     all keep the filters in play. No `f` — a link with none, edit mode — is
     the dashboard's defaults (`Dashboard.tokens_of`). `t` is, the same way, what each tree table
     has open, and `open` the open tabs (the URL after `#`). No `active_tab` —
     a first render — opens the dashboard's tab that `open` names. The answer's
-    `open` is the state to write back after `#`."""
+    `open` is the state to write back after `#`. `editing=0`: no editor
+    controls — a dataset page's explore thread, which only views."""
     posted = (await request.body()).decode("utf-8")
     body = _yaml_for(request, posted)
     # Every render: opening, ↻, an edit applied, a role picked, a tab clicked.
@@ -2538,7 +2560,7 @@ async def execute(request: Request, active_tab: int | None = None, f: str | None
             "ok": True,
             "html": dashboard.render_skeleton(
                 cf_tokens=dashboard.tokens_of(f),
-                editing=True,
+                editing=bool(editing),
                 active_tab=active_tab,
                 role=role,
                 user=user,
@@ -2650,6 +2672,9 @@ class ChatRequest(BaseModel):
     message: str
     yaml: str = ""
     history: list[dict] = []
+    # Explore mode: the dataset page's dataset, and the columns picked from its list.
+    dataset: str = ""
+    columns: list[str] = []
 
 
 @app.post("/chat")
@@ -2658,10 +2683,13 @@ async def chat(request: Request, req: ChatRequest) -> dict:
     when the assistant proposed a change that parsed cleanly; the browser then
     swaps it into the editor and re-renders. The available datasets' schemas
     (columns + types, no data) are handed to the model so it builds charts and
-    calcs from real columns."""
+    calcs from real columns. With `dataset` it is a turn of that dataset's
+    explore thread (`explore.md`): the answer also names the charts it added,
+    and each one's YAML (`chat.cards`)."""
     asked = dict(prompt=req.message, turns=len(req.history))
+    kind, about = ("dataset", req.dataset) if req.dataset else ("dashboard", _dash_of(request, req.yaml))
     if not CHAT_ENABLED:
-        _log(request, "chat", "dashboard", _dash_of(request, req.yaml), status_code=503, **asked)
+        _log(request, "chat", kind, about, status_code=503, **asked)
         return {
             "ok": False,
             "reply": f"AI assistant is disabled. Set {chat_mod.key_name()} in .env and restart.",
@@ -2671,13 +2699,14 @@ async def chat(request: Request, req: ChatRequest) -> dict:
         # event loop froze every other request — other pages, chart cells.
         result = await run_in_threadpool(
             chat_mod.run_chat, req.message, req.yaml, req.history,
-            datasets=_dataset_schemas(request),
+            datasets=_dataset_schemas(request), explore=req.dataset, columns=req.columns,
         )
     except Exception as exc:  # surface SDK/auth/network errors as a chat reply
-        _log(request, "chat", "dashboard", _dash_of(request, req.yaml), status_code=502, error=str(exc), **asked)
+        _log(request, "chat", kind, about, status_code=502, error=str(exc), **asked)
         return {"ok": False, "reply": f"Assistant error: {exc}"}
-    _log(request, "chat", "dashboard", _dash_of(request, req.yaml), changed="yaml" in result,
-         reply=result.get("reply"), **asked)
+    _log(request, "chat", kind, about, changed="yaml" in result, reply=result.get("reply"), **asked)
+    if req.dataset and result.get("yaml"):
+        result.update(chat_mod.cards(req.yaml, result["yaml"]))
     return {"ok": True, **result}
 
 

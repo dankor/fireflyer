@@ -18,6 +18,9 @@ chart `spec.md` files if the layout or chart rules change.
 
 import json
 import os
+from pathlib import Path
+
+import yaml
 
 from fireflyer.dashboard import Dashboard, DashboardError
 
@@ -384,12 +387,58 @@ def _datasets_block(datasets) -> str:
     return "\n".join(lines)
 
 
-def _user_turn(message: str, yaml_text: str, datasets) -> str:
+# Explore mode (the dataset page): what the assistant is told on top of the
+# system prompt, every turn — the dataset is the page's.
+_EXPLORE_TEXT = (Path(__file__).parent / "explore.md").read_text(encoding="utf-8")
+
+
+def _explore_block(dataset: str, columns) -> str:
+    text = _EXPLORE_TEXT.replace("{dataset}", dataset)
+    if columns:
+        text += "\nThe user points at these columns: " + ", ".join(f"`{c}`" for c in columns) + ".\n"
+    return text
+
+
+def _user_turn(message: str, yaml_text: str, datasets, explore: str = "", columns=()) -> str:
+    lead = f"{_explore_block(explore, columns)}\n" if explore else ""
     return (
-        f"{message}\n\n"
+        f"{lead}{message}\n\n"
         f"{_datasets_block(datasets)}\n\n"
         f"The current dashboard YAML is:\n```yaml\n{yaml_text}\n```"
     )
+
+
+def cards(old_yaml: str, new_yaml: str) -> dict:
+    """The charts an explore answer added — in the new YAML, not in the old —
+    and each one's YAML: its block and the calcs it names, for the card's
+    YAML view. `{"added": [ids], "snippets": {id: yaml}}`."""
+    old = _charts_of(old_yaml)[0]
+    new, calcs = _charts_of(new_yaml)
+    added = [cid for cid in new if cid not in old]
+    snippets = {cid: _snippet(cid, new[cid], calcs) for cid in added}
+    return {"added": added, "snippets": snippets}
+
+
+def _charts_of(text: str) -> tuple[dict, dict]:
+    try:
+        config = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
+        return {}, {}
+    if not isinstance(config, dict):
+        return {}, {}
+    return config.get("charts") or {}, config.get("calcs") or {}
+
+
+def _snippet(cid: str, chart: dict, calcs: dict) -> str:
+    """`cid`'s block, and the calcs of its dataset that it names by `calc:` or
+    in `measures:` — a derived calc's own parts are not followed."""
+    named = [chart.get("calc")] + list(chart.get("measures") or [])
+    dataset = chart.get("dataset")
+    own = calcs.get(dataset) or {}
+    used = {k: own[k] for k in named if isinstance(k, str) and k in own}
+    out = {"calcs": {dataset: used}} if used else {}
+    out["charts"] = {cid: chart}
+    return yaml.safe_dump(out, sort_keys=False, allow_unicode=True, width=100)
 
 
 def _text_of(content) -> str:
@@ -455,13 +504,17 @@ def run_chat(
     yaml_text: str,
     history: list | None = None,
     datasets: list | None = None,
+    explore: str = "",
+    columns: list | None = None,
 ) -> dict:
     """Run one assistant turn.
 
     `datasets` is the schema-only listing of available datasets (see
     `_datasets_block`) so the model can build charts and calcs from real
-    columns. Returns `{"reply": str, "yaml": str | None}`; `yaml` is the
-    validated new document when the model proposed a (parseable) change.
+    columns. `explore`: the dataset a dataset page's explore thread is about
+    (`explore.md`), and `columns` the ones the user points at. Returns
+    `{"reply": str, "yaml": str | None}`; `yaml` is the validated new
+    document when the model proposed a (parseable) change.
     """
     messages: list = []
     for turn in history or []:
@@ -470,7 +523,7 @@ def run_chat(
         if role in ("user", "assistant") and content:
             messages.append({"role": role, "content": content})
     messages.append(
-        {"role": "user", "content": _user_turn(message, yaml_text, datasets)}
+        {"role": "user", "content": _user_turn(message, yaml_text, datasets, explore, columns or ())}
     )
 
     client = _get_client()

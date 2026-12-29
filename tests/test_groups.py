@@ -165,7 +165,7 @@ def test_the_assistant_and_the_chart_form_get_only_what_the_viewer_reads(portal,
     seen = {}
     monkeypatch.setattr(app_mod, "CHAT_ENABLED", True)
     monkeypatch.setattr(app_mod.chat_mod, "run_chat",
-                        lambda message, yaml, history, datasets: seen.update(datasets=datasets) or {"reply": ""})
+                        lambda message, yaml, history, datasets, **_: seen.update(datasets=datasets) or {"reply": ""})
     bob = _client("bob")
     ask = lambda: bob.post("/chat", json={"message": "hi", "yaml": _yaml()}, headers={"X-FF-Dashboard": "_bob/Mine"})
     ask()

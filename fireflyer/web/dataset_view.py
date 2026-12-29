@@ -195,7 +195,33 @@ def render(found: list[Item], *, dataset: dict, selected: str = "", base: str = 
     return _TEMPLATE.render(
         items=found, dataset=dataset, selected=selected, base=base, icon=icon, editable=editable,
         auto_tags=AUTO_TAGS, hidden_title=HIDDEN_TITLE, checks=checks(found), icons_json=Markup(icons_json()),
+        starters=starters(found),
     )
+
+
+# A category to group by: a text column with this many distinct values, at most.
+_CATEGORY_MOST = 30
+# A number that is a place or a key, not an amount: no sum of it to offer.
+_NOT_AMOUNT = re.compile(r"(^|_)(id|lat|lng|lon|latitude|longitude)$", re.I)
+
+
+def starters(found: list[Item]) -> list[str]:
+    """Explore mode's first questions, from the columns: a number summed by a
+    category, the rows by a date's week, a category's share, the rows a
+    column leaves empty. A category is a text column of 2 to 30 values."""
+    def first(test):
+        return next((it for it in found if test(it)), None)
+    category = first(lambda it: it.kind in ("text", DICT_KIND)
+                     and 2 <= (it.values.get("distinct") or 0) <= _CATEGORY_MOST)
+    number = first(lambda it: it.kind == "number" and not _NOT_AMOUNT.search(it.key))
+    date = first(lambda it: it.kind == "date")
+    empty = first(lambda it: "empty" in it.auto)
+    return [text for text in (
+        number and category and f"Sum of {number.shown} by {category.shown}",
+        date and f"Rows by week of {date.shown}",
+        category and f"Share of rows by {category.shown}",
+        empty and f"Rows with no {empty.shown}",
+    ) if text]
 
 
 def icons_json() -> str:

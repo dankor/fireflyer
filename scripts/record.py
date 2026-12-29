@@ -57,12 +57,13 @@ class Clip:
         self.base = base.rstrip("/")
         self.frames: list[tuple[Image.Image, float]] = []   # (frame, when it was taken)
         self.at = (480, 300)
+        self.cut = 0.0                                   # seconds of waiting cut from the clip
 
     # --- frames ---
 
     def snap(self) -> None:
         shot = self.page.screenshot(type="png")
-        self.frames.append((Image.open(io.BytesIO(shot)).convert("RGB"), time.monotonic()))
+        self.frames.append((Image.open(io.BytesIO(shot)).convert("RGB"), time.monotonic() - self.cut))
 
     def hold(self, seconds: float) -> None:
         """Keep filming for `seconds` — what the viewer reads, or watches settle."""
@@ -70,6 +71,14 @@ class Clip:
         self.snap()
         while time.monotonic() < end:
             self.snap()
+
+    def wait_for(self, selector: str, shown: float = 1.2, timeout: float = 120) -> None:
+        """Wait for `selector` — a slow answer, the assistant's — filming only
+        its first `shown` seconds: the rest of the wait is cut from the clip."""
+        self.hold(shown)
+        start = time.monotonic()
+        self.page.wait_for_selector(selector, timeout=timeout * 1000)
+        self.cut += time.monotonic() - start
 
     # --- the viewer's hand ---
 
@@ -1142,6 +1151,50 @@ def filter_value(clip: Clip) -> None:
     _look(clip, badge, 4.0)                              # every chart, the new dates
 
 
+def _answered(n: int) -> str:
+    """The thread's `n`th answer is there, its cards drawn."""
+    return (f"#dx-thread > .dx-msg.is-bot:not(:has(.ds-spin)) >> nth={n - 1}")
+
+
+def explore(clip: Clip) -> None:
+    """docs/use-cases.md → "Explore a dataset": explore mode and its first
+    questions; two columns into a question; the answer, a live chart, and its
+    YAML; a second question; a click on a week filters both cards. It asks
+    the live assistant: the portal needs its key."""
+    page = clip.page
+    _orders(clip)
+    clip.goto("/datasets/_admin/orders")
+    page.evaluate("localStorage.removeItem('ff-explore:_admin/orders')")
+    page.evaluate("history.replaceState(null, '', location.pathname)")      # no `f` from before
+    clip.hold(0.8)
+    clip.click("#ds-modes [data-mode=explore]", settle=1.6)   # the first questions, from the columns
+    clip.click(".ds-item[data-key=amount]", settle=0.3)
+    clip.click(".ds-item[data-key=channel]", settle=0.5)
+    clip.click("#dx-q", settle=0.2)
+    clip.type("Revenue by channel", per_key=0.06)
+    clip.press("Enter", settle=0.1)
+    clip.wait_for(_answered(1))
+    page.wait_for_selector("#dx .fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(2.2)                                       # a live card
+    clip.click(".dx-seg [data-view=code]", settle=2.4)   # its YAML
+    clip.click(".dx-seg [data-view=chart]", settle=0.6)
+    clip.click("#dx-q", settle=0.2)
+    clip.type("Orders by week", per_key=0.06)
+    clip.press("Enter", settle=0.1)
+    clip.wait_for(_answered(2))
+    page.wait_for_selector("#dx .fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(1.6)
+    clip.tap("#dx .fireflyer-dashboard-row >> nth=1 >> rect[hx-post] >> nth=2", settle=0.2)
+    page.wait_for_selector("#dx .fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(1.2)
+    # Up to the first card, under the top bar: that week only.
+    rise = page.evaluate("document.querySelector('#dx .fireflyer-dashboard-row').getBoundingClientRect().top - 70")
+    for _ in range(8):
+        page.mouse.wheel(0, rise / 8)
+        clip.hold(0.06)
+    clip.hold(2.8)
+
+
 SCENES = {
     "users-roles": users_roles, "sso": sso, "groups": groups, "edit-chart": edit_chart,
     "filter-text": filter_text, "filter-number": filter_number, "filter-date": filter_date,
@@ -1153,7 +1206,7 @@ SCENES = {
     "same-name": same_name, "switch": switch, "column-names": column_names, "period": period,
     "filter-value": filter_value, "dataset-upload": dataset_upload, "dataset-edit": dataset_edit,
     "dataset-code": dataset_code, "dataset-compare": dataset_compare, "dataset-permissions": dataset_permissions,
-    "column-tags": column_tags,
+    "column-tags": column_tags, "explore": explore,
 }
 
 

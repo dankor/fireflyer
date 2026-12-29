@@ -91,6 +91,7 @@ For anyone in a hurry. *"Add a table of orders."* *"Put the pie next to it."* *"
 - **Groups** (portal) — everyone works in their own group, admins add shared ones, and a dataset [shared through a role](docs/use-cases.md#share-across-groups) is read from another group as `group:dataset`.
 - **History** — every save is a version; [compare any two](docs/use-cases.md#compare-versions) side by side.
 - **Private by design** — the AI sees your column names and types, never your data.
+- **Explore a dataset** — [ask about it](docs/use-cases.md#explore-a-dataset) and get live charts, a thread you can make a dashboard of.
 - **Prototype on fake data** — ask the AI for sample data and it [writes it into the dashboard](docs/use-cases.md#prototype-a-dashboard-with-ai-and-sample-data).
 - **No build, no CDN** — the editor's scripts ship in the repo and work offline; only the map's tiles come from OpenStreetMap.
 

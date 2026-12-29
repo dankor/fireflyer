@@ -2389,6 +2389,47 @@ local folder for dev/tests, S3-compatible **Garage** at runtime
 `app.state.datasets` resolves dataset names in the render routes; the store is
 unit-tested with a local folder, never a live object store.
 
+### Explore mode
+
+While the AI assistant is on (`CHAT_ENABLED`), the dataset page has one more
+mode, **explore** (a magnifying glass, last in the switch). Someone else's
+dataset gets a **view | explore** switch. Explore is a chat about the dataset:
+a question gets an answer in text, and a chart when a chart answers it.
+
+* **The list stays** on the left, with each column's description on a line
+  under its name. A click on a column puts it into the question as a chip.
+  The list is the version in use, not an unsaved edit: the charts read it.
+* **The first questions** come from the columns (`dataset_view.starters`): a
+  number summed by a category (a text column of 2 to 30 values), the rows by
+  a date's week, a category's share and the rows that a column leaves empty.
+* **The thread is one dashboard.** Its YAML holds every chart of the thread,
+  in a row each. A turn posts to `/chat` with `dataset` and the `columns`
+  picked: the assistant gets `web/explore.md` on top of its system prompt
+  (one new chart in a row of its own at the end, the dataset by its bare
+  name, no claim about the rows), and the answer names the charts it added
+  and the YAML of each (`chat.cards`: the chart's block and the calcs it
+  names).
+* **A card is a dashboard cell.** The page draws the thread with
+  `/execute?editing=0` (no editor controls) and shows each row after the
+  answer that made it: the dashboard is `display: contents`, so its rows are
+  items of the thread, and each row's `order` puts it in place
+  (`dataset-explore.js` `place`). Its filter button, tooltips and clicks
+  work as on a dashboard: a click filters every card of the thread, and the
+  page's URL keeps it as `f`. The **Chart | YAML** switch under an answer
+  shows its YAML in place of its card.
+* **The assistant reads the columns only** (their names, types and
+  descriptions), never the rows; the charts read the rows as the viewer's
+  access lets them. Every request says the group (`X-FF-Group`), so a bare
+  dataset name is the page's dataset.
+* **Kept** in the browser (`localStorage`, `ff-explore:<group>/<name>`) for
+  seven days after its last message, as the editor's chat is. **＋** starts a
+  new thread.
+* **A dashboard of the thread**: the dashboard button asks for a name and
+  posts the thread's YAML to `/d/<group>/new` (`yaml_text`, and `source`, the
+  dataset's group). The dashboard goes to the dataset's group for one who
+  writes it, else to the viewer's own group, with its references made
+  `group:dataset` (`qualify_refs`). The editor opens on it.
+
 ## Access tab
 
 The third list page lists **roles**: a name each (trimmed, unique, required),

@@ -74,6 +74,15 @@ def _connections_in_memory(app_state):
     app_state("connections", ConnectionStore(":memory:"))
 
 
+@pytest.fixture(autouse=True)
+def _assistant_off(monkeypatch):
+    """The machine's own AI key (`.env`) never turns the assistant on in a
+    test — CI has none. A test that wants it sets `CHAT_ENABLED` itself."""
+    from fireflyer.web import app as app_mod
+
+    monkeypatch.setattr(app_mod, "CHAT_ENABLED", False)
+
+
 @pytest.fixture
 def orders_csv() -> str:
     return str(DATA_DIR / "orders.csv")

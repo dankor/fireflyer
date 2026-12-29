@@ -1103,6 +1103,8 @@ _ICONS = {
     "trash": '<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'
              '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
     "eye": '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+    # A magnifying glass: explore mode, the dataset's charts by chat.
+    "explore": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.9-4.9"/>',
     # An arrow out of a box: a user who signs in through another system.
     "external": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     # A key: a user who can sign in — they have a password.
@@ -2307,6 +2309,7 @@ def render_dataset_detail(
     profile: dict[str, dict] | None = None,
     selected: str = "",
     tags: dict[str, int] | None = None,
+    explore: dict | None = None,
 ) -> str:
     """Group `group`'s dataset `ds`. `used_by`: (href, label) of the dashboards
     in its own group that read it — while there are any it can't be removed;
@@ -2319,10 +2322,12 @@ def render_dataset_detail(
     shows a query dataset's SQL read-only. `distinct`: column -> its number
     of distinct values (`DatasetStore.distinct`); `profile`: column -> what
     its values are like (`DatasetStore.profile`). `selected`: the column whose
-    inspector shows (`?column=`). `tags`: the group's tags, for the tag field."""
+    inspector shows (`?column=`). `tags`: the group's tags, for the tag field.
+    `explore`: the explore mode's page data (`explore_data`); None: no
+    assistant, no explore mode."""
     if readonly:
         return _dataset_read_only(ds, title, user_menu, group_label, mapping, versions or [], distinct or {},
-                                  examples or {}, used_in or {}, group, selected)
+                                  examples or {}, used_in or {}, group, selected, explore)
     url = groups.dataset_url(group, ds.name)
     # The trash button: when the dataset is in use in its group it shows a count
     # badge and opens the list of dashboards (open in a new tab) instead of
@@ -2390,7 +2395,7 @@ def render_dataset_detail(
     topbar_left = (
         '<div class="topbar-lead">'
         + back_button(f"/datasets/{groups.url_name(group)}", "Back to datasets")
-        + _column_modes()
+        + _column_modes(explore=explore is not None)
         + f'<div class="topbar-title" id="ds-title">{_type_mark(ds, button=True)}{tname}{tabout}</div>'
         + _history_menu(ds, versions, authors, group)
         + "</div>"
@@ -2417,14 +2422,14 @@ def render_dataset_detail(
   {status}
   <section class="ds-columns" id="ds-columns" data-mode="view">{columns_page(ds, mapping, versions, examples or {}, used_in or {}, group=group, distinct=distinct or {}, profile=profile or {}, used_by=used_by + (elsewhere or []), selected=selected)}</section>
   <div class="ds-toast" id="ds-toast" role="status" hidden></div>
-  <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources, distinct, tags, profile)}</script>"""
+  <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources, distinct, tags, profile)}</script>{_explore_data(explore)}"""
     replace = _upload_dialog(f"{url}/replace", "Upload a new version", "Upload", "replace-dialog", False)
     page_head = (
-        assets.stylesheets("code.css", "filters.css", "dataset-view.css")
+        assets.stylesheets("code.css", "filters.css", "dataset-view.css", "dataset-explore.css")
         # htmx for the permissions' filter rows: their date-range picker is htmx.
         + '<script src="/static/vendor/htmx@1.9.12.min.js"></script>\n'
         + assets.script("filter-builder.js")
-        + assets.import_map("yaml-look.js", "diff-view.js", "sql-editor.js", "dataset-view.js")
+        + assets.import_map("yaml-look.js", "diff-view.js", "sql-editor.js", "dataset-view.js", "dataset-explore.js")
         + assets.module("dataset-columns.js")
     )
     return _shell(
@@ -2437,10 +2442,12 @@ def render_dataset_detail(
 
 def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str, mapping: str,
                        versions: list[Version], distinct: dict[str, int], examples: dict[str, list[str]],
-                       used_in: dict[str, list[tuple[str, str]]], group: str, selected: str = "") -> str:
+                       used_in: dict[str, list[tuple[str, str]]], group: str, selected: str = "",
+                       explore: dict | None = None) -> str:
     """Someone else's dataset: back, its name and description, and its columns
     — no service column — with the examples the viewer's role lets them see
-    (no profile: its counts are of rows the role may not see)."""
+    (no profile: its counts are of rows the role may not see). With
+    `explore`, a view | explore switch: the charts read what the viewer may."""
     head = (
         f'<span class="thead"><span class="tname">{escape(ds.name)}</span>'
         f'<span class="tsub"{"" if ds.description else " hidden"}>{escape(ds.description)}</span></span>'
@@ -2448,14 +2455,21 @@ def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str
     topbar_left = (
         '<div class="topbar-lead">'
         + back_button(f"/datasets/{groups.url_name(group)}", "Back to datasets")
+        + (_column_modes(_COLUMN_MODES[:1], explore=True) if explore is not None else "")
         + f'<div class="topbar-title" id="ds-title" data-readonly="1">{head}</div>'
         + "</div>"
     )
     seen = Dataset(**{**ds.__dict__, "service": []})
     body = (f'<section class="ds-columns" id="ds-columns" data-mode="view" data-readonly="1">'
             + columns_page(seen, mapping, versions, examples, used_in, service=False, group=group,
-                           distinct=distinct, selected=selected, editable=False) + "</section>")
+                           distinct=distinct, selected=selected, editable=False) + "</section>"
+            + _explore_data(explore))
     head = assets.stylesheets("dataset-view.css") + assets.module("dataset-view.js")
+    if explore is not None:
+        # The thread's charts are a dashboard, which is htmx.
+        head += ('\n<script src="/static/vendor/htmx@1.9.12.min.js"></script>\n'
+                 + assets.stylesheets("filters.css", "dataset-explore.css") + assets.script("filter-builder.js")
+                 + assets.module("dataset-explore.js"))
     return _shell(title, user_menu, "datasets", body, topbar_left=topbar_left, picker=group_label, detail=True,
                   head=head)
 
@@ -2473,13 +2487,17 @@ _COLUMN_MODES = (
     ("compare", "compare", "Compare versions"),
     ("access", "role", "Permissions"),
 )
+# Explore: charts made by chat, from the dataset (`static/dataset-explore.js`),
+# when the AI assistant is on.
+_EXPLORE_MODE = ("explore", "explore", "Explore: ask about the data")
 
 
-def _column_modes() -> str:
+def _column_modes(modes=_COLUMN_MODES, explore: bool = False) -> str:
+    shown = modes + ((_EXPLORE_MODE,) if explore else ())
     buttons = "".join(
         f'<button type="button" data-mode="{mode}" title="{label}" aria-label="{label}"'
         f'{" class=active" if mode == "view" else ""}>{_icon(icon)}</button>'
-        for mode, icon, label in _COLUMN_MODES
+        for mode, icon, label in shown
     )
     return f'<div class="ds-modes" id="ds-modes" role="group" aria-label="Columns">{buttons}</div>'
 
@@ -2629,6 +2647,19 @@ def _build_status(ds: Dataset) -> str:
     if ds.error:
         return f'<div class="ds-status is-error" id="ds-status">{escape(ds.error)}</div>'
     return '<div class="ds-status" id="ds-status" hidden></div>'
+
+
+def explore_data(group: str, name: str, save_to: str = "") -> dict:
+    """What the explore mode works from: the dataset, by its group and name,
+    and the group a thread made a dashboard goes to (`save_to`; "": none,
+    the viewer may not add one)."""
+    return {"group": group, "name": name, "saveTo": save_to}
+
+
+def _explore_data(explore: dict | None) -> str:
+    if explore is None:
+        return ""
+    return f'\n  <script type="application/json" id="dx-data">{json.dumps(explore).replace("</", "<\\/")}</script>'
 
 
 def _page_data(ds: Dataset, mapping: str, versions: list[Version], examples: dict[str, list[str]],
