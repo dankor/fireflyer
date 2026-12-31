@@ -2166,6 +2166,8 @@ async def dataset_mapping(
     try:
         _check_permissions(_request_group(request), name, mapping)
         _check_still_dictionary(_request_group(request), datasets, name, mapping)
+        if missing := _missing_dictionary(request, mapping):
+            raise DatasetError(missing)
         new_source = column_map.source(mapping)
         if new_source != datasets.query_source(name):
             # A changed query: an admin's, and its result is the next version.
@@ -2193,6 +2195,28 @@ def _check_still_dictionary(group: str, datasets: DatasetStore, name: str, mappi
     facts = list(dict.fromkeys(groups.join(g, d, group) for g, d, _ in _facts_using(group, name)))
     if facts:
         raise DatasetError(f"{name!r} is the dictionary of {', '.join(facts)}: it stays `type: dictionary`")
+
+
+def _missing_dictionary(request: Request, mapping: str, column: str | None = None) -> str | None:
+    """Why a `lookup()` in `mapping` (of `column`, or of any column) names no
+    dictionary the viewer can read, or None. The build joins nothing, so it
+    can't see a wrong dictionary: a dashboard would. A dictionary the viewer
+    may not read is "no dictionary" too, so the message tells nothing of it."""
+    reader = _reader(request)
+    for name, look in column_map.lookups(mapping).items():
+        if column is not None and name != column:
+            continue
+        ref = look.dictionary
+        try:
+            readable = not isinstance(reader, _Reader) or reader.rows(ref) is not None
+            found = reader.get(ref) if readable and (_groups_on() or ":" not in ref) else None
+        except DatasetError:                 # no such group
+            found = None
+        if found is None:
+            return f"column {name!r}: there is no dictionary {ref!r}"
+        if found.kind != column_map.DICTIONARY:
+            return f"column {name!r}: {ref!r} is not a dictionary"
+    return None
 
 
 @app.post("/datasets/{group}/{ds}/mapping/check")
@@ -2266,14 +2290,8 @@ async def dataset_column_check(group: str, ds: str, request: Request, mapping: s
         return JSONResponse({"error": str(exc), "column": named.group(1) if named else ""}, status_code=400)
     rule = next((r for r in column_map.rules(mapping) if r.name == column), None)
     look = lookup_of(rule.formula) if rule is not None else None
-    # The build joins nothing, so it can't see a wrong dictionary: a dashboard
-    # would. One of the dataset's own group is looked up here.
-    if look and ":" not in look.dictionary:
-        named = datasets.get(look.dictionary)
-        if named is None or named.kind != column_map.DICTIONARY:
-            why = "there is no dictionary" if named is None else "is not a dictionary:"
-            return JSONResponse({"error": f"column {column!r}: {why} {look.dictionary!r}", "column": column},
-                                status_code=400)
+    if missing := _missing_dictionary(request, mapping, column):
+        return JSONResponse({"error": missing, "column": column}, status_code=400)
     kind = params_mod.column_type(found["dtype"])
     if look:
         kind = params_mod.TREE_KIND if kind == params_mod.LIST_KIND else params_mod.DICT_KIND

@@ -397,6 +397,27 @@ def test_a_dictionary_in_use_cant_be_removed_or_made_regular(client, store):
     assert regular.status_code == 400 and "stays `type: dictionary`" in regular.json()["error"]
 
 
+@pytest.mark.parametrize("ref, message", [
+    ("towns", "column 'city': there is no dictionary 'towns'"),
+    ("plain", "column 'city': 'plain' is not a dictionary"),
+    ("common:cities", "column 'city': there is no dictionary 'common:cities'"),   # paths are isolated
+])
+def test_a_mapping_whose_lookup_names_no_dictionary_is_not_saved(client, store, ref, message):
+    """The build joins nothing, so it would publish the version: the save
+    refuses it, as the column check does."""
+    store.create("plain", b"a\n1\n")
+    before = store.get("orders").version
+    mapping = f"columns:\n  city: lookup(city_id, {ref})\n  amount: to_number(amount)\n"
+    saved = client.post("/datasets/local/orders/mapping", data={"mapping": mapping})
+    assert saved.status_code == 400 and saved.json()["error"] == message
+    assert store.get("orders").version == before and not store.get("orders").building
+    checked = client.post("/datasets/local/orders/column/check", data={"mapping": mapping, "column": "city"})
+    assert checked.status_code == 400 and checked.json() == {"error": message, "column": "city"}
+    # A dictionary that is there saves.
+    good = mapping.replace(ref, "cities").replace("to_number(amount)", "amount")
+    assert client.post("/datasets/local/orders/mapping", data={"mapping": good}).status_code == 200
+
+
 def test_a_renamed_dictionary_is_renamed_in_the_datasets_that_look_it_up(client, store):
     client.post("/datasets/local/cities/rename", data={"name": "towns", "description": ""})
     assert store.get("orders").lookups == {"city": "towns"}

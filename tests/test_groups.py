@@ -142,6 +142,28 @@ def test_another_groups_dataset_is_locked_until_a_role_shares_it(portal):
     assert _statuses(_cell(_client("admin"), mine)) == {"paid", "open"}
 
 
+def test_a_lookup_saves_only_with_a_dictionary_the_viewer_reads(portal):
+    """Another group's dictionary is there for the save only when a role
+    shares it; else it is "no dictionary", which tells nothing of it."""
+    cities = app_mod.app.state.datasets.group("_alice")
+    cities.create("cities", b"id,name\n1,Kyiv\n")
+    cities.remap("cities", "type: dictionary\ncolumns:\n  id: id\n  name: name\n")
+    app_mod.app.state.datasets.group("_bob").create("orders", CSV)
+    bob = _client("bob")
+
+    def save(ref):
+        mapping = f"columns:\n  id: lookup(id, {ref})\n  status: status\n  amount: amount\n"
+        return bob.post("/datasets/_bob/orders/mapping", data={"mapping": mapping})
+
+    for ref in ("_alice:cities", "_nobody:cities"):
+        refused = save(ref)
+        assert refused.status_code == 400
+        assert refused.json()["error"] == f"column 'id': there is no dictionary '{ref}'"
+    _share(portal, rows=[])
+    cities.remap("cities", column_map.with_permissions(cities.mapping("cities"), {"viewer": []}))
+    assert save("_alice:cities").status_code == 200
+
+
 def test_a_filters_value_list_shows_only_the_rows_the_viewer_sees(portal):
     _share(portal)
     html = _client("bob").post("/filter/values", data={

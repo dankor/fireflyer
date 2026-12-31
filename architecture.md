@@ -1082,6 +1082,10 @@ a tree column, search in the tree.
 can read the dictionary's, whose `lookup()` names it):
 
 * A dictionary that a fact uses can't be removed (409) or made regular (400).
+* A mapping whose `lookup()` names no dictionary is not saved (400): the build
+  joins nothing, so only the save can find it (`app._missing_dictionary`). The
+  edit form's check shows the same error on the column. A dictionary of another
+  group must be one that the viewer reads, else it is "no dictionary" too.
 * A renamed dictionary: each fact's mapping names the new one (a new minor,
   built in the background), and each dashboard's `lookup()` too (`_rewrite_refs`).
 * A renamed level (`region` → `area`): the filters on `city.region` become

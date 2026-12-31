@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-31
+
+### Fixed
+
+- **A `lookup()` must name a dictionary.** If a column's `lookup()` names a
+  dataset that is not there, or one that is not a dictionary, **Save** refuses
+  the mapping. Before, the version was built and its charts showed the error.
+  - The error names the column, for example "column 'city': there is no
+    dictionary 'towns'".
+  - A dictionary of another group must be one that you can read.
+  - The edit form's check finds a `group:` reference too. Before, it checked
+    only a dictionary of the dataset's own group.
+
 ## [0.46.0] - 2026-12-29
 
 ### Added
@@ -2145,7 +2158,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.1...HEAD
+[0.46.1]: https://github.com/dankor/fireflyer/compare/v0.46.0...v0.46.1
 [0.46.0]: https://github.com/dankor/fireflyer/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/dankor/fireflyer/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/dankor/fireflyer/compare/v0.43.0...v0.44.0
