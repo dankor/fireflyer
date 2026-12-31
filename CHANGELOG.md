@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.3] - 2026-12-31
+
+### Changed
+
+- **Charts draw faster.** A chart that reads a dataset with a long history
+  draws several times faster. For a dataset with 20 versions and two
+  dictionary columns, one chart took 470 ms, and now takes 11 ms.
+  - One render reads the details of each dataset once, not several times. It
+    reads a dictionary once, also when two columns use it.
+  - Mappings and the documents of datasets are read with libyaml, when
+    PyYAML has it.
+  - A stored mapping is brought up to date once, not on each read.
+  - The details of a dataset read its mapping once, not five times
+    (`column_map.details`).
+  - The server parses the document of a dataset once for each text that the
+    catalog gives. A changed document is parsed again.
+  - A chart reads a dictionary only when it uses its column: it shows the
+    column, or a filter names it or one of its levels. For a number chart on
+    a dataset with a dictionary of 50,000 items: 27 ms, now 3.5 ms.
+
 ## [0.46.2] - 2026-12-31
 
 ### Fixed
@@ -2169,7 +2189,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.2...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.3...HEAD
+[0.46.3]: https://github.com/dankor/fireflyer/compare/v0.46.2...v0.46.3
 [0.46.2]: https://github.com/dankor/fireflyer/compare/v0.46.1...v0.46.2
 [0.46.1]: https://github.com/dankor/fireflyer/compare/v0.46.0...v0.46.1
 [0.46.0]: https://github.com/dankor/fireflyer/compare/v0.45.0...v0.46.0

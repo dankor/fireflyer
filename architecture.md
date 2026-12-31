@@ -164,6 +164,14 @@ Charts are declarations.
 
 A chart does not cache data.
 
+One render reads the details of each dataset that it needs (the dataset's
+document) once, and each dictionary once, also when two columns use the same
+dictionary. It keeps them only for that render, so the next render sees a
+change. The YAML of a mapping is read with libyaml when PyYAML has it
+(`column_map.safe_load`). The store reads a dataset's document from its catalog
+on every call, and parses it once for each text (`datasets._parsed`): a changed
+document is a new text. Each caller gets its own copy.
+
 Whenever a chart is rendered:
 
 1. Read CSV.
@@ -971,7 +979,16 @@ book icon). On the dataset page the icon links to the dictionary.
 **Each render.** `Dashboard._dictionaries` finds the chart's dataset's lookups
 (`dictionaries.lookups_of`: the mapping's, rebased to the dashboard's group,
 then the calcs') and reads each dictionary through the dashboard's resolver
-(`dictionaries.load_all`), so the reader's access applies. Then:
+(`dictionaries.load_all`), so the reader's access applies.
+
+A chart reads the items of a dictionary only when it uses the column
+(`dashboard._dictionary_columns`): its params read it, or a filter names it or
+one of its levels. The role's, the chart's, a click's and a calc's filters
+count, and column calcs count through the columns they read. A filter on the
+column needs the items too, because an id that the dictionary does not have is
+Unknown. For every other column, the render checks access and the kind, and
+reads only the dictionary's details: its levels, which the filter panel's +
+lists. Then:
 
 * the chart gets `chart._dicts` (column → `Dictionary`), and `scan_chart`
   reads each such column as the **keys** (`dictionaries.with_names`): the

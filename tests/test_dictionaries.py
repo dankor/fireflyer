@@ -208,6 +208,38 @@ def test_charts_on_a_managed_fact_show_its_dictionarys_names(store):
     assert "is not a dictionary" in html and "plain" in html
 
 
+_USES = ("name: D\ncalcs:\n  orders:\n    total: {agg: sum, formula: amount}\n"
+         "    kyiv: {agg: sum, formula: amount, filters: [{column: city, op: in, values: ['1']}]}\n"
+         "    town: {formula: city}\n"
+         "charts:\n  n: {type: number, dataset: orders, title: N, calc: total}\n"
+         "  k: {type: number, dataset: orders, title: K, calc: kyiv}\n"
+         "  p: {type: pie, dataset: orders, title: P, column: town, calc: total}\n"
+         "layout:\n  - ['@40', n, k, p]\n")
+
+
+@pytest.mark.parametrize("cid, tokens, reads", [
+    ("n", [], 0),                                                            # no dictionary column
+    ("n", [filters_mod.global_token("city", "in", ["7"])], 1),               # a filter on one: Unknown
+    ("n", [filters_mod.global_token("city.region", "in", ["East"])], 1),     # a filter on a level
+    ("k", [], 1),                                                            # a calc's own filter
+    ("p", [], 1),                                                            # a column calc on one
+])
+def test_a_chart_reads_only_the_dictionaries_it_uses(store, monkeypatch, cid, tokens, reads):
+    """A chart reads a dictionary's items only for a column it reads or a
+    filter names; for the rest, its details give the levels the panel's +
+    lists. It draws the same either way."""
+    loads = []
+    load = dictionaries.load
+    monkeypatch.setattr(dictionaries, "load", lambda ref, *a: loads.append(ref) or load(ref, *a))
+    dashboard = Dashboard.from_yaml(_USES, datasets=store)
+    html = dashboard.render_cell(cid, cf_tokens=tokens)
+    assert len(loads) == reads
+    assert "city.region" in html                            # the + form still offers the level
+    from fireflyer import dashboard as dashboard_mod
+    monkeypatch.setattr(dashboard_mod, "_dictionary_columns", lambda *_: None)   # every one read
+    assert dashboard.render_cell(cid, cf_tokens=tokens) == html
+
+
 # --- charts ----------------------------------------------------------------------------
 
 

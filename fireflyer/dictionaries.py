@@ -102,14 +102,17 @@ def check(frame: pl.DataFrame, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Non
 class Dictionary:
     """One dictionary as read for a chart: every column as text (a list
     column as a list of text). `tree`: the column it is read for is a tree
-    column — a list of ids, or ids whose list is the dictionary's `path`."""
+    column — a list of ids, or ids whose list is the dictionary's `path`.
+    `frame` None: only its details were read, for a column the chart doesn't
+    use (`load_all`) — its levels come from them, its items aren't there."""
 
     ref: str
-    frame: pl.DataFrame
+    frame: pl.DataFrame | None
     path: str | None = None
     tree: bool = False
     _names: dict = field(default=None, repr=False)
     _keys: dict = field(default=None, repr=False)
+    _levels: list = field(default=None, repr=False)
 
     @property
     def names(self) -> dict[str, str]:
@@ -136,6 +139,8 @@ class Dictionary:
         column has none yet."""
         if self.tree:
             return []
+        if self.frame is None:
+            return list(self._levels or [])
         return [c for c, t in self.frame.schema.items() if c not in REQUIRED and t == pl.String]
 
     def check_path(self) -> None:
@@ -254,16 +259,20 @@ def lookups_of(dataset: str, calcs=None, meta=None, home: str = "", normalize=No
 
 
 def load_all(lookups: dict[str, tuple], resolve, meta=None, inline=frozenset(),
-             may_read=None, schema=None) -> dict[str, Dictionary]:
+             may_read=None, schema=None, needed=None) -> dict[str, Dictionary]:
     """Column -> its `Dictionary`, for each of `lookups` (`lookups_of`). A
     managed one must be a dictionary (`meta(ref).kind`); its build checked
     its row limit. An inline one is checked here. `may_read(ref)` False:
     `scan.NoAccess`. `schema` is the fact's: a column that is a list there is
-    a tree column, as is one with a `path`."""
+    a tree column, as is one with a `path`. `needed`: the columns whose
+    items are read (None: every one); a managed dictionary of another column
+    is checked (access, kind) but read from its details only — its levels,
+    for the filter panel — so a chart reads no dictionary it doesn't use."""
     from fireflyer.column_map import DICTIONARY
     from fireflyer.scan import NoAccess
 
     out = {}
+    loaded = {}
     for column, (ref, path) in lookups.items():
         if may_read is not None and not may_read(ref):
             raise NoAccess(f"no access to the dictionary {ref}")
@@ -278,13 +287,26 @@ def load_all(lookups: dict[str, tuple], resolve, meta=None, inline=frozenset(),
             if getattr(found, "kind", None) != DICTIONARY:
                 raise DictionaryError(f"column {column!r}: {ref!r} is not a dictionary")
             row_limit = None
-        d = load(ref, resolve, row_limit)
-        d.path = path
-        d.tree = bool(path) or isinstance((schema or {}).get(column), pl.List)
+            if needed is not None and column not in needed:
+                out[column] = Dictionary(ref, None, path, bool(path) or isinstance((schema or {}).get(column), pl.List),
+                                         _levels=_levels_of(found))
+                continue
+        if ref not in loaded:
+            loaded[ref] = load(ref, resolve, row_limit)
+        # The frame is shared; each column keeps its own path/tree state.
+        # Access and path validation still run for every column.
+        d = replace(loaded[ref], path=path, tree=bool(path) or isinstance((schema or {}).get(column), pl.List))
         if path:
             d.check_path()
         out[column] = d
     return out
+
+
+def _levels_of(found) -> list[str]:
+    """A dictionary's levels from its details: its text columns but `id` and
+    `name`, in their order — what `Dictionary.levels` reads from the frame."""
+    return [c.name for c in getattr(found, "columns", None) or []
+            if c.name not in REQUIRED and c.dtype == "String"]
 
 
 def with_types(types: dict | None, dicts: dict[str, Dictionary], kind: str = "dict",

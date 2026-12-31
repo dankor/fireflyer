@@ -46,6 +46,8 @@ ones in force.
 from __future__ import annotations
 
 import dataclasses
+import copy
+import functools
 import io
 import json
 import re
@@ -355,7 +357,7 @@ class DatasetStore:
         current = _find(doc, doc.get("current"))
         building = next((v for v in doc["versions"] if v["status"] == "building"), None)
         mapping = (current or {}).get("mapping", "")
-        labels = column_map.labels(mapping)
+        labels, history, row_limit, lookups = column_map.details(mapping)
 
         def column(c: dict) -> Column:
             return Column(c["name"], c["dtype"], *labels.get(c["name"], ("", "")))
@@ -374,10 +376,10 @@ class DatasetStore:
             error=doc.get("error", ""),
             size=_stored(doc),
             data_size=doc.get("data_size", 0),
-            history=column_map.history((current or {}).get("mapping", "")),
-            kind=column_map.REGULAR if column_map.dictionary(mapping) is None else column_map.DICTIONARY,
-            lookups={c: found.dictionary for c, found in column_map.lookups(mapping).items()},
-            paths={c: found.path for c, found in column_map.lookups(mapping).items() if found.path},
+            history=history,
+            kind=column_map.REGULAR if row_limit is None else column_map.DICTIONARY,
+            lookups={c: found.dictionary for c, found in lookups.items()},
+            paths={c: found.path for c, found in lookups.items() if found.path},
         )
 
     def versions(self, name: str) -> list[Version]:
@@ -719,7 +721,7 @@ class DatasetStore:
         holds — the `internal` connection's `dataset_versions` table."""
         every = getattr(self._catalog, "every", None)
         docs = every() if every else [("", n, self._catalog.load(n)) for n in self._catalog.names()]
-        return [row for group, _, text in docs if text for row in _version_rows(group, yaml.safe_load(text))]
+        return [row for group, _, text in docs if text for row in _version_rows(group, column_map.safe_load(text))]
 
     def remap(self, name: str, mapping: str, *, author: str = "", build: bool = True) -> Dataset:
         """A new column mapping: the next minor (the dataset's one counter), on
@@ -902,7 +904,7 @@ class DatasetStore:
         text = self._catalog.load(name)
         if not text:
             return None
-        doc = yaml.safe_load(text)
+        doc = copy.deepcopy(_parsed(text))     # the caller may change it and save
         # Mappings saved under the earlier, wider set of types read as today's.
         for v in doc.get("versions", []):
             v["mapping"] = column_map.upgrade(v.get("mapping", ""))
@@ -955,7 +957,7 @@ class DatasetStore:
             name = meta_key.removesuffix(".yaml")
             if f"{name}.parquet" not in keys or self._catalog.load(name) is not None:
                 continue
-            old = yaml.safe_load(self._store.get(meta_key).decode("utf-8"))
+            old = column_map.safe_load(self._store.get(meta_key).decode("utf-8"))
             data = self._store.get(f"{name}.parquet")
             columns = [(c["name"], c["dtype"]) for c in old.get("columns", [])]
             version = _new_version(1, 0, [c for c, _ in columns], column_map.from_dtypes(columns),
@@ -1027,6 +1029,15 @@ def _order(v: dict) -> tuple[int, int]:
 
 def _find(doc: dict, label: str | None) -> dict | None:
     return next((v for v in doc["versions"] if _label(v) == label), None) if label else None
+
+
+# A dataset's document is read on every render (its details), and parsing it is
+# most of that: each version keeps its columns, profile and mapping. Kept by its
+# text, which the catalog gives each time, so a changed document is parsed
+# again; `_load` hands out a copy, never this one.
+@functools.lru_cache(maxsize=64)
+def _parsed(text: str) -> dict:
+    return column_map.safe_load(text)
 
 
 def _latest(doc: dict) -> dict:

@@ -109,6 +109,8 @@ import re
 from dataclasses import dataclass
 
 import polars as pl
+import functools
+
 import yaml
 
 from fireflyer import filters as filters_mod
@@ -198,6 +200,16 @@ def from_dtypes(columns: list[tuple[str, str]]) -> list[Rule]:
     return [Rule(n, typed_formula(n, d)) for n, d in columns]
 
 
+# libyaml's safe loader, when PyYAML has it: the same documents, several times
+# faster. Mappings and dataset documents are read on every render.
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def safe_load(text):
+    """`yaml.safe_load(text)`, faster. Like it, it refuses Python object tags."""
+    return yaml.load(text, Loader=_LOADER)
+
+
 def typed_formula(name: str, dtype: str, zone: str = "") -> str:
     """The formula that reads `name`, a `dtype` column turned to text, back
     as that type: numbers `to_number()`, yes / no `to_bool()`, dates and times
@@ -224,7 +236,7 @@ def typed_formula(name: str, dtype: str, zone: str = "") -> str:
 def parse(text: str, sources: list[str]) -> list[Rule]:
     """The mapping in `text`, checked against the upload's `sources`."""
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = safe_load(text) or {}
     except yaml.YAMLError as exc:
         raise MappingError(f"not valid YAML: {exc}") from exc
     columns = doc.get("columns") if isinstance(doc, dict) else None
@@ -313,7 +325,7 @@ def permissions(text: str) -> dict[str, list[dict]]:
     """The mapping's `permissions:` — role name -> its filters (`[]`: full).
     Empty when there are none, or the YAML doesn't read."""
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = safe_load(text) or {}
     except yaml.YAMLError:
         return {}
     return _permissions(doc.get("permissions")) if isinstance(doc, dict) else {}
@@ -322,7 +334,7 @@ def permissions(text: str) -> dict[str, list[dict]]:
 def with_permissions(text: str, grants: dict[str, list[dict]]) -> str:
     """`text` with its `permissions:` replaced by `grants` — its columns,
     source and history as they are."""
-    doc = yaml.safe_load(text) or {}
+    doc = safe_load(text) or {}
     columns = doc.get("columns") if isinstance(doc, dict) else None
     rules = [_rule(str(n), spec) for n, spec in (columns or {}).items()]
     return dump(rules, _permissions(grants), source(text), history(text), dictionary(text))
@@ -332,9 +344,13 @@ def rules(text: str) -> list[Rule]:
     """The mapping's columns, each checked on its own but not against an
     upload — what a refresh carries forward to a result that may differ."""
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = safe_load(text) or {}
     except yaml.YAMLError as exc:
         raise MappingError(f"not valid YAML: {exc}") from exc
+    return _rules(doc)
+
+
+def _rules(doc) -> list[Rule]:
     columns = doc.get("columns") if isinstance(doc, dict) else None
     if not isinstance(columns, dict) or not columns:
         raise MappingError("the mapping needs a `columns:` block, one entry per column")
@@ -346,7 +362,7 @@ def source(text: str) -> dict | None:
     """The mapping's `source:` — `{connection, query}` — or None: a file
     upload's, or YAML that doesn't read."""
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = safe_load(text) or {}
         return _source(doc.get("source")) if isinstance(doc, dict) else None
     except (yaml.YAMLError, MappingError):
         return None
@@ -356,9 +372,15 @@ def history(text: str) -> int:
     """The mapping's `history:` — how many uploads before the one in use to
     keep. 0 when it has none, or the YAML doesn't read."""
     try:
-        doc = yaml.safe_load(text) or {}
+        return _history_of(safe_load(text) or {})
+    except yaml.YAMLError:
+        return 0
+
+
+def _history_of(doc) -> int:
+    try:
         return _history(doc.get("history")) if isinstance(doc, dict) else 0
-    except (yaml.YAMLError, MappingError):
+    except MappingError:
         return 0
 
 
@@ -366,9 +388,15 @@ def dictionary(text: str) -> int | None:
     """The row limit of a dictionary's mapping — the default when it writes
     none — or None for a regular dataset, or YAML that doesn't read."""
     try:
-        doc = yaml.safe_load(text) or {}
+        return _dictionary_of(safe_load(text) or {})
+    except yaml.YAMLError:
+        return None
+
+
+def _dictionary_of(doc) -> int | None:
+    try:
         return _dictionary(doc) if isinstance(doc, dict) else None
-    except (yaml.YAMLError, MappingError):
+    except MappingError:
         return None
 
 
@@ -376,9 +404,12 @@ def lookups(text: str) -> dict[str, Lookup]:
     """Column -> its `lookup()`, as written: the columns of a mapping that are
     ids of a dictionary. {} when the YAML doesn't read."""
     try:
-        doc = yaml.safe_load(text) or {}
+        return _lookups(safe_load(text) or {})
     except yaml.YAMLError:
         return {}
+
+
+def _lookups(doc) -> dict[str, Lookup]:
     columns = doc.get("columns") if isinstance(doc, dict) else None
     out = {}
     for name, spec in (columns if isinstance(columns, dict) else {}).items():
@@ -490,10 +521,27 @@ def labels(text: str) -> dict[str, tuple[str, str]]:
     """Column -> `(name, description)`, for the columns of a mapping that
     have one. {} when the YAML doesn't read."""
     try:
-        found = rules(text)
+        return _labels(safe_load(text) or {})
+    except yaml.YAMLError:
+        return {}
+
+
+def _labels(doc) -> dict[str, tuple[str, str]]:
+    try:
+        found = _rules(doc)
     except MappingError:
         return {}
     return {r.name: (r.label, r.description) for r in found if r.label or r.description}
+
+
+def details(text: str) -> tuple[dict[str, tuple[str, str]], int, int | None, dict[str, Lookup]]:
+    """`(labels, history, dictionary, lookups)` of a mapping, from one read
+    of its YAML — what a dataset's details need, on every render."""
+    try:
+        doc = safe_load(text) or {}
+    except yaml.YAMLError:
+        return {}, 0, None, {}
+    return _labels(doc), _history_of(doc), _dictionary_of(doc), _lookups(doc)
 
 
 def only_labels_differ(before: str, after: str) -> bool:
@@ -529,13 +577,16 @@ def renames(before: list[Rule], after: list[Rule]) -> dict[str, str]:
     }
 
 
+# Every read of a dataset runs this on each version's mapping, and each call
+# writes the mapping again: kept by its text, a result is the same each time.
+@functools.lru_cache(maxsize=256)
 def upgrade(text: str) -> str:
     """A stored mapping in today's terms and layout. Before formulas a mapping
     keyed the *uploaded* column and gave it a `type` (`numeric`…) and maybe a
     `name`; that becomes the column `name` with formula `<uploaded>` — wrapped
     in `to_number()` when it was numeric. Unreadable text comes back as is."""
     try:
-        doc = yaml.safe_load(text)
+        doc = safe_load(text)
     except yaml.YAMLError:
         return text
     columns = doc.get("columns") if isinstance(doc, dict) else None

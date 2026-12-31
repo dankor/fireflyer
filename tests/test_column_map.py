@@ -133,3 +133,15 @@ def test_a_dataset_keeps_fixed_dates():
     with pytest.raises(cm.MappingError, match="'day-6d' is a relative date"):
         cm.apply(df, [cm.Rule("day", "str2dt(day, YYYY-MM-DD)")])
     assert cm.apply(df.head(1), [cm.Rule("day", "str2dt(day, YYYY-MM-DD[Europe/Kyiv])")]).height == 1
+
+
+@pytest.mark.parametrize("text", [
+    "columns:\n  city:\n    formula: lookup(city_id, cities)\n    name: City\n  n: to_number(n)\nhistory: 2\n",
+    "type: dictionary\nrow_limit: 50\ncolumns:\n  id: id\n  name:\n    formula: name\n    description: Shown\n",
+    "columns:\n  a: a\nhistory: -1\n",                 # a bad history: 0
+    "type: other\ncolumns:\n  a: a\n",                    # a bad type: no row limit
+    "columns: [unterminated",                             # no YAML: nothing
+    "",
+])
+def test_details_reads_a_mapping_once_as_its_readers_do(text):
+    assert cm.details(text) == (cm.labels(text), cm.history(text), cm.dictionary(text), cm.lookups(text))

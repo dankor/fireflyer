@@ -1,4 +1,5 @@
 import re
+from functools import cache
 from html import escape
 from urllib.parse import quote, unquote
 from dataclasses import dataclass, field
@@ -930,7 +931,7 @@ class Dashboard:
             },
         )
 
-    def _dataset_info(self, name: str) -> dict:
+    def _dataset_info(self, name: str, metadata=None) -> dict:
         """What a cell says about the data behind its chart: which dataset, what
         it holds, and when it last changed. Inline data has no separate update
         time — it changes when the dashboard does — so it is labelled rather
@@ -941,9 +942,10 @@ class Dashboard:
             description = self._inline_descriptions.get(name, "")
             return {"name": name, "updated": "", "updated_iso": "", "inline": True, "description": description}
         updated = updated_iso = description = ""
-        if self._dataset_meta is not None:
+        metadata = self._dataset_meta if metadata is None else metadata
+        if metadata is not None:
             try:
-                meta = self._dataset_meta(name)
+                meta = metadata(name)
                 updated_iso = getattr(meta, "updated_at", "") or ""
                 # UTC as stored; the editor shows it in the viewer's local time.
                 updated = updated_iso.replace("T", " ")[:19] + " UTC" if updated_iso else ""
@@ -952,15 +954,19 @@ class Dashboard:
                 updated = updated_iso = description = ""
         return {"name": name, "updated": updated, "updated_iso": updated_iso, "inline": False, "description": description}
 
-    def _column_texts(self, dataset: str, calcs, dicts: dict) -> dict[str, tuple[str, str]]:
+    def _column_texts(self, dataset: str, calcs, dicts: dict, metadata=None) -> dict[str, tuple[str, str]]:
         """Column -> `(name, description)` for `dataset` (`column_texts`)."""
-        return column_texts(dataset, calcs, dicts, self._dataset_meta, self._inline_names)
+        metadata = self._dataset_meta if metadata is None else metadata
+        return column_texts(dataset, calcs, dicts, metadata, self._inline_names)
 
-    def _dictionaries(self, dataset: str, calcs) -> dict:
+    def _dictionaries(self, dataset: str, calcs, metadata=None, needed=None) -> dict:
         """Column -> its `Dictionary`, for each column of `dataset` that holds a
-        dictionary's ids. `NoAccess` when the reader can't read one of them (a
-        role with no grant on it): the chart then shows a lock."""
-        lookups = dictionaries.lookups_of(dataset, calcs, self._dataset_meta, self._home,
+        dictionary's ids — with its items for the `needed` columns (None:
+        every one), its details only for the rest. `NoAccess` when the reader
+        can't read one of them (a role with no grant on it): the chart then
+        shows a lock."""
+        metadata = self._dataset_meta if metadata is None else metadata
+        lookups = dictionaries.lookups_of(dataset, calcs, metadata, self._home,
                                           self._normalize, self._inline_names)
         if not lookups:
             return {}
@@ -970,8 +976,9 @@ class Dashboard:
             raise dictionaries.DictionaryError(str(exc)) from exc
         except Exception:
             schema = None
-        return dictionaries.load_all(lookups, self._resolve, self._dataset_meta, self._inline_names,
-                                     may_read=lambda ref: self._role_filters(ref) is not None, schema=schema)
+        return dictionaries.load_all(lookups, self._resolve, metadata, self._inline_names,
+                                     may_read=lambda ref: self._role_filters(ref) is not None, schema=schema,
+                                     needed=needed)
 
     def kept_token(self, token: str) -> str:
         """A token a chart emitted, as the dashboard keeps it: a dictionary's
@@ -1008,22 +1015,30 @@ class Dashboard:
         cfg = self.chart_configs[cid]
         kwargs = dict(cfg.kwargs)
         calcs = self.calc_sets.get(kwargs["dataset"])
+        # A render asks for the same datasets' details several times (its own,
+        # each dictionary's): read each once. Only for this render, so the
+        # next one sees any change.
+        metadata = cache(self._dataset_meta) if self._dataset_meta is not None else None
         types = _column_types_of(kwargs["dataset"], self._resolve, calcs)
         role = self._role_filters(kwargs["dataset"])
         # A role filter on a column the data doesn't have would be skipped, as a
         # crossfilter is — which here would show everything. Refuse instead.
         if role is None or (types is not None and any(f.column not in types for f in role)):
             return {"html": _no_access_html(cid, self._role_name), "panel": ""}
+        declared = filters_mod.normalize(kwargs.pop("filters", None))
+        cross = filters_mod.decode_tokens(cf_tokens, exclude_emitter=cid)
+        merged = role + declared + cross
         try:
-            dicts = self._dictionaries(kwargs["dataset"], calcs)
+            every = self._dictionaries(kwargs["dataset"], calcs, metadata,
+                                       _dictionary_columns(cfg.cls, kwargs, merged, calcs))
         except NoAccess:
             return {"html": _no_access_html(cid, self._role_name), "panel": ""}
         except dictionaries.DictionaryError as exc:
             return {"html": _chart_error_html(cid, exc), "panel": ""}
-        types = dictionaries.with_types(types, dicts, DICT_KIND, TREE_KIND)
-        declared = filters_mod.normalize(kwargs.pop("filters", None))
-        cross = filters_mod.decode_tokens(cf_tokens, exclude_emitter=cid)
-        merged = role + declared + cross
+        # The panel's + lists every column, a dictionary's levels too (from its
+        # details); the chart and its filters read only the ones it uses.
+        types = dictionaries.with_types(types, every, DICT_KIND, TREE_KIND)
+        dicts = {column: d for column, d in every.items() if d.frame is not None}
         try:
             # The chart reads a dictionary's names, not its ids: the filters,
             # which keep ids, as names — a level's (`city.region`) too.
@@ -1039,7 +1054,7 @@ class Dashboard:
         # The dictionaries behind its columns: `scan_chart` reads their names.
         chart._dicts = dicts
         # What a viewer reads for each column: its name and its description.
-        chart._texts = self._column_texts(kwargs["dataset"], calcs, dicts)
+        chart._texts = self._column_texts(kwargs["dataset"], calcs, every, metadata)
         # What this chart emitted, as it writes it: names for ids.
         own = [dictionaries.token_names(t, dicts) for t in filters_mod.tokens_for(cf_tokens, cid)]
 
@@ -1148,7 +1163,7 @@ class Dashboard:
         # by the real column name, which is what a Filter carries.
         labels = chart._texts
         rows = self._filter_rows(cid, cf_tokens, declared, types, labels, role, dicts)
-        dataset = self._dataset_info(kwargs["dataset"])
+        dataset = self._dataset_info(kwargs["dataset"], metadata)
         return {
             "html": chart_html,
             "panel": self._filter_panel(
@@ -1157,6 +1172,20 @@ class Dashboard:
                 cf_tokens=list(cf_tokens), texts=labels,
             ),
         }
+
+
+def _dictionary_columns(cls, kwargs: dict, filters: list, calcs) -> set[str] | None:
+    """The columns of a chart whose dictionary it reads the items of: those
+    its params read and those its filters name (a level through its column;
+    a filter on a dictionary column needs the items too, as an unknown id is
+    Unknown), down to the dataset columns behind its column calcs. None: every
+    one — a raw table reads every column."""
+    from fireflyer.params import columns_read
+
+    names = columns_read(cls.PARAMS, {**kwargs, "filters": [f.as_dict() for f in filters]}, calcs)
+    if names is None:
+        return None
+    return names | (calcs.dataset_columns(names) if calcs is not None else set())
 
 
 def column_texts(dataset: str, calcs, dicts: dict, meta=None, inline=frozenset()) -> dict[str, tuple[str, str]]:
