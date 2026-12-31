@@ -1973,6 +1973,14 @@ beside the package.
 Both are open without a session (`app._OPEN`), because a platform asks them
 with no cookie, and a redirect to `/login` would look like an answer.
 
+`POST /dashboard/cell` and the chart form's `POST /chart/config/preview` load,
+validate and render on one worker (`_RENDER_THREADS`, `app._on_render_thread`).
+The event loop stays available while a cell reads storage or computes a chart.
+One cell render at a time keeps peak memory from growing with the number of
+cells in a dashboard; Polars uses all cores inside it. The worker gets a copy of
+the request's context, with its time zone. A slow cell still delays the cells
+after it in the queue.
+
 - **`/healthz`** answers `{"status": "ok"}` while the process answers. It asks
   nothing else, so a database outage never makes the platform restart the pod.
 - **`/ready`** answers 200 when the backends answer within `_READY_SECONDS`

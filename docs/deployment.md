@@ -87,6 +87,10 @@ this only with a persistent volume.
 
 Both probes answer without a login.
 
+Dashboard cells and the chart form's preview render on one background worker.
+While a cell is slow, the probes and other requests still get an answer.
+Only one cell renders at a time. A slow cell delays the cells after it.
+
 | Path | Answer |
 | --- | --- |
 | `/healthz` | 200 while the process answers. It does not ask the database or the storage. Use it for liveness and start-up. |

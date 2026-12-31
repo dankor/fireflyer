@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import traceback
+from contextvars import copy_context
 from html import escape, unescape
 
 import yaml
@@ -180,6 +181,14 @@ _OPEN = {"/login", "/healthz", "/ready"}
 # says why: errors may hold hosts or credentials.
 _READY_SECONDS = 3
 _PROBE_THREADS = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="ready")
+# Keep cell work off the event loop without overlapping memory-heavy renders.
+_RENDER_THREADS = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="render")
+
+
+async def _on_render_thread(work):
+    """`work()` on the render worker, in a copy of the request's context (its
+    time zone too), so the event loop answers the probes while a chart builds."""
+    return await asyncio.get_running_loop().run_in_executor(_RENDER_THREADS, copy_context().run, work)
 
 
 @app.get("/healthz")
@@ -3047,40 +3056,43 @@ async def dashboard_cell(
     change nothing for the other charts, so they re-render this cell alone
     rather than the whole dashboard. The page-level grain state rides back as an
     out-of-band swap, since a cell response doesn't otherwise touch it."""
-    grains = set_chart_token(list(grain), set_grain) if set_grain else list(grain)
-    trees = set_chart_token(list(tree), set_tree) if set_tree else list(tree)
-    yaml_text = _yaml_for(request, yaml_text)
-    # A render fans out into a cell request per chart — logged as its one
-    # `refresh`. A cell's own row is a viewer paging, searching or re-graining it.
-    if set_grain or legend_page or table_page > 1 or table_q or set_tree:
-        action = ("search" if table_q else "grain" if set_grain else "tree" if set_tree else "page")
-        _log(request, action, "dashboard",
-             _dash_of(request, yaml_text), chart=cid, q=table_q, page=table_page if table_page > 1 else None,
-             legend_page=legend_page, grain=set_grain, filters=list(cf), role=role, user=user)
-    try:
-        dashboard, role, user = _dashboard_for(request, yaml_text, role, user)
-        html = dashboard.render_cell(
-            cid,
-            cf_tokens=list(cf),
-            col=col,
-            row=row,
-            editing=bool(editing),
-            grain_tokens=grains,
-            legend_page=legend_page,
-            table_page=table_page,
-            table_query=table_q,
-            tree_tokens=trees,
-            open_filter=bool(open_filter),
-        )
-        if set_tree:
-            # A + / −: the page keeps what is open, and its URL too (`t`).
-            current = request.headers.get("HX-Current-URL")
-            if current:
-                response.headers["HX-Replace-Url"] = _url_with_state(current, trees, "t")
-            html += tree_state_html(trees)
-        return html + grain_state_html(grains) if set_grain else html
-    except DashboardError as exc:
-        return f'<pre class="error">{escape(str(exc))}</pre>'
+    def render():
+        grains = set_chart_token(list(grain), set_grain) if set_grain else list(grain)
+        trees = set_chart_token(list(tree), set_tree) if set_tree else list(tree)
+        body = _yaml_for(request, yaml_text)
+        # A render fans out into a cell request per chart — logged as its one
+        # `refresh`. A cell's own row is a viewer paging, searching or re-graining it.
+        if set_grain or legend_page or table_page > 1 or table_q or set_tree:
+            action = ("search" if table_q else "grain" if set_grain else "tree" if set_tree else "page")
+            _log(request, action, "dashboard",
+                 _dash_of(request, body), chart=cid, q=table_q, page=table_page if table_page > 1 else None,
+                 legend_page=legend_page, grain=set_grain, filters=list(cf), role=role, user=user)
+        try:
+            dashboard, _, _ = _dashboard_for(request, body, role, user)
+            html = dashboard.render_cell(
+                cid,
+                cf_tokens=list(cf),
+                col=col,
+                row=row,
+                editing=bool(editing),
+                grain_tokens=grains,
+                legend_page=legend_page,
+                table_page=table_page,
+                table_query=table_q,
+                tree_tokens=trees,
+                open_filter=bool(open_filter),
+            )
+            if set_tree:
+                # A + / −: the page keeps what is open, and its URL too (`t`).
+                current = request.headers.get("HX-Current-URL")
+                if current:
+                    response.headers["HX-Replace-Url"] = _url_with_state(current, trees, "t")
+                html += tree_state_html(trees)
+            return html + grain_state_html(grains) if set_grain else html
+        except DashboardError as exc:
+            return f'<pre class="error">{escape(str(exc))}</pre>'
+
+    return await _on_render_thread(render)
 
 
 @app.post("/filter/fields", response_class=HTMLResponse)
@@ -3468,29 +3480,33 @@ async def chart_config_preview(request: Request) -> str:
     `/dashboard/cell`, and `part=cell` for just the cell they swap. A grain is
     the preview's alone: no out-of-band state for the page, as a cell's has."""
     form = await request.form()
-    grains = form.getlist("grain")
-    if form.get("set_grain"):
-        grains = set_chart_token(grains, form["set_grain"])
-    try:
-        text, cid = config_edit.edited_chart(form.get("yaml_text", ""), form, form.get("cid", ""))
-        dashboard, _, _ = _dashboard_for(request, text, "", "")
-        cell = dashboard.render_cell(
-            cid, grain_tokens=grains,
-            legend_page=int(form.get("legend_page") or 0),
-            table_page=int(form.get("table_page") or 1),
-            table_query=form.get("table_q", ""),
-            tree_tokens=set_chart_token(form.getlist("tree"), form["set_tree"]) if form.get("set_tree")
-            else form.getlist("tree"),
-        )
-    except (config_edit.ConfigEditError, DashboardError, ValueError) as exc:
-        return f'<div class="ff-preview-error" role="alert">{escape(str(exc))}</div>'
-    if form.get("part") == "cell":
-        return cell
-    # The cell in a one-cell dashboard row, so the dashboard's look (and its
-    # theme's colours) apply and the chart fills the pane as it fills its slot.
-    return ('<div class="fireflyer-dashboard ff-preview-board">'
-            '<div class="fireflyer-dashboard-row" style="grid-template-columns: 1fr; grid-template-rows: 100%;">'
-            f"{cell}</div></div>")
+
+    def render():
+        grains = form.getlist("grain")
+        if form.get("set_grain"):
+            grains = set_chart_token(grains, form["set_grain"])
+        try:
+            text, cid = config_edit.edited_chart(form.get("yaml_text", ""), form, form.get("cid", ""))
+            dashboard, _, _ = _dashboard_for(request, text, "", "")
+            cell = dashboard.render_cell(
+                cid, grain_tokens=grains,
+                legend_page=int(form.get("legend_page") or 0),
+                table_page=int(form.get("table_page") or 1),
+                table_query=form.get("table_q", ""),
+                tree_tokens=set_chart_token(form.getlist("tree"), form["set_tree"]) if form.get("set_tree")
+                else form.getlist("tree"),
+            )
+        except (config_edit.ConfigEditError, DashboardError, ValueError) as exc:
+            return f'<div class="ff-preview-error" role="alert">{escape(str(exc))}</div>'
+        if form.get("part") == "cell":
+            return cell
+        # The cell in a one-cell dashboard row, so the dashboard's look (and its
+        # theme's colours) apply and the chart fills the pane as it fills its slot.
+        return ('<div class="fireflyer-dashboard ff-preview-board">'
+                '<div class="fireflyer-dashboard-row" style="grid-template-columns: 1fr; grid-template-rows: 100%;">'
+                f"{cell}</div></div>")
+
+    return await _on_render_thread(render)
 
 
 # --- Calcs manager ---------------------------------------------------------

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.2] - 2026-12-31
+
+### Fixed
+
+- **A slow chart no longer blocks the health probes.** A dashboard's cells and
+  the chart form's preview render on one background worker, not on the
+  server's event loop. `/healthz` and `/ready` answer while a chart builds.
+  - Only one cell renders at a time, so a large dashboard does not use more
+    memory than its largest chart.
+  - Each request keeps its own time zone.
+
 ## [0.46.1] - 2026-12-31
 
 ### Fixed
@@ -2158,7 +2169,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.1...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.2...HEAD
+[0.46.2]: https://github.com/dankor/fireflyer/compare/v0.46.1...v0.46.2
 [0.46.1]: https://github.com/dankor/fireflyer/compare/v0.46.0...v0.46.1
 [0.46.0]: https://github.com/dankor/fireflyer/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/dankor/fireflyer/compare/v0.44.0...v0.45.0
