@@ -172,4 +172,6 @@ def test_the_editor_shows_the_button_in_view_mode_only():
     assert "display: none;" in base
     editor = (STATIC_DIR / "editor.css").read_text()
     assert ".layout.mode-view .fireflyer-full-btn { display: inline-flex; visibility: hidden; }" in editor
-    assert "opacity" not in editor[editor.index(".layout.mode-view .fireflyer-full-btn"):]
+    rules = re.findall(r"[^{}]*\{[^}]*\}", re.sub(r"/\*.*?\*/", "", editor, flags=re.S))
+    button_rules = [r for r in rules if "fireflyer-full-btn" in r]
+    assert button_rules and not any("opacity" in r for r in button_rules)
