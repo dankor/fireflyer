@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2027-01-01
+
+### Added
+
+- **A firefly shows while a chart loads.** The logo's three columns of
+  fireflies rise, gold on dark and amber on light. It replaces the ring
+  spinner in a cell that loads for the first time.
+- **A chart that draws again now shows that it is busy.** After a click on
+  a table's page, a tree's + or −, a grain, a legend page, or a filter, the
+  chart fades and the firefly shows over it. It waits 150 ms, so a quick
+  answer shows nothing. A request for a part of the filter panel, such as a
+  value list, does not fade the chart. It is CSS only, with no script. With
+  reduced motion, the fireflies stand still.
+
+### Changed
+
+- **A slow request no longer makes other requests wait.** 66 routes did
+  their work (the database, S3, a dataset, a password hash) on the server's
+  event loop, so every other request, the health probes too, waited for it.
+  They are now plain routes in the server's thread pool. With 12 cells and
+  4 calendars loading at once on S3, `/healthz` took 226 ms, now 11 ms.
+- **The cells of a dashboard draw in parallel.** At most 4 renders run at
+  once, where there was one. On S3 with 2 CPUs, 12 cells took 585 ms, now
+  413 ms. The limit keeps the memory of the renders in flight bounded.
+- **The filter panel opens faster.** A filter's fields read the dataset once,
+  and read only the dictionary they show. On S3, a date column's fields (the
+  calendar) took 38 ms, now 10 ms, and the panel's + took 14 ms, now 6 ms.
+  The field list still checks the viewer's access to each dictionary. The
+  chart form reads its dataset once, where it read it 6 times.
+
 ## [0.46.4] - 2027-01-01
 
 ### Changed
@@ -2210,7 +2240,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.4...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.47.0...HEAD
+[0.47.0]: https://github.com/dankor/fireflyer/compare/v0.46.4...v0.47.0
 [0.46.4]: https://github.com/dankor/fireflyer/compare/v0.46.3...v0.46.4
 [0.46.3]: https://github.com/dankor/fireflyer/compare/v0.46.2...v0.46.3
 [0.46.2]: https://github.com/dankor/fireflyer/compare/v0.46.1...v0.46.2

@@ -37,6 +37,7 @@
   --ff-canvas: transparent;
   --ff-shadow: rgba(0, 0, 0, 0.04);
   --ff-shadow-strong: rgba(0, 0, 0, 0.18);
+  --ff-firefly: #9a6400;   /* the favicon's amber: gold vanishes on white */
 }
 @media (prefers-color-scheme: dark) {
   .fireflyer-dashboard {
@@ -68,6 +69,7 @@
     --ff-canvas: #0f1620;
     --ff-shadow: rgba(0, 0, 0, 0.4);
     --ff-shadow-strong: rgba(0, 0, 0, 0.55);
+  --ff-firefly: #f5c542;   /* the logo's gold */
   }
 }
 [data-ff-theme="light"] .fireflyer-dashboard,
@@ -99,6 +101,7 @@
   --ff-canvas: transparent;
   --ff-shadow: rgba(0, 0, 0, 0.04);
   --ff-shadow-strong: rgba(0, 0, 0, 0.18);
+  --ff-firefly: #9a6400;   /* the favicon's amber: gold vanishes on white */
 }
 [data-ff-theme="dark"] .fireflyer-dashboard,
 .fireflyer-dashboard[data-ff-theme="dark"] {
@@ -130,6 +133,7 @@
   --ff-canvas: #0f1620;
   --ff-shadow: rgba(0, 0, 0, 0.4);
   --ff-shadow-strong: rgba(0, 0, 0, 0.55);
+  --ff-firefly: #f5c542;   /* the logo's gold */
 }
 
 .fireflyer-dashboard {
@@ -538,8 +542,8 @@
   overflow: visible;
 }
 
-/* Skeleton placeholder shown while each cell fetches itself via htmx. The
-   spinner is CSS-only; htmx swaps the placeholder for the real cell when
+/* Skeleton placeholder shown while each cell fetches itself via htmx, with
+   the firefly loader in it; htmx swaps it for the real cell when
    /dashboard/cell responds. */
 .fireflyer-dashboard-cell.fireflyer-cell-loading {
   align-items: center;
@@ -548,16 +552,78 @@
   border: 1px dashed var(--ff-border);
   border-radius: 4px;
 }
-.fireflyer-cell-spinner {
-  width: 22px;
-  height: 22px;
-  border: 2px solid var(--ff-border);
-  border-top-color: var(--ff-accent);
-  border-radius: 50%;
-  animation: fireflyer-spin 0.8s linear infinite;
+
+/* The firefly loader: the logo's three columns of fireflies, rising. One <i>
+   is a column: the dot is its head, two box-shadows are its fading trail and
+   one is its glow. The heads start lower to the left (16 / 10 / 4 px), so with
+   reduced motion the loader stands still as the logo. */
+.fireflyer-loader {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 36px;
 }
-@keyframes fireflyer-spin {
-  to { transform: rotate(360deg); }
+.fireflyer-loader i {
+  position: absolute;
+  top: 16px;
+  left: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ff-firefly);
+  box-shadow:
+    0 0 6px 3px rgba(245, 197, 66, 0.55),
+    0 6px 0 -1px color-mix(in srgb, var(--ff-firefly) 55%, transparent),
+    0 12px 0 -1.5px color-mix(in srgb, var(--ff-firefly) 25%, transparent);
+  animation: fireflyer-rise 1.5s cubic-bezier(0.35, 0, 0.6, 1) infinite;
+  animation-delay: -1.2s;
+}
+.fireflyer-loader i:nth-child(2) { top: 10px; left: 13px; animation-delay: -0.9s; }
+.fireflyer-loader i:nth-child(3) { top: 4px; left: 23px; animation-delay: -0.6s; }
+@keyframes fireflyer-rise {
+  0% { transform: translateY(7px); opacity: 0; }
+  25%, 70% { opacity: 1; }
+  100% { transform: translateY(-7px); opacity: 0; }
+}
+
+/* A cell drawn again: a table's page or search, a tree's + / −, a grain, a
+   legend page (their target is the cell) or a filter click (the dashboard).
+   htmx marks the element that asked with `htmx-request` until the answer
+   comes, so the chart fades and the loader shows over it, with no script.
+   Both wait 150 ms: a quick answer shows nothing. A request that draws a part
+   of the filter panel (a value list, the date picker) aims elsewhere and
+   changes nothing here. */
+.fireflyer-cell-busy {
+  display: none;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  z-index: 2;
+  pointer-events: none;
+}
+/* A disc of the panel's colour under the fireflies: over a faded chart's
+   marks they would be lost. It comes first, so the fireflies paint over it. */
+.fireflyer-cell-busy::before {
+  content: "";
+  position: absolute;
+  inset: -12px -14px;
+  border-radius: 50%;
+  background: var(--ff-panel);
+  box-shadow: 0 2px 10px var(--ff-shadow-strong);
+}
+.fireflyer-dashboard-cell:has(.htmx-request:is([hx-target="closest .fireflyer-dashboard-cell"], [hx-target="#fireflyer-dashboard"])) > .fireflyer-cell-busy {
+  display: block;
+  animation: fireflyer-busy-in 0.2s 0.15s both;
+}
+.fireflyer-dashboard-cell:has(.htmx-request:is([hx-target="closest .fireflyer-dashboard-cell"], [hx-target="#fireflyer-dashboard"])) > :not(.fireflyer-cell-busy) {
+  opacity: 0.35;
+  transition: opacity 0.2s 0.15s;
+}
+@keyframes fireflyer-busy-in {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fireflyer-loader i { animation: none; }
 }
 
 /* Row resize handle — editor-only (rendered only when render_skeleton is

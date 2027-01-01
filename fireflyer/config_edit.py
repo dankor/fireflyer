@@ -24,12 +24,12 @@ from fireflyer import dictionaries
 from fireflyer import filters as filters_mod
 from fireflyer import inline_data
 from fireflyer import period
-from fireflyer.dashboard import CHART_TYPES, DashboardError, column_texts
+from fireflyer.dashboard import CHART_TYPES, DashboardError, column_texts, read_yaml
 from fireflyer.params import (
     DATE_KINDS, DICT_KIND, PICKABLE_OPS, TREE_KIND, ParamContext, ValueChoices, column_type, filter_fields,
     filter_ops, value_list, with_levels,
 )
-from fireflyer.scan import scan
+from fireflyer.scan import one_render, scan
 
 
 class ConfigEditError(ValueError):
@@ -38,7 +38,7 @@ class ConfigEditError(ValueError):
 
 def _load(text: str) -> dict:
     try:
-        config = yaml.safe_load(text)
+        config, _ = read_yaml(text)        # kept by the text: each keystroke sends it again
     except yaml.YAMLError as exc:
         raise ConfigEditError(f"invalid YAML: {exc}") from exc
     if not isinstance(config, dict):
@@ -114,7 +114,7 @@ def _texts(config: dict, dataset, resolve=None) -> dict[str, tuple[str, str]]:
     inline = frozenset(raw) if isinstance(raw, dict) else frozenset()
     meta = getattr(getattr(resolve, "__self__", None), "get", None)
     try:
-        return column_texts(dataset, _calcs_of(config, dataset), _dicts(config, dataset, resolve), meta, inline)
+        return column_texts(dataset, _calcs_of(config, dataset), _dicts(config, dataset, resolve, needed=frozenset()), meta, inline)
     except Exception:
         return {}
 
@@ -165,7 +165,7 @@ def dataset_dictionaries(dataset: str, resolve=None) -> dict:
     return _dicts({}, dataset, resolve)
 
 
-def _dicts(config: dict, dataset, resolve=None) -> dict:
+def _dicts(config: dict, dataset, resolve=None, needed=None) -> dict:
     """Column -> its `Dictionary`, for each column of `dataset` that holds a
     dictionary's ids — {} when there are none or they can't be read. A
     managed dataset's `lookup()`s are in its mapping, which the store behind
@@ -183,7 +183,10 @@ def _dicts(config: dict, dataset, resolve=None) -> dict:
         if not lookups:
             return {}
         schema = _scan(config, dataset, resolve).collect_schema()
-        return dictionaries.load_all(lookups, _with_inline(config, resolve), meta, inline, schema=schema)
+        rows = getattr(store, "rows", None)
+        may_read = (lambda ref: rows(ref) is not None) if callable(rows) else None
+        return dictionaries.load_all(lookups, _with_inline(config, resolve), meta, inline,
+                                     may_read=may_read, schema=schema, needed=needed)
     except Exception:
         return {}
 
@@ -198,7 +201,7 @@ def _types(config: dict, dataset, resolve=None) -> dict[str, str]:
     except Exception:
         return {}
     types = {name: column_type(dtype) for name, dtype in schema.items() if not period.is_hidden(name)}
-    return dictionaries.with_types(types, _dicts(config, dataset, resolve), DICT_KIND, TREE_KIND)
+    return dictionaries.with_types(types, _dicts(config, dataset, resolve, needed=frozenset()), DICT_KIND, TREE_KIND)
 
 
 # A value picker lists at most this many values at once. A column with more
@@ -230,7 +233,7 @@ def _distinct(config: dict, dataset, column: str, resolve=None, query="") -> Val
     if not dataset or not column:
         return None
     base, level = dictionaries.split_level(column)
-    d = _dicts(config, dataset, resolve).get(base)
+    d = _dicts(config, dataset, resolve, needed={base}).get(base)
     if d is not None:
         # A tree column lists only the units its data holds.
         ids = None
@@ -307,7 +310,7 @@ def _present(config: dict, dataset, column: str, values, resolve=None) -> list[s
     if not values:
         return []
     base, level = dictionaries.split_level(column)
-    d = _dicts(config, dataset, resolve).get(base)
+    d = _dicts(config, dataset, resolve, needed={base}).get(base)
     if d is not None:
         have = set(d.frame[level].drop_nulls().to_list()) if level in d.frame.columns else set(d.ids)
         return [v for v in values if v is None or v == filters_mod.NULL or str(v) in have]
@@ -346,6 +349,7 @@ def column_types(text: str, dataset, resolve=None) -> dict[str, str]:
     return _types(_config_or_empty(text), dataset, resolve)
 
 
+@one_render()
 def filter_values_for(
     text: str, dataset, column: str, query="", selected=(), resolve=None
 ) -> str:
@@ -355,6 +359,7 @@ def filter_values_for(
     return value_list(selected, choices or ValueChoices([]), query)
 
 
+@one_render()
 def filter_fields_for(
     text: str, dataset, column="", op="in", values=(), resolve=None, live=False, zone="", open_picker=False,
     taken=(),
@@ -431,6 +436,7 @@ def _type_select(current: str) -> str:
     )
 
 
+@one_render()
 def build_form(text: str, cid: str, type_override: str = "", resolve=None,
                datasets: dict[str, str] | None = None, dataset_override: str = "",
                group: str = "") -> str:
@@ -724,6 +730,7 @@ def _defaults(cls) -> dict:
     return out
 
 
+@one_render()
 def build_add_form(text: str, ctype: str, add_mode: str, add_index: str,
                    dataset: str = "", title: str = "", resolve=None,
                    datasets: dict[str, str] | None = None, group: str = "") -> str:

@@ -16,10 +16,11 @@ import yaml
 from dotenv import load_dotenv
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, Request, Response, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import FormData
 from pydantic import BaseModel
 
 from fireflyer import config_edit
@@ -34,7 +35,7 @@ from fireflyer import column_map
 from fireflyer import connections as connections_mod
 from fireflyer import groups
 from fireflyer import pg
-from fireflyer.scan import NoAccess
+from fireflyer.scan import NoAccess, one_render
 from fireflyer.datasets import DatasetError, DatasetStore, SqlCatalog, fit_name
 from fireflyer import params as params_mod
 from fireflyer.calcs import lookup_of
@@ -156,7 +157,8 @@ async def _require_login(request: Request, call_next):
         auth is not None
         and request.url.path not in _OPEN
         and not request.url.path.startswith(("/static/", "/auth/"))
-        and not _session_valid(auth_mod.session(request))
+        # A database query for each request: not on the event loop.
+        and not await run_in_threadpool(_session_valid, auth_mod.session(request))
     ):
         resp = RedirectResponse("/login", status_code=303)
         auth_mod.clear_session(resp)
@@ -181,14 +183,31 @@ _OPEN = {"/login", "/healthz", "/ready"}
 # says why: errors may hold hosts or credentials.
 _READY_SECONDS = 3
 _PROBE_THREADS = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="ready")
-# Keep cell work off the event loop without overlapping memory-heavy renders.
-_RENDER_THREADS = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="render")
+# Cell work runs off the event loop, at most this many at once: a render waits
+# on S3 as much as it computes, so a few overlap well, and the limit keeps the
+# memory of the renders in flight bounded. A dashboard of 12 charts on S3 took
+# 416 ms with one worker, 296 ms with two, and no less with more (2 CPUs).
+_RENDER_WORKERS = 4
+_RENDER_THREADS = concurrent.futures.ThreadPoolExecutor(max_workers=_RENDER_WORKERS, thread_name_prefix="render")
 
 
 async def _on_render_thread(work):
-    """`work()` on the render worker, in a copy of the request's context (its
+    """`work()` on a render worker, in a copy of the request's context (its
     time zone too), so the event loop answers the probes while a chart builds."""
     return await asyncio.get_running_loop().run_in_executor(_RENDER_THREADS, copy_context().run, work)
+
+
+# A route that blocks (the database, S3, Polars, a password hash) is a plain
+# `def`: FastAPI runs it in its thread pool, in a copy of the request's context,
+# and the event loop stays free for every other request. Only the routes that
+# wait on something themselves are `async def` (`tests/test_routes_block_no_loop.py`).
+# A plain route can't await the form or the body, so these read them first.
+async def _form(request: Request) -> FormData:
+    return await request.form()
+
+
+async def _body(request: Request) -> bytes:
+    return await request.body()
 
 
 @app.get("/healthz")
@@ -930,7 +949,7 @@ def login_form():
 
 
 @app.post("/login")
-async def login_submit(request: Request, username: str = Form(""), password: str = Form("")):
+def login_submit(request: Request, username: str = Form(""), password: str = Form("")):
     found = auth_mod.identify(app.state.authenticator, username, password)
     resp = RedirectResponse("/", status_code=303)
     try:
@@ -965,7 +984,7 @@ def sign_in(request: Request, response, identity: str, source: str = portal_mod.
 
 
 @app.post("/logout")
-async def logout(request: Request) -> RedirectResponse:
+def logout(request: Request) -> RedirectResponse:
     _log(request, "logout")
     resp = RedirectResponse("/login", status_code=303)
     auth_mod.clear_session(resp)
@@ -1036,7 +1055,7 @@ def _current_author(request: Request) -> str:
 
 
 @app.post("/d/{group}/new")
-async def portal_new(
+def portal_new(
     group: str, request: Request, name: str = Form(""), description: str = Form(""),
     yaml_text: str = Form(""), source: str = Form(""),
 ):
@@ -1073,7 +1092,7 @@ def _dashboard_row(request: Request, dash: str):
 
 
 @app.post("/d/{group}/{dash}/clone")
-async def portal_clone(group: str, dash: str, request: Request, name: str = Form(""),
+def portal_clone(group: str, dash: str, request: Request, name: str = Form(""),
                        to: str = Form("", alias="group")):
     """A copy, under a new name, in a group the user may write — their own,
     for anyone who can open it. Into another group, its bare references are
@@ -1140,7 +1159,7 @@ def portal_open(group: str, dash: str, request: Request) -> HTMLResponse:
 
 
 @app.post("/d/{group}/{dash}/save")
-async def portal_save(group: str, dash: str, request: Request, yaml_text: str = Form("")) -> dict:
+def portal_save(group: str, dash: str, request: Request, yaml_text: str = Form("")) -> dict:
     """`id` and `url` come back: a changed `name:` renames a portal dashboard
     (its name is its key), and the editor moves to the new address."""
     if refused := _read_only(request):
@@ -1191,7 +1210,7 @@ def dashboard_version(group: str, dash: str, number: int, request: Request):
 
 
 @app.post("/d/{group}/{dash}/delete")
-async def portal_delete(group: str, dash: str, request: Request):
+def portal_delete(group: str, dash: str, request: Request):
     _log(request, "delete", "dashboard", groups.from_url(dash))
     if refused := _read_only(request):
         return refused
@@ -1392,7 +1411,7 @@ def _assignable(roles: list) -> list:
 
 
 @app.post("/access/new")
-async def access_new(request: Request, name: str = Form(""), description: str = Form("")):
+def access_new(request: Request, name: str = Form(""), description: str = Form("")):
     _log(request, "create", "role", name.strip(), description=description.strip())
     if _users_on() and not _is_admin(request):
         return HTMLResponse("Only an admin manages roles", status_code=403)
@@ -1408,7 +1427,7 @@ def _role_exists(name: str) -> bool:
 
 
 @app.post("/access/{old}/rename")
-async def access_rename(old: str, request: Request, name: str = Form(""),
+def access_rename(old: str, request: Request, name: str = Form(""),
                         description: str | None = Form(None)):
     _log(request, "rename", "role", name.strip(), renamed_from=old if old != name.strip() else "",
          description=description)
@@ -1428,7 +1447,7 @@ async def access_rename(old: str, request: Request, name: str = Form(""),
 
 
 @app.post("/access/{name}/delete")
-async def access_delete(name: str, request: Request):
+def access_delete(name: str, request: Request):
     _log(request, "delete", "role", name)
     if _users_on() and not _is_admin(request):
         return HTMLResponse("Only an admin manages roles", status_code=403)
@@ -1575,7 +1594,7 @@ def users_gallery(request: Request):
 # The forms post the password as typed (over the same origin, never echoed
 # back or kept anywhere but as its hash).
 @app.post("/users/new")
-async def users_new(request: Request, name: str = Form(""), role: list[str] = Form(default=[]),
+def users_new(request: Request, name: str = Form(""), role: list[str] = Form(default=[]),
                     first_name: str = Form(""), last_name: str = Form(""), email: str = Form(""),
                     password: str = Form("")):
     _log_user(request, "create", name, role, password, first_name=first_name,
@@ -1593,7 +1612,7 @@ async def users_new(request: Request, name: str = Form(""), role: list[str] = Fo
 
 
 @app.post("/users/{old}/edit")
-async def users_edit(old: str, request: Request, name: str = Form(""),
+def users_edit(old: str, request: Request, name: str = Form(""),
                      role: list[str] = Form(default=[]), first_name: str = Form(""),
                      last_name: str = Form(""), email: str = Form(""),
                      password: str = Form(""), clear_password: str = Form("")):
@@ -1612,7 +1631,7 @@ async def users_edit(old: str, request: Request, name: str = Form(""),
 
 
 @app.post("/users/{name}/delete")
-async def users_delete(name: str, request: Request):
+def users_delete(name: str, request: Request):
     _log(request, "delete", "user", name)
     if refused := _admins_only(request):
         return refused
@@ -1651,7 +1670,7 @@ def groups_gallery(request: Request):
 
 
 @app.post("/groups/new")
-async def groups_new(request: Request, name: str = Form(""), description: str = Form("")):
+def groups_new(request: Request, name: str = Form(""), description: str = Form("")):
     _log(request, "create", "group", name.strip(), description=description.strip())
     if refused := _admins_only(request):
         return refused
@@ -1663,7 +1682,7 @@ async def groups_new(request: Request, name: str = Form(""), description: str = 
 
 
 @app.post("/groups/{group}/rename")
-async def groups_rename(group: str, request: Request, name: str = Form(""),
+def groups_rename(group: str, request: Request, name: str = Form(""),
                         description: str | None = Form(None)):
     old = groups.from_url(group)
     _log(request, "rename", "group", name.strip(), renamed_from=old if old != name.strip() else "",
@@ -1682,7 +1701,7 @@ async def groups_rename(group: str, request: Request, name: str = Form(""),
 
 
 @app.post("/groups/{group}/delete")
-async def groups_delete(group: str, request: Request):
+def groups_delete(group: str, request: Request):
     name = groups.from_url(group)
     _log(request, "delete", "group", name)
     if refused := _admins_only(request):
@@ -1785,7 +1804,7 @@ def _connection_form(name: str, description: str, url: str, password_env: str, z
 
 
 @app.post("/connections/new")
-async def connections_new(request: Request, name: str = Form(""), description: str = Form(""),
+def connections_new(request: Request, name: str = Form(""), description: str = Form(""),
                           url: str = Form(""), password_env: str = Form(""), zone: str = Form(""),
                           yaml_text: str = Form("", alias="yaml")):
     if refused := _admins_connect(request):
@@ -1802,7 +1821,7 @@ async def connections_new(request: Request, name: str = Form(""), description: s
 
 
 @app.post("/connections/{old}/edit")
-async def connections_edit(old: str, request: Request, name: str = Form(""), description: str = Form(""),
+def connections_edit(old: str, request: Request, name: str = Form(""), description: str = Form(""),
                            url: str = Form(""), password_env: str = Form(""), zone: str = Form(""),
                            yaml_text: str = Form("", alias="yaml")):
     if refused := _admins_connect(request):
@@ -1839,7 +1858,7 @@ def _rename_source(store: DatasetStore, name: str, old: str, new: str, author: s
 
 
 @app.post("/connections/{name}/delete")
-async def connections_delete(name: str, request: Request):
+def connections_delete(name: str, request: Request):
     _log(request, "delete", "connection", name)
     if refused := _admins_connect(request):
         return refused
@@ -1994,7 +2013,7 @@ def _new_row_limit(kind: str) -> int | None:
 
 
 @app.post("/datasets/{group}/new")
-async def datasets_new(
+def datasets_new(
     group: str,
     request: Request,
     background: BackgroundTasks,
@@ -2004,7 +2023,7 @@ async def datasets_new(
     type: str = Form(column_map.REGULAR),
     file: UploadFile = File(...),
 ):
-    content = await file.read()
+    content = file.file.read()
     _log(request, "upload", "dataset", name.strip(), file=file.filename, bytes=len(content),
          description=description, delimiter=delimiter, type=type)
     if refused := _read_only(request):
@@ -2135,7 +2154,7 @@ def _explore_for(request: Request, group: str, name: str, writer: bool) -> dict 
 
 
 @app.post("/datasets/{group}/{ds}/replace")
-async def dataset_replace(
+def dataset_replace(
     group: str,
     ds: str,
     request: Request,
@@ -2145,7 +2164,7 @@ async def dataset_replace(
     file: UploadFile = File(...),
 ):
     name = groups.from_url(ds)
-    content = await file.read()
+    content = file.file.read()
     _log(request, "replace", "dataset", name, file=file.filename, bytes=len(content),
          description=description, delimiter=delimiter)
     if refused := _read_only(request):
@@ -2163,7 +2182,7 @@ async def dataset_replace(
 
 
 @app.post("/datasets/{group}/{ds}/mapping")
-async def dataset_mapping(
+def dataset_mapping(
     group: str, ds: str, request: Request, background: BackgroundTasks, mapping: str = Form("")
 ) -> JSONResponse:
     """A new column mapping (the YAML) — the next minor, built in the background."""
@@ -2229,7 +2248,7 @@ def _missing_dictionary(request: Request, mapping: str, column: str | None = Non
 
 
 @app.post("/datasets/{group}/{ds}/mapping/check")
-async def dataset_mapping_check(group: str, ds: str, request: Request, mapping: str = Form("")) -> JSONResponse:
+def dataset_mapping_check(group: str, ds: str, request: Request, mapping: str = Form("")) -> JSONResponse:
     """Read a mapping's YAML without saving it — the page's form shows what the
     code editor says. 400 with the reason when it doesn't read or fit."""
     if refused := _read_only(request):
@@ -2255,7 +2274,7 @@ async def dataset_mapping_check(group: str, ds: str, request: Request, mapping: 
 
 
 @app.post("/datasets/{group}/{ds}/view", response_class=HTMLResponse)
-async def dataset_view(group: str, ds: str, request: Request, mapping: str = Form(""), column: str = Form("")):
+def dataset_view(group: str, ds: str, request: Request, mapping: str = Form(""), column: str = Form("")):
     """The columns' view drawn for an unsaved `mapping` — what view mode shows
     while an edit is not saved: its names, tags and formulas, with the values
     of the version in use."""
@@ -2283,7 +2302,7 @@ async def dataset_view(group: str, ds: str, request: Request, mapping: str = For
 
 
 @app.post("/datasets/{group}/{ds}/column/check")
-async def dataset_column_check(group: str, ds: str, request: Request, mapping: str = Form(""),
+def dataset_column_check(group: str, ds: str, request: Request, mapping: str = Form(""),
                                column: str = Form("")) -> JSONResponse:
     """What `column`'s formula in an unsaved `mapping` gives over the upload's
     first rows — its type and a few values — or why it doesn't build (400,
@@ -2380,7 +2399,7 @@ def dataset_delete_major(group: str, ds: str, major: int, request: Request):
 
 
 @app.post("/datasets/{group}/{ds}/rename")
-async def dataset_rename(
+def dataset_rename(
     group: str, ds: str, request: Request, background: BackgroundTasks, name: str = Form(""),
     description: str = Form(""), next: str = Form(""),
 ):
@@ -2438,7 +2457,7 @@ def _filter_context(request: Request, name: str):
 
 
 @app.post("/datasets/{group}/{ds}/access/form", response_class=HTMLResponse)
-async def dataset_access(group: str, ds: str, request: Request, mapping: str = Form("")):
+def dataset_access(group: str, ds: str, request: Request, mapping: str = Form("")):
     """The dataset page's permissions mode: the roles the posted mapping's
     `permissions:` name, as a form, with a + for the rest — built from the YAML
     being edited, so it shows exactly what Save would keep."""
@@ -2466,25 +2485,24 @@ async def dataset_access(group: str, ds: str, request: Request, mapping: str = F
 
 
 @app.post("/datasets/{group}/{ds}/access/rows")
-async def dataset_access_rows(group: str, ds: str, request: Request) -> JSONResponse:
+def dataset_access_rows(group: str, ds: str, request: Request, form: FormData = Depends(_form)) -> JSONResponse:
     """How many rows a role with the posted filters would see — the Rows
     column, recounted as its filters change."""
     if refused := _read_only(request):
         return _json_refused(refused)
     try:
-        count = _dataset_store(request).rows_seen(groups.from_url(ds), parse_filters(await request.form()))
+        count = _dataset_store(request).rows_seen(groups.from_url(ds), parse_filters(form))
     except (filters_mod.FilterError, DatasetError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"rows": count})
 
 
 @app.post("/datasets/{group}/{ds}/access/yaml")
-async def dataset_access_yaml(group: str, ds: str, request: Request) -> JSONResponse:
+def dataset_access_yaml(group: str, ds: str, request: Request, form: FormData = Depends(_form)) -> JSONResponse:
     """The permissions form, written into the posted mapping's `permissions:` —
     the YAML Save then keeps as the next version. Only roles that exist, and
     never two that one user holds."""
     name = groups.from_url(ds)
-    form = await request.form()
     _log(request, "permissions", "dataset", name, **_form_detail(form))
     if refused := _read_only(request):
         return _json_refused(refused)
@@ -2501,12 +2519,12 @@ async def dataset_access_yaml(group: str, ds: str, request: Request) -> JSONResp
 
 
 @app.post("/datasets/{group}/{ds}/access/filter", response_class=HTMLResponse)
-async def dataset_access_filter(group: str, ds: str, request: Request):
+def dataset_access_filter(group: str, ds: str, request: Request, form: FormData = Depends(_form)):
     """The filter built in a role's draft row, as the compact row its list
     shows — or why it isn't a filter yet."""
     if refused := _read_only(request):
         return refused
-    rows = parse_filters(await request.form())
+    rows = parse_filters(form)
     try:
         filters_mod.normalize(rows[:1])
     except filters_mod.FilterError as exc:
@@ -2520,7 +2538,7 @@ async def dataset_access_filter(group: str, ds: str, request: Request):
 
 
 @app.post("/datasets/{group}/{ds}/delete")
-async def dataset_delete(group: str, ds: str, request: Request):
+def dataset_delete(group: str, ds: str, request: Request):
     """Guarded while a dashboard of its own group reads it. Other groups'
     dashboards don't hold it: their charts on it lock (the page warned)."""
     name = groups.from_url(ds)
@@ -2547,8 +2565,7 @@ _CLIENT_ACTIONS = {"discard", "mode", "view_as"}
 
 
 @app.post("/activity")
-async def client_activity(request: Request) -> Response:
-    form = await request.form()
+def client_activity(request: Request, form: FormData = Depends(_form)) -> Response:
     action = form.get("action", "")
     if action not in _CLIENT_ACTIONS:
         return Response(status_code=400)
@@ -2560,7 +2577,7 @@ async def client_activity(request: Request) -> Response:
 
 
 @app.post("/execute")
-async def execute(request: Request, active_tab: int | None = None, f: str | None = None, role: str = "",
+def execute(request: Request, body: bytes = Depends(_body), active_tab: int | None = None, f: str | None = None, role: str = "",
                   user: str = "", t: str = "", open: str = "", editing: int = 1) -> dict:
     """`f` is the page URL's filter state (see `filters.encode_state`): the
     editor passes it on every render, so a reload, a shared link, or a YAML edit
@@ -2570,7 +2587,7 @@ async def execute(request: Request, active_tab: int | None = None, f: str | None
     a first render — opens the dashboard's tab that `open` names. The answer's
     `open` is the state to write back after `#`. `editing=0`: no editor
     controls — a dataset page's explore thread, which only views."""
-    posted = (await request.body()).decode("utf-8")
+    posted = body.decode("utf-8")
     body = _yaml_for(request, posted)
     # Every render: opening, ↻, an edit applied, a role picked, a tab clicked.
     seen = dict(tab=active_tab or None, filters=filters_mod.decode_state(f or ""), role=role, user=user)
@@ -2878,9 +2895,10 @@ def _log_dashboard(request: Request, yaml_text: str, cf: list[str], toggle: str,
 
 
 @app.post("/dashboard", response_class=HTMLResponse)
-async def dashboard_render(
+def dashboard_render(
     request: Request,
     response: Response,
+    form: FormData = Depends(_form),
     yaml_text: str = Form(""),
     cf: list[str] = Form(default=[]),
     grain: list[str] = Form(default=[]),
@@ -2915,7 +2933,7 @@ async def dashboard_render(
     `editing` round-trips (as a hidden input) so the editor keeps its resize
     handles and per-chart edit buttons after a crossfilter click.
     """
-    added = parse_filters(await request.form())
+    added = parse_filters(form)
     posted, yaml_text = yaml_text, _yaml_for(request, yaml_text)
     _log_dashboard(request, yaml_text, list(cf), toggle, remove, replace, added, set_grain, active_tab,
                    clear, reset, role=role, user=user)
@@ -2997,7 +3015,7 @@ async def dashboard_render(
 
 
 @app.post(SWITCH_ENDPOINT, response_class=HTMLResponse)
-async def dashboard_switch(
+def dashboard_switch(
     request: Request,
     response: Response,
     yaml_text: str = Form(""),
@@ -3096,12 +3114,11 @@ async def dashboard_cell(
 
 
 @app.post("/filter/fields", response_class=HTMLResponse)
-async def filter_fields(request: Request) -> str:
+def filter_fields(request: Request, form: FormData = Depends(_form)) -> str:
     """A filter row's fields, re-rendered after its column or op changed, so the
     values control becomes a picker of that column's values (or text again).
     Posted by the dashboard's filter panel (htmx, `live` set: the response must
     keep re-fetching) and by the chart builder / calcs manager (editor JS)."""
-    form = await request.form()
     rows = parse_filters(form) or [{}]
     row = rows[0]
     return config_edit.filter_fields_for(
@@ -3127,7 +3144,7 @@ class AssistRequest(BaseModel):
 
 
 @app.post("/yaml/assist")
-async def yaml_assist_route(request: Request, req: AssistRequest) -> dict:
+def yaml_assist_route(request: Request, req: AssistRequest) -> dict:
     """The YAML editor's question, asked after each pause in typing: what's
     wrong with this dashboard, and where (`problems`); and what can complete
     here (`schema`). One request for both, since both need the current text."""
@@ -3139,10 +3156,9 @@ async def yaml_assist_route(request: Request, req: AssistRequest) -> dict:
 
 
 @app.post("/filter/edit", response_class=HTMLResponse)
-async def filter_edit(request: Request) -> str:
+def filter_edit(request: Request, form: FormData = Depends(_form)) -> str:
     """A filter panel's bottom row, loaded with the global filter `token` for
     editing — or blank again, with no token (the ✕ that cancels an edit)."""
-    form = await request.form()
     token = form.get("token", "")
     dataset = form.get("filter_dataset", "")
     found = filters_mod.global_filters([token]) if token else []
@@ -3163,12 +3179,11 @@ async def filter_edit(request: Request) -> str:
 
 
 @app.post("/filter/values", response_class=HTMLResponse)
-async def filter_values(request: Request) -> str:
+def filter_values(request: Request, form: FormData = Depends(_form)) -> str:
     """A filter row's value list, narrowed by its search box (`filter_q`). The
     ticked values ride along so they stay in the list, ticked. Posted by the
     dashboard's filter panel (htmx) and the chart builder / calcs manager
     (editor JS) alike."""
-    form = await request.form()
     return config_edit.filter_values_for(
         _yaml_for(request, form.get("yaml_text", "")),
         form.get("filter_dataset", ""),
@@ -3198,7 +3213,7 @@ def filter_number(request: Request) -> str:
 
 
 @app.post("/chart/config/form", response_class=HTMLResponse)
-async def chart_config_form(
+def chart_config_form(
     request: Request,
     yaml_text: str = Form(""),
     cid: str = Form(""),
@@ -3221,7 +3236,7 @@ async def chart_config_form(
 
 
 @app.post("/chart/config/add-form", response_class=HTMLResponse)
-async def chart_config_add_form(
+def chart_config_add_form(
     request: Request,
     yaml_text: str = Form(""),
     add_type: str = Form("table"),
@@ -3257,17 +3272,16 @@ def _edited(request: Request, action: str, yaml_text: str, edit, **detail) -> di
 
 
 @app.post("/chart/config/create")
-async def chart_config_create(request: Request) -> dict:
+def chart_config_create(request: Request, form: FormData = Depends(_form)) -> dict:
     """Create a chart from the add-form and place it in the layout. Returns
     {ok, yaml} on success, else {ok:false, error}."""
-    form = await request.form()
     yaml_text = form.get("yaml_text", "")
     return _edited(request, "add_chart", yaml_text, lambda: config_edit.add_chart(yaml_text, form),
                    **_form_detail(form))
 
 
 @app.post("/chart/config/insert-item")
-async def chart_config_insert_item(
+def chart_config_insert_item(
     request: Request,
     yaml_text: str = Form(""),
     kind: str = Form(""),
@@ -3278,7 +3292,7 @@ async def chart_config_insert_item(
 
 
 @app.post("/chart/config/move-item")
-async def chart_config_move_item(
+def chart_config_move_item(
     request: Request,
     yaml_text: str = Form(""),
     index: int = Form(0),
@@ -3289,13 +3303,13 @@ async def chart_config_move_item(
 
 
 @app.post("/chart/config/delete-item")
-async def chart_config_delete_item(request: Request, yaml_text: str = Form(""), index: int = Form(0)) -> dict:
+def chart_config_delete_item(request: Request, yaml_text: str = Form(""), index: int = Form(0)) -> dict:
     """Delete the header/separator at layout-item `index`."""
     return _edited(request, "delete_item", yaml_text, lambda: config_edit.delete_layout_item(yaml_text, index), index=index)
 
 
 @app.post("/chart/config/move")
-async def chart_config_move(
+def chart_config_move(
     request: Request,
     yaml_text: str = Form(""),
     src: str = Form(""),
@@ -3307,14 +3321,14 @@ async def chart_config_move(
 
 
 @app.post("/chart/config/merge-down")
-async def chart_config_merge_down(request: Request, yaml_text: str = Form(""), cid: str = Form("")) -> dict:
+def chart_config_merge_down(request: Request, yaml_text: str = Form(""), cid: str = Form("")) -> dict:
     """Extend `cid`'s own span down by one row (merge current row + 1 below).
     Returns {ok, yaml}."""
     return _edited(request, "merge", yaml_text, lambda: config_edit.merge_down(yaml_text, cid), cid=cid)
 
 
 @app.post("/chart/config/new-row")
-async def chart_config_new_row(
+def chart_config_new_row(
     request: Request,
     yaml_text: str = Form(""), src: str = Form(""), before: str = Form("end")
 ) -> dict:
@@ -3323,7 +3337,7 @@ async def chart_config_new_row(
 
 
 @app.post("/chart/config/resize-columns")
-async def chart_config_resize_columns(
+def chart_config_resize_columns(
     request: Request,
     yaml_text: str = Form(""), ordinals: str = Form(""), widths: str = Form("")
 ) -> dict:
@@ -3337,7 +3351,7 @@ async def chart_config_resize_columns(
 
 
 @app.post("/chart/config/header")
-async def chart_config_header(
+def chart_config_header(
     request: Request,
     yaml_text: str = Form(""), index: int = Form(0), text: str = Form("")
 ) -> dict:
@@ -3346,7 +3360,7 @@ async def chart_config_header(
 
 
 @app.post("/chart/config/delete")
-async def chart_config_delete(request: Request, yaml_text: str = Form(""), cid: str = Form("")) -> dict:
+def chart_config_delete(request: Request, yaml_text: str = Form(""), cid: str = Form("")) -> dict:
     """Delete a chart (block + layout placements). Returns {ok, yaml} or error."""
     return _edited(request, "delete_chart", yaml_text, lambda: config_edit.delete_chart(yaml_text, cid), cid=cid)
 
@@ -3357,13 +3371,13 @@ async def chart_config_delete(request: Request, yaml_text: str = Form(""), cid: 
 
 
 @app.post("/chart/config/tab-add-first")
-async def chart_config_tab_add_first(request: Request, yaml_text: str = Form("")) -> dict:
+def chart_config_tab_add_first(request: Request, yaml_text: str = Form("")) -> dict:
     """Wrap a flat dashboard in its first tab. Returns {ok, yaml}."""
     return _edited(request, "tab_add", yaml_text, lambda: config_edit.add_first_tab(yaml_text))
 
 
 @app.post("/chart/config/tab-insert")
-async def chart_config_tab_insert(
+def chart_config_tab_insert(
     request: Request,
     yaml_text: str = Form(""), before: str = Form("end")
 ) -> dict:
@@ -3372,7 +3386,7 @@ async def chart_config_tab_insert(
 
 
 @app.post("/chart/config/tab-rename")
-async def chart_config_tab_rename(
+def chart_config_tab_rename(
     request: Request,
     yaml_text: str = Form(""), index: int = Form(0), name: str = Form("")
 ) -> dict:
@@ -3381,7 +3395,7 @@ async def chart_config_tab_rename(
 
 
 @app.post("/chart/config/tab-move")
-async def chart_config_tab_move(
+def chart_config_tab_move(
     request: Request,
     yaml_text: str = Form(""), index: int = Form(0), before: str = Form("end")
 ) -> dict:
@@ -3390,7 +3404,7 @@ async def chart_config_tab_move(
 
 
 @app.post("/chart/config/tab-reorder")
-async def chart_config_tab_reorder(
+def chart_config_tab_reorder(
     request: Request,
     yaml_text: str = Form(""), index: int = Form(0), to: int = Form(0)
 ) -> dict:
@@ -3400,7 +3414,7 @@ async def chart_config_tab_reorder(
 
 
 @app.post("/chart/config/tab-delete")
-async def chart_config_tab_delete(
+def chart_config_tab_delete(
     request: Request,
     yaml_text: str = Form(""), index: int = Form(0)
 ) -> dict:
@@ -3414,7 +3428,7 @@ async def chart_config_tab_delete(
 
 
 @app.post("/chart/config/switch-insert")
-async def chart_config_switch_insert(
+def chart_config_switch_insert(
     request: Request, yaml_text: str = Form(""), before: str = Form("end")
 ) -> dict:
     """Add a switch at gap `before`; the items below it are its first tab."""
@@ -3422,13 +3436,13 @@ async def chart_config_switch_insert(
 
 
 @app.post("/chart/config/switch-tab-add")
-async def chart_config_switch_tab_add(request: Request, yaml_text: str = Form(""), item: int = Form(0)) -> dict:
+def chart_config_switch_tab_add(request: Request, yaml_text: str = Form(""), item: int = Form(0)) -> dict:
     """A new, empty tab at the end of the switch."""
     return _edited(request, "switch_tab_add", yaml_text, lambda: config_edit.add_switch_tab(yaml_text, item), item=item)
 
 
 @app.post("/chart/config/switch-tab-rename")
-async def chart_config_switch_tab_rename(
+def chart_config_switch_tab_rename(
     request: Request, yaml_text: str = Form(""), item: int = Form(0), index: int = Form(0), name: str = Form("")
 ) -> dict:
     return _edited(request, "switch_tab_rename", yaml_text,
@@ -3437,7 +3451,7 @@ async def chart_config_switch_tab_rename(
 
 
 @app.post("/chart/config/switch-tab-reorder")
-async def chart_config_switch_tab_reorder(
+def chart_config_switch_tab_reorder(
     request: Request, yaml_text: str = Form(""), item: int = Form(0), index: int = Form(0), to: int = Form(0)
 ) -> dict:
     return _edited(request, "switch_tab_reorder", yaml_text,
@@ -3446,7 +3460,7 @@ async def chart_config_switch_tab_reorder(
 
 
 @app.post("/chart/config/switch-tab-delete")
-async def chart_config_switch_tab_delete(
+def chart_config_switch_tab_delete(
     request: Request, yaml_text: str = Form(""), item: int = Form(0), index: int = Form(0)
 ) -> dict:
     """Its rows go to the tab before it; a switch with one tab left goes."""
@@ -3456,12 +3470,11 @@ async def chart_config_switch_tab_delete(
 
 
 @app.post("/chart/config/save")
-async def chart_config_save(request: Request) -> dict:
+def chart_config_save(request: Request, form: FormData = Depends(_form)) -> dict:
     """Apply the submitted modal form to the chart's YAML block.
 
     Returns {ok, yaml} on success (the browser swaps it into the editor and
     re-renders) or {ok:false, error} if the resulting YAML wouldn't parse."""
-    form = await request.form()
     yaml_text = form.get("yaml_text", "")
     cid = form.get("cid", "")
     return _edited(request, "edit_chart", yaml_text, lambda: config_edit.apply_edit(yaml_text, cid, form),
@@ -3518,20 +3531,26 @@ async def chart_config_preview(request: Request) -> str:
 
 
 @app.post("/calcs/manager", response_class=HTMLResponse)
-async def calcs_manager(yaml_text: str = Form("")) -> str:
+def calcs_manager(yaml_text: str = Form("")) -> str:
     """The overlay body: calcs grouped by dataset with edit/delete controls."""
     return calcs_edit.render_manager(yaml_text)
 
 
 @app.post("/calcs/form", response_class=HTMLResponse)
-async def calcs_form(
+def calcs_form(
     request: Request,
     yaml_text: str = Form(""),
     dataset: str = Form(""),
     key: str = Form(""),
 ) -> str:
-    """The add/edit calc form (prefilled when `key` names an existing one)."""
+    """The add/edit calc form (prefilled when `key` names an existing one).
+    Its reads, each column's values too, share one open of the dataset."""
     source = _reader(request).source
+    with one_render():
+        return _calcs_form(yaml_text, dataset, key, source)
+
+
+def _calcs_form(yaml_text: str, dataset: str, key: str, source) -> str:
     columns = config_edit._columns(dataset, source)
     return calcs_edit.render_form(
         yaml_text, dataset, key, columns=columns,
@@ -3544,10 +3563,9 @@ async def calcs_form(
 
 
 @app.post("/calcs/save")
-async def calcs_save(request: Request) -> dict:
+def calcs_save(request: Request, form: FormData = Depends(_form)) -> dict:
     """Add or replace a calc. Returns {ok, yaml} for the browser to swap into
     the editor, else {ok:false, error}."""
-    form = await request.form()
     yaml_text = form.get("yaml_text", "")
     dataset = form.get("dataset", "")
     key = form.get("key", "")
@@ -3558,9 +3576,8 @@ async def calcs_save(request: Request) -> dict:
 
 
 @app.post("/calcs/delete")
-async def calcs_delete(request: Request) -> dict:
+def calcs_delete(request: Request, form: FormData = Depends(_form)) -> dict:
     """Delete a calc (guarded if a chart still references it)."""
-    form = await request.form()
     yaml_text = form.get("yaml_text", "")
     return _edited(request, "calc_delete", yaml_text, lambda: calcs_edit.delete_calc(
         yaml_text, form.get("dataset", ""), form.get("key", ""),

@@ -375,7 +375,7 @@ class Dashboard:
         `name -> (uri, storage_options)` callable. Omitted (validation-only or
         standalone), a chart's `dataset` is taken as a Parquet path/URI."""
         try:
-            config, repeated_tab = _read(text)
+            config, repeated_tab = read_yaml(text)
         except yaml.YAMLError as exc:
             raise DashboardError(f"invalid YAML: {exc}") from exc
 
@@ -470,7 +470,7 @@ class Dashboard:
         """
         try:
             dash = Dashboard.from_yaml(text, datasets=_Normalizer(group) if group else None)
-            inline = inline_data.parse_block(_read(text)[0].get("datasets"))
+            inline = inline_data.parse_block(read_yaml(text)[0].get("datasets"))
         except (DashboardError, inline_data.InlineDataError, AttributeError,
                 yaml.YAMLError):
             return set()
@@ -1595,7 +1595,7 @@ def rename_column_refs(text: str, dataset: str, renames: dict[str, str]) -> str:
     name isn't about the managed one, so it's left alone."""
     if not renames or dataset not in Dashboard.dataset_names(text):
         return text
-    charts = (_read(text)[0] or {}).get("charts") or {}
+    charts = (read_yaml(text)[0] or {}).get("charts") or {}
     ids = [cid for cid, cfg in charts.items() if isinstance(cfg, dict) and cfg.get("dataset") == dataset]
     lines = text.split("\n")
     for top, key in [("charts", str(cid)) for cid in ids] + [("calcs", dataset)]:
@@ -1876,7 +1876,7 @@ def _parsed(text: str) -> tuple:
     return config, _repeated_tab(root)
 
 
-def _read(text: str) -> tuple:
+def read_yaml(text: str) -> tuple:
     """`(config, repeated tab)` of `text`: a copy of `_parsed`'s data, which
     the caller may change."""
     if len(text) > _KEPT_CHARS:

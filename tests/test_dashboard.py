@@ -166,6 +166,36 @@ def test_render_cell_returns_indicator_plus_chart(orders_parquet):
     assert 'class="fireflyer-chart fireflyer-pie' in html
 
 
+def _busy_targets() -> set[str]:
+    """The targets whose request makes a cell busy, as dashboard.css names them."""
+    css = (Path(ff.__file__).parent / "dashboard.css").read_text()
+    found = re.findall(r':has\(\.htmx-request:is\(([^)]*)\)\)', css)
+    assert found, "dashboard.css lost the busy cell rule"
+    return {t for rule in found for t in re.findall(r'\[hx-target="([^"]+)"\]', rule)}
+
+
+def test_loading_shows_the_firefly(orders_parquet):
+    """A placeholder holds the loader; a drawn cell holds a hidden one that
+    CSS shows while a request that draws the cell again (a page, a slice) is
+    in flight. The CSS picks those requests by their target, so it must name
+    the targets the charts use."""
+    from fireflyer import dashboard as dashboard_mod
+    dashboard = ff.Dashboard.from_yaml(_smart_yaml(orders_parquet))
+    skeleton = dashboard.render_skeleton()
+    assert skeleton.count('<span class="fireflyer-loader" role="img" aria-label="Loading ') == 3
+    assert "fireflyer-cell-spinner" not in skeleton
+
+    assert _busy_targets() == {dashboard_mod.CELL_TARGET, dashboard_mod.CROSSFILTER_TARGET}
+    for cid in ("orders_table", "status_pie"):
+        cell = dashboard.render_cell(cid)
+        assert cell.count('class="fireflyer-loader fireflyer-cell-busy" aria-hidden="true"') == 1
+        assert cell.rstrip().endswith('<i></i><i></i><i></i></span>\n</div>')
+    pager = dashboard.render_cell("orders_table")
+    slices = dashboard.render_cell("status_pie")
+    assert f'hx-target="{dashboard_mod.CELL_TARGET}"' in pager
+    assert f'hx-target="{dashboard_mod.CROSSFILTER_TARGET}"' in slices
+
+
 def test_render_cell_emitter_state_passes_through(orders_parquet):
     """When the requested cell is the active emitter, its indicator goes red."""
     dashboard = ff.Dashboard.from_yaml(_smart_yaml(orders_parquet))
