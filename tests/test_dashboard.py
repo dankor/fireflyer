@@ -166,6 +166,9 @@ def test_render_cell_returns_indicator_plus_chart(orders_parquet):
     assert 'class="fireflyer-chart fireflyer-pie' in html
 
 
+_FIREFLIES = "<i></i>" * 9 + "</span>"
+
+
 def _busy_targets() -> set[str]:
     """The targets whose request makes a cell busy, as dashboard.css names them."""
     css = (Path(ff.__file__).parent / "dashboard.css").read_text()
@@ -183,13 +186,14 @@ def test_loading_shows_the_firefly(orders_parquet):
     dashboard = ff.Dashboard.from_yaml(_smart_yaml(orders_parquet))
     skeleton = dashboard.render_skeleton()
     assert skeleton.count('<span class="fireflyer-loader" role="img" aria-label="Loading ') == 3
+    assert skeleton.count(_FIREFLIES) == 3  # a head and a trail of two for each column
     assert "fireflyer-cell-spinner" not in skeleton
 
     assert _busy_targets() == {dashboard_mod.CELL_TARGET, dashboard_mod.CROSSFILTER_TARGET}
     for cid in ("orders_table", "status_pie"):
         cell = dashboard.render_cell(cid)
         assert cell.count('class="fireflyer-loader fireflyer-cell-busy" aria-hidden="true"') == 1
-        assert cell.rstrip().endswith('<i></i><i></i><i></i></span>\n</div>')
+        assert cell.rstrip().endswith(f'">{_FIREFLIES}\n</div>')
     pager = dashboard.render_cell("orders_table")
     slices = dashboard.render_cell("status_pie")
     assert f'hx-target="{dashboard_mod.CELL_TARGET}"' in pager

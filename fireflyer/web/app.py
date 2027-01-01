@@ -49,7 +49,10 @@ from fireflyer.dashboard import (
     DashboardError,
     filter_add_body,
     SWITCH_ENDPOINT,
+    first_pages,
+    full_state_html,
     grain_state_html,
+    parse_per,
     open_state_html,
     qualify_refs,
     rename_column_refs,
@@ -2578,7 +2581,8 @@ def client_activity(request: Request, form: FormData = Depends(_form)) -> Respon
 
 @app.post("/execute")
 def execute(request: Request, body: bytes = Depends(_body), active_tab: int | None = None, f: str | None = None, role: str = "",
-                  user: str = "", t: str = "", open: str = "", editing: int = 1) -> dict:
+                  user: str = "", t: str = "", open: str = "", editing: int = 1,
+                  full: str = "", per: str = "") -> dict:
     """`f` is the page URL's filter state (see `filters.encode_state`): the
     editor passes it on every render, so a reload, a shared link, or a YAML edit
     all keep the filters in play. No `f` — a link with none, edit mode — is
@@ -2586,7 +2590,9 @@ def execute(request: Request, body: bytes = Depends(_body), active_tab: int | No
     has open, and `open` the open tabs (the URL after `#`). No `active_tab` —
     a first render — opens the dashboard's tab that `open` names. The answer's
     `open` is the state to write back after `#`. `editing=0`: no editor
-    controls — a dataset page's explore thread, which only views."""
+    controls — a dataset page's explore thread, which only views. `full` and
+    `per` are the link's chart in full screen and its rows or bars a page
+    (view mode only: the editor sends them there)."""
     posted = body.decode("utf-8")
     body = _yaml_for(request, posted)
     # Every render: opening, ↻, an edit applied, a role picked, a tab clicked.
@@ -2610,6 +2616,8 @@ def execute(request: Request, body: bytes = Depends(_body), active_tab: int | No
                 user=user,
                 tree_tokens=filters_mod.decode_state(t),
                 open=open,
+                full=full,
+                per=parse_per(per),
             ),
             "open": dashboard.open_state(active_tab, open)[1],
             # For the toolbar's ⓘ, which follows the YAML like the name does.
@@ -2916,6 +2924,8 @@ def dashboard_render(
     clear: str = Form(""),
     reset: str = Form(""),
     edit_defaults: str = Form(""),
+    full: str = Form(""),
+    per: str = Form(""),
 ) -> str:
     """Re-render the dashboard with an updated crossfilter set.
 
@@ -2983,6 +2993,10 @@ def dashboard_render(
     # "<cid>|" to go back to automatic. Rides the same hidden-input round-trip
     # as `cf` so a grain choice survives crossfilter clicks and tab switches.
     grains = set_chart_token(list(grain), set_grain) if set_grain else list(grain)
+    # New filters put every chart back on its first page, but the chart
+    # clicked keeps its own (`first_pages`).
+    if sorted(new_tokens) != sorted(cf):
+        grains = first_pages(grains, keep=toggle.partition("|")[0] if toggle else "")
     # The filters belong in the address bar, so reloading or sharing the page
     # keeps them. htmx applies this header itself — no editor JS — and replaces
     # the history entry rather than pushing one, so Back leaves the dashboard
@@ -3011,6 +3025,9 @@ def dashboard_render(
         # it doesn't close the tree.
         tree_tokens=list(tree),
         open=opened,
+        # A chart in full screen stays there through a filter click.
+        full=full,
+        per=parse_per(per),
     )
 
 
@@ -3062,6 +3079,10 @@ async def dashboard_cell(
     open_filter: str = Form(""),
     role: str = Form(""),
     user: str = Form(""),
+    full: str = Form(""),
+    per: str = Form(""),
+    set_full: str = Form(""),
+    set_per: str = Form(""),
 ) -> str:
     """Render a single dashboard cell. Triggered by the skeleton's per-cell
     hx-post; the response replaces the placeholder via outerHTML swap.
@@ -3073,18 +3094,30 @@ async def dashboard_cell(
     `set_grain` arrives when a chart's own grain/scale control fired: those
     change nothing for the other charts, so they re-render this cell alone
     rather than the whole dashboard. The page-level grain state rides back as an
-    out-of-band swap, since a cell response doesn't otherwise touch it."""
+    out-of-band swap, since a cell response doesn't otherwise touch it.
+
+    `set_full` is the full-screen button: the chart's id opens it, `-` closes
+    it. `set_per` is the page-size field there: the viewer's rows or bars a
+    page. Both go back out-of-band (`full`, `per`) and into the URL."""
     def render():
         grains = set_chart_token(list(grain), set_grain) if set_grain else list(grain)
+        shown, size = full, parse_per(per)
+        if set_full:
+            # Open or close: the page size is the YAML's again.
+            shown, size = ("" if set_full == "-" else set_full), None
+        if set_per:
+            size = parse_per(set_per)
         trees = set_chart_token(list(tree), set_tree) if set_tree else list(tree)
         body = _yaml_for(request, yaml_text)
         # A render fans out into a cell request per chart — logged as its one
         # `refresh`. A cell's own row is a viewer paging, searching or re-graining it.
-        if set_grain or legend_page or table_page > 1 or table_q or set_tree:
-            action = ("search" if table_q else "grain" if set_grain else "tree" if set_tree else "page")
+        if set_grain or legend_page or table_page > 1 or table_q or set_tree or set_full or set_per:
+            action = ("search" if table_q else "grain" if set_grain else "tree" if set_tree
+                      else "full_screen" if set_full else "page_size" if set_per else "page")
             _log(request, action, "dashboard",
                  _dash_of(request, body), chart=cid, q=table_q, page=table_page if table_page > 1 else None,
-                 legend_page=legend_page, grain=set_grain, filters=list(cf), role=role, user=user)
+                 legend_page=legend_page, grain=set_grain, full=set_full, per=set_per,
+                 filters=list(cf), role=role, user=user)
         try:
             dashboard, _, _ = _dashboard_for(request, body, role, user)
             html = dashboard.render_cell(
@@ -3099,7 +3132,17 @@ async def dashboard_cell(
                 table_query=table_q,
                 tree_tokens=trees,
                 open_filter=bool(open_filter),
+                full=shown,
+                per=size,
             )
+            if set_full or set_per:
+                # The page keeps the chart in full screen, and its link too.
+                current = request.headers.get("HX-Current-URL")
+                if current:
+                    url = _url_with_state(current, [], "full", state=shown or None)
+                    response.headers["HX-Replace-Url"] = _url_with_state(
+                        url, [], "per", state=None if size is None or not shown else str(size))
+                html += full_state_html(shown, size)
             if set_tree:
                 # A + / −: the page keeps what is open, and its URL too (`t`).
                 current = request.headers.get("HX-Current-URL")

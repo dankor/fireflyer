@@ -134,7 +134,7 @@
   pointer-events: none;
 }
 .fireflyer-heat-val { white-space: nowrap; }
-/* The names: the rows' on the left, the columns' along the bottom, kept in
+/* The names: the rows' on the left, the columns' along the top, kept in
    view while the grid scrolls. A click on one filters on it. */
 .fireflyer-heat-name {
   font-size: 11.5px;
@@ -153,26 +153,22 @@
   align-items: center;
   padding-right: 10px;
 }
+/* Written flat, over their cells: the ramp under the grid stays clear. A
+   name wider than its cell ends in "…"; its `title` has all of it. */
 .fireflyer-heat-col {
   position: sticky;
-  bottom: 0;
+  top: 0;
   z-index: 1;
   display: flex;
+  align-items: flex-end;
   justify-content: center;
-  padding-top: 6px;
+  padding-bottom: 5px;
 }
 .fireflyer-heat-col > span { overflow: hidden; text-overflow: ellipsis; }
-/* Long column names (dates) read from the bottom up, so a narrow cell holds
-   them. */
-.fireflyer-heat-tall .fireflyer-heat-col > span {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  max-height: 96px;
-}
 .fireflyer-heat-corner {
   position: sticky;
   left: 0;
-  bottom: 0;
+  top: 0;
   z-index: 2;
   background: var(--ff-panel);
 }

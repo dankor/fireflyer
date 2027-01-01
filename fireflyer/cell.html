@@ -1,4 +1,4 @@
-<div class="fireflyer-dashboard-cell{% if filtering %} is-filtering{% endif %}" style="grid-column: {{ col }}; grid-row: {{ row }};"{% if editing %} data-cid="{{ cid }}"{% endif %}>
+<div class="fireflyer-dashboard-cell{% if filtering %} is-filtering{% endif %}{% if is_full %} is-full{% endif %}" style="grid-column: {{ col }}; grid-row: {{ row }};"{% if editing %} data-cid="{{ cid }}"{% endif %}>
   {%- if editing %}
   <div class="fireflyer-chart-tools">
     <button type="button" class="fireflyer-move-btn" data-cid="{{ cid }}" title="Move chart" aria-label="Move {{ cid }}">
@@ -12,7 +12,16 @@
     </button>
   </div>
   {%- endif %}
+  {#- Full screen, before the filter badge: the cell is drawn again over the
+      whole window (`set_full`), and the same button closes it (`-`). -#}
+  <button type="button" class="fireflyer-full-btn" title="{{ 'Exit full screen' if is_full else 'Full screen' }}" aria-label="{{ 'Exit full screen' if is_full else 'Full screen' }}" aria-pressed="{{ 'true' if is_full else 'false' }}" hx-post="{{ cell_endpoint }}" hx-target="{{ cell_target }}" hx-swap="outerHTML" hx-include="{{ include }}" hx-vals='{"cid": "{{ cid }}", "col": "{{ col }}", "row": "{{ row }}", "set_full": "{{ '-' if is_full else cid }}"}'>
+    {%- if is_full %}
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    {%- else %}
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    {%- endif %}
+  </button>
   {{ panel|safe }}
   {{ chart_html|safe }}
-  <span class="fireflyer-loader fireflyer-cell-busy" aria-hidden="true"><i></i><i></i><i></i></span>
+  <span class="fireflyer-loader fireflyer-cell-busy" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
 </div>

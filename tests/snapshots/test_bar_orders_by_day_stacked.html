@@ -383,6 +383,33 @@
   background: color-mix(in srgb, var(--ff-border) 45%, transparent);
 }
 .fireflyer-bar-scale-step:disabled { opacity: 0.35; cursor: default; }
+/* The pager of a category axis: `‹ 2 / 7 ›`, under the plot where a date
+   axis has its scale, with the scale's step buttons. */
+.fireflyer-bar-pager {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 18px;
+  color: var(--ff-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.fireflyer-bar-pager .fireflyer-bar-scale-step { height: 100%; padding: 0 7px; }
+.fireflyer-bar-pager-count { min-width: 3.5em; text-align: center; }
+/* The viewer's bars a page, in full screen only. */
+.fireflyer-bar-pager .fireflyer-per-page {
+  width: 4.5em;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1px solid var(--ff-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ff-ink);
+  font: inherit;
+}
 /* The baseline axis and the value/label text are theme-driven; the bar fills
    themselves are data-coloured (set inline per segment). */
 .fireflyer-bar-axis { stroke: var(--ff-border-strong); }

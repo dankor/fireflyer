@@ -45,8 +45,15 @@ STRONG_AT = 0.55
 # A cell's value shows when the cell is at least this wide for each character
 # of it, plus its padding (the container query in `chart.html`).
 CHAR_W, CELL_PAD = 7, 8
-# A column name longer than this stands on its side: a cell is narrow.
-TALL_AFTER = 4
+# A column is at least as wide as its name, written flat over it (a date's
+# day too), from the smallest cell up to this; a longer name ends in "…".
+COL_MIN, COL_MAX = 36, 140
+def _column_width(labels: list[dict]) -> int:
+    """The smallest width of a column, in px: its widest name, flat."""
+    widest = max((len(c["text"]) for c in labels), default=0)
+    return min(max(widest * CHAR_W + CELL_PAD, COL_MIN), COL_MAX)
+
+
 # Working column names — prefixed so they can't meet a dataset's own.
 _X, _Y = "__x__", "__y__"
 _X_START, _Y_START = "__x_start__", "__y_start__"
@@ -277,8 +284,7 @@ class Heat:
             chart_icon=icons.tip(self.ICON),
             # The narrowest a cell can be and still show a value of each length.
             fits=[(n, n * CHAR_W + CELL_PAD) for n in sorted(lengths)],
-            # Column names longer than a cell is wide (dates) stand on their side.
-            tall=max((len(c["text"]) for c in cols.labels), default=0) > TALL_AFTER,
+            col_min=_column_width(cols.labels),
             crossfilter=crossfilter,
             has_selection=has_selection,
             grain_options=grain_options(grains[self.x], grain, emitter or None) if refresh else [],

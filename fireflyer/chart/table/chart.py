@@ -372,9 +372,12 @@ class Table:
         refresh: dict | None = None,
         crossfilter: dict | None = None,
         tree: str = "",
+        page_size_field: bool = False,
     ) -> str:
         """Render the table. `tree` is what a tree table has open (`tree.py`):
-        the state its + / − and page controls post back."""
+        the state its + / − and page controls post back. `page_size_field`
+        (the table is in full screen) puts a number field beside the pager:
+        the viewer's rows a page."""
         tree_column = self._tree_column() if self.measures else None
         if tree_column:
             view = self._tree_view(tree_column, page, tree, refresh, crossfilter)
@@ -389,6 +392,7 @@ class Table:
             search=self.search and not tree_column,
             query=query,
             pagination=self.pagination,
+            per_page=self.pagination if page_size_field and refresh else None,
             refresh=refresh,
             crossfilter=crossfilter,
             has_selection=any(r.get("is_active") for r in view["rows"]),

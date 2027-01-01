@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2027-01-02
+
+### Added
+
+- **A chart in full screen.** In view mode, a button before a chart's filter
+  badge shows the chart over the whole window. The same button or Esc closes
+  it. It stays open when you filter or go to another page of the chart, and
+  the link keeps it (`?full=<chart>`). It is CSS, with no script in the
+  chart's output.
+- **The rows or bars a page, in full screen.** A table and a bar chart get a
+  number field beside the pager. The number is the viewer's: the dashboard
+  does not save it, and it goes when full screen closes. The link keeps it
+  (`&per=20`).
+- **Pages of bars.** A bar chart of many categories shows them one page at a
+  time, with a pager `‹ 2 / 7 ›` under the bars. `pagination` sets the bars a
+  page: left out, 30 across and 20 down; 0 draws every bar and scrolls. A
+  bar's height is measured against the biggest bar of all pages. A date axis
+  keeps its scale.
+
+### Changed
+
+- **A category axis opens on its biggest bars.** Past 30 categories it opened
+  on the smallest 30, with the date axis's scale. Now it opens on page 1.
+- **A filter sends the charts back to their first page.** A page then holds
+  other bars. A date axis goes back to its most recent bars. The chart you
+  clicked keeps its page, so the bar you clicked stays in view.
+- **A heat map's column names are at the top, written flat.** They were at
+  the bottom, against the colour scale, and a long one stood on its side. A
+  column is now as wide as its name, up to 140 px.
+- **Esc closes an open filter panel** in full screen, before full screen.
+
+### Fixed
+
+- **The firefly loader looks as the mock does.** A column is a head and a
+  trail of two dots, and the three columns rise 20 px from one line. The
+  disc behind a busy chart is gone: the chart fades and the fireflies fly
+  over it.
+
 ## [0.47.0] - 2027-01-01
 
 ### Added
@@ -2240,7 +2278,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/dankor/fireflyer/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/dankor/fireflyer/compare/v0.46.4...v0.47.0
 [0.46.4]: https://github.com/dankor/fireflyer/compare/v0.46.3...v0.46.4
 [0.46.3]: https://github.com/dankor/fireflyer/compare/v0.46.2...v0.46.3

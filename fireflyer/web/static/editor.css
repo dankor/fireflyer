@@ -462,3 +462,16 @@ pre.error { color: var(--error); white-space: pre-wrap; font-size: 12px; }
 }
 .ff-move-discard[hidden] { display: none; }
 .ff-move-discard:hover { filter: brightness(0.93); }
+
+/* A chart's full-screen button (dashboard.css), in view mode only: shown while
+   the pointer or the focus is in its cell, always on a touch screen and in full
+   screen. `visibility`, not `opacity`: a hidden button must not take clicks. */
+.layout.mode-view .fireflyer-full-btn { display: inline-flex; visibility: hidden; }
+.layout.mode-view .fireflyer-dashboard-cell:is(:hover, :focus-within) > .fireflyer-full-btn,
+.layout.mode-view .fireflyer-dashboard-cell.is-full > .fireflyer-full-btn { visibility: visible; }
+@media (hover: none) {
+  .layout.mode-view .fireflyer-full-btn { visibility: visible; }
+}
+/* A stale preview's `filter` would make its pane the box a full-screen chart
+   is fixed to: off while one is open. */
+.pane.output.stale .pane-body:has(.fireflyer-dashboard-cell.is-full) { filter: none; opacity: 1; }

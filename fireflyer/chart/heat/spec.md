@@ -52,10 +52,13 @@ what, and when".
   with `position: fixed`, so the grid's scroll can't cut it off; without CSS
   anchoring it sits above the cell.
 - **The grid** is HTML, a CSS grid of cells, not one SVG. It fills the card;
-  a cell keeps its smallest size (36 × 24 px), and past that the grid scrolls
+  a cell keeps its smallest size (24 px high; as wide as its column's name,
+  36 to 140 px), and past that the grid scrolls
   down and sideways inside the card. The row names (left) and the column
-  names (bottom) stay in view (`position: sticky`). A long column name (a
-  date) stands on its side.
+  names (top) stay in view (`position: sticky`). A column name is written
+  flat, over its column, so the ramp under the grid stays clear. A column is as
+  wide as its widest name (`COL_MAX` at most); a longer name ends in "…", and
+  its tooltip has all of it.
 - **A click** (inside a dashboard): on a cell, a filter on both dimensions in
   one token, as a bar's segment (`h|channel=web|unit=North`); on a row's or a
   column's name, a filter on that one. A date bucket filters its range,

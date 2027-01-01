@@ -88,6 +88,31 @@ OPEN_STATE_ID = "ff-open-state"
 SWITCH_ENDPOINT = "/dashboard/switch"
 
 
+# The chart in full screen (`full`, its id) and the viewer's rows or bars a
+# page there (`per`), as the page keeps them: two hidden inputs, and the URL
+# (`?full=orders&per=50`). Wrapped so a cell's own response can rewrite them
+# out-of-band. `per` is at most PER_MAX, a table's most rows.
+FULL_STATE_ID = "ff-full-state"
+PER_MAX = 1000
+
+
+def parse_per(text) -> int | None:
+    """The viewer's rows or bars a page, from a form or a link: None when it
+    is not a whole number from 0 to PER_MAX."""
+    text = str(text or "").strip()
+    return int(text) if text.isdigit() and int(text) <= PER_MAX else None
+
+
+def full_state_html(full: str, per: int | None) -> str:
+    """The page's full-screen state as an out-of-band swap, as `open_state_html`:
+    what the full-screen button and the page-size field get back."""
+    inputs = (
+        f'<input type="hidden" name="full" value="{escape(full, quote=True)}">'
+        f'<input type="hidden" name="per" value="{"" if per is None else per}">'
+    )
+    return f'<span id="{FULL_STATE_ID}" hx-swap-oob="true">{inputs}</span>'
+
+
 def parse_open(text: str) -> list[str]:
     """The tab names of an open state, `#Detail#Orders` -> ["Detail", "Orders"]."""
     return [unquote(part) for part in (text or "").split("#") if part]
@@ -152,6 +177,23 @@ def set_chart_token(tokens: list[str], token: str) -> list[str]:
     cid, _, rest = token.partition("|")
     kept = [t for t in tokens if t.partition("|")[0] != cid]
     return kept + [token] if rest else kept
+
+
+def first_pages(tokens: list[str], keep: str = "") -> list[str]:
+    """The view tokens after a filter change: each chart back on its first
+    page (a date axis on its most recent window), its grain kept. A filter
+    changes what the pages hold, so a page number would point at other bars.
+    `keep`, the chart whose own click it was, stays where it is: the bar the
+    viewer clicked (and lit) stays in view."""
+    kept = []
+    for token in tokens:
+        cid, _, rest = token.partition("|")
+        grain = rest.partition("|")[0]
+        if cid == keep:
+            kept.append(token)
+        elif grain:
+            kept.append(f"{cid}|{grain}")
+    return kept
 
 
 def tree_for(tokens: list[str], cid: str) -> str:
@@ -643,6 +685,8 @@ class Dashboard:
         user: str = "",
         tree_tokens: list[str] | None = None,
         open: str = "",
+        full: str = "",
+        per: int | None = None,
     ) -> str:
         """Layout-only render: cells are placeholders that hx-trigger on load.
 
@@ -672,6 +716,10 @@ class Dashboard:
         `role` (a name) — or `user`, viewed through their roles — rides in a
         hidden input so each cell is rendered as that role sees it (`as_role`,
         applied by the route) — the editor's view-as picker.
+
+        `full` names the chart in full screen, and `per` the viewer's rows or
+        bars a page there: hidden inputs, so each cell request carries them
+        (`render_cell`). That chart's placeholder is in full screen already.
         """
         cf_tokens = list(cf_tokens or [])
         grain_tokens = list(grain_tokens or [])
@@ -710,6 +758,8 @@ class Dashboard:
             role=role,
             user=user,
             switch_endpoint=SWITCH_ENDPOINT,
+            full=full,
+            per="" if per is None else per,
             ff_theme=_normalize_theme(theme),
         )
 
@@ -727,9 +777,16 @@ class Dashboard:
         table_query: str = "",
         open_filter: bool = False,
         tree_tokens: list[str] | None = None,
+        full: str = "",
+        per: int | None = None,
     ) -> str:
         """Render a single dashboard cell (indicator + chart). Used by
         /dashboard/cell — the response replaces the placeholder in place.
+
+        `full` names the chart in full screen. If it is this one, the cell is
+        drawn in full screen, with its button to close it, and `per` (the
+        viewer's rows or bars a page) replaces a table's or a bar chart's
+        `pagination`.
 
         `col` / `row` are CSS grid placement values threaded through from the
         skeleton's hx-vals so the rendered cell lands in the same grid slot
@@ -742,6 +799,7 @@ class Dashboard:
             col=col, row=row, legend_page=legend_page,
             table_page=table_page, table_query=table_query,
             open_filter=open_filter, table_tree=tree_for(list(tree_tokens or []), cid),
+            full=bool(full) and full == cid, per=per,
         )
         return _CELL_TEMPLATE.render(
             chart_html=result["html"],
@@ -751,6 +809,10 @@ class Dashboard:
             editing=editing,
             cid=cid,
             filtering=cid in _emitters(cf_tokens),
+            is_full=bool(full) and full == cid,
+            cell_endpoint=CELL_ENDPOINT,
+            cell_target=CELL_TARGET,
+            include=CROSSFILTER_INCLUDE,
         )
 
     def _repr_html_(self) -> str:
@@ -1012,6 +1074,8 @@ class Dashboard:
         table_query: str = "",
         open_filter: bool = False,
         table_tree: str = "",
+        full: bool = False,
+        per: int | None = None,
     ) -> dict:
         # Re-instantiate every render so merged filters reflect the current
         # crossfilter state. Cheap — chart classes are dataclasses, real work
@@ -1019,6 +1083,9 @@ class Dashboard:
         # the source chart stays unfiltered while showing its own selection.
         cfg = self.chart_configs[cid]
         kwargs = dict(cfg.kwargs)
+        # In full screen, the viewer's rows or bars a page (a table, a bar chart).
+        if full and per is not None and "pagination" in cfg.cls.__dataclass_fields__:
+            kwargs["pagination"] = per
         calcs = self.calc_sets.get(kwargs["dataset"])
         # A render asks for the same datasets' details and sources several
         # times (its own, each dictionary's): find each once. Only for this
@@ -1104,6 +1171,7 @@ class Dashboard:
                     offset=offset,
                     legend_page=legend_page,
                     refresh=refresh,
+                    page_size_field=full,
                 )
             elif isinstance(chart, Heat):
                 # Whole tokens, so a cell lights only for its own (x, y) pair,
@@ -1131,6 +1199,7 @@ class Dashboard:
                     query=table_query,
                     tree=table_tree,
                     refresh=refresh,
+                    page_size_field=full,
                     crossfilter={
                         "endpoint": CROSSFILTER_ENDPOINT,
                         "target": CROSSFILTER_TARGET,

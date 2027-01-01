@@ -65,12 +65,17 @@ async function run() {
     // What the tree tables have open (`t`, written as you open them) likewise.
     const trees = new URLSearchParams(location.search).get('t') || '';
     const asView = currentMode === 'view';
+    // The chart in full screen and its rows or bars a page (`full`, `per`,
+    // written by /dashboard/cell): view mode only, the one mode that has it.
+    const full = asView ? (params.get('full') || '') : '';
+    const per = full ? (params.get('per') || '') : '';
     const tab = activeTab === null ? '' : 'active_tab=' + activeTab + '&';
     const res = await fetch('/execute?' + tab + (state === null ? '' : 'f=' + encodeURIComponent(state) + '&')
       + 't=' + encodeURIComponent(trees)
       + '&open=' + encodeURIComponent(location.hash)
       + '&role=' + encodeURIComponent(asView ? viewRole : '')
-      + '&user=' + encodeURIComponent(asView ? viewUser : ''), {
+      + '&user=' + encodeURIComponent(asView ? viewUser : '')
+      + '&full=' + encodeURIComponent(full) + '&per=' + encodeURIComponent(per), {
       method: 'POST',
       headers: {'Content-Type': 'application/yaml'},
       body: codeEl.value,
@@ -687,6 +692,9 @@ function setMode(mode) {
   if (mode !== currentMode) logActivity('mode', {mode, from: currentMode});
   const wasView = currentMode === 'view';
   const wasEdit = currentMode === 'edit';
+  // Full screen is view mode's: another mode closes it (its button's request
+  // also drops `full` from the URL).
+  if (wasView && mode !== 'view') closeFullScreen();
   currentMode = mode;
   // Edit mode shows what a new viewer sees — the dashboard's defaults — not
   // the filters of this link, which it drops (`run` sends no `f` here).
@@ -735,6 +743,22 @@ modeSwitch.addEventListener('click', e => {
   // Clicking the active mode again drops its panel and goes back to the
   // dashboard — the same "click it off" the old toggles had.
   if (btn) setMode(btn.dataset.mode === currentMode && currentMode !== 'view' ? 'view' : btn.dataset.mode);
+});
+
+// A chart in full screen (`.is-full`, view mode) closes through its own button,
+// so the server draws the cell back in its slot and the page's state follows.
+function closeFullScreen() {
+  const btn = outEl.querySelector('.fireflyer-dashboard-cell.is-full > .fireflyer-full-btn');
+  if (btn) btn.click();
+  return !!btn;
+}
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.key !== 'Escape' || currentMode !== 'view') return;
+  // An open filter panel closes first: a second Esc leaves full screen.
+  const panel = outEl.querySelector('.is-full .fireflyer-filter-indicator[open]');
+  if (panel) panel.removeAttribute('open');
+  else if (!closeFullScreen()) return;
+  e.preventDefault();
 });
 
 // Esc leaves any panel. Move mode and the modal handle their own Esc first.

@@ -61,6 +61,25 @@ def test_rows_by_total_columns_by_name_unknown_last():
     assert re.findall(r'legend-end">([^<]*)', html) == ["0", "15"]
 
 
+def test_column_names_are_flat_at_the_top():
+    """The column names come first in the grid (its top row, kept in view),
+    written flat: the ramp under the grid stays clear. A column is as wide as
+    its widest name, from the smallest cell up to COL_MAX."""
+    from fireflyer.chart.heat.chart import CELL_PAD, CHAR_W, COL_MAX, COL_MIN
+
+    html = _cell("y: unit, x: when, calc: revenue")             # days: 2026-06-01
+    grid = html[html.index('class="fireflyer-heat-grid"'):]
+    assert grid.index("fireflyer-heat-col") < grid.index("fireflyer-heat-row")
+    assert "grid-template-rows: max-content repeat(" in grid
+    assert "fireflyer-heat-tall" not in html
+    widest = max(len(c) for c in _cols(html))
+    width = min(max(widest * CHAR_W + CELL_PAD, COL_MIN), COL_MAX)
+    assert width > COL_MIN
+    assert f"minmax({width}px, 1fr)" in grid
+    css = html[:html.index("</style>")]
+    assert "writing-mode" not in css
+
+
 def test_the_tooltip_names_the_pair_and_the_exact_value():
     html = _cell("y: unit, x: channel, calc: revenue")
     # Each of the pair after its column's name: the row's, then the column's.
