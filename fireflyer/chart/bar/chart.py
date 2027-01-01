@@ -232,11 +232,11 @@ MAX_WINDOW_BARS = 30
 
 
 def _window(n: int, offset: int | None) -> tuple[int, int] | None:
-    """`(start, stop)` of the drawn slice, or None when the whole axis fits.
+    """`(start, stop)` of the drawn slice of a date axis, or None when the
+    whole axis fits.
 
     `offset` is the viewer's position from the scale; None means the default —
-    the **most recent** bars, which is the end of a chronological axis and the
-    smallest tail of a size-ordered one. Clamped, so a stale offset from a
+    the **most recent** bars, the end of the axis. Clamped, so a stale offset from a
     filtered-down chart can't scroll past the end."""
     if n <= MAX_WINDOW_BARS:
         return None
@@ -289,6 +289,43 @@ def _scale(
         "next": f"{emitter}|{grain}|{start + MAX_WINDOW_BARS}",
         "at_start": start == 0,
         "at_end": stop >= n,
+    }
+
+
+# Bars a page on a category axis, when the YAML gives no `pagination`: a page
+# across fills a wide cell; a page down is shorter, since each band is a fixed
+# height and a taller page would scroll. A date axis keeps its window of
+# MAX_WINDOW_BARS and its scale (`pagination` does not apply there).
+PAGE_BARS = 30
+PAGE_BANDS = 20
+
+
+def _page_window(n: int, offset: int | None, per: int) -> tuple[int, int] | None:
+    """`(start, stop)` of the page a category axis draws, or None when every
+    bar is drawn (`per` 0, or one page holds them all). `offset` is the first
+    bar of the page (None: the first page, the biggest bars); it is moved back
+    to a page's start, and to the last page when a filter left fewer bars."""
+    if per <= 0 or n <= per:
+        return None
+    last_start = (n - 1) // per * per
+    start = 0 if offset is None else min(offset // per * per, last_start)
+    return start, min(start + per, n)
+
+
+def _pager(n: int, window: tuple[int, int] | None, per: int, emitter) -> dict:
+    """The pager under a paged category axis: `‹ 2 / 7 ›`. The steps carry
+    the chart's view token with no grain (`<cid>||<start>`), so the page rides
+    the page's hidden inputs as a date window does, and a redraw keeps it."""
+    if not window or not emitter:
+        return {}
+    start = window[0]
+    pages = -(-n // per)   # ceil
+    return {
+        "label": f"{start // per + 1} / {pages}",
+        "prev": f"{emitter}||{max(0, start - per)}",
+        "next": f"{emitter}||{start + per}",
+        "at_start": start == 0,
+        "at_end": window[1] >= n,
     }
 
 
@@ -548,6 +585,9 @@ class Bar:
     # rightward. Note this names the axis the categories travel along, which is
     # the opposite of the convention some chart libraries use.
     direction: str = "horizontal"
+    # Bars a page on a category axis (0: every bar, the axis scrolls). None:
+    # PAGE_BARS across, PAGE_BANDS down. A date axis ignores it.
+    pagination: int | None = None
     filters: list = field(default_factory=list)
     # What the chart shows, in a sentence; read in the dashboard's filter panel.
     # The chart itself doesn't draw it.
@@ -571,11 +611,19 @@ class Bar:
         CalcParam("calc", "Calc"),
         IntParam("top", "Top N bars (0 = all)", minimum=0),
         ChoiceParam("direction", "Direction", DIRECTIONS),
+        IntParam("pagination", "Bars per page (0 = all)", minimum=0, nullable=True),
         FilterListParam("filters", "Filters"),
     ]
 
     def __post_init__(self) -> None:
         self.filters = filters_mod.normalize(self.filters)
+
+    def per_page(self) -> int:
+        """Bars a page on a category axis: `pagination`, else the default of
+        the direction."""
+        if self.pagination is not None:
+            return max(0, self.pagination)
+        return PAGE_BANDS if self.direction == "vertical" else PAGE_BARS
 
     def _resolve_calc(self):
         """(CalcSet, key). Inline dict / None builds a one-off set; a string
@@ -599,6 +647,7 @@ class Bar:
         legend_page: int = 0,
         refresh: dict | None = None,
         theme: str | None = None,
+        page_size_field: bool = False,
     ) -> str:
         """Render the chart.
 
@@ -615,7 +664,11 @@ class Bar:
         `grain` names a time grain (see GRAINS) chosen by the viewer, replacing
         the automatic pick; empty means auto. `offset` is the viewer's position
         on the scale when a long axis is windowed; None means the default window
-        (the most recent bars).
+        (the most recent bars). On a category axis, `offset` is the first bar
+        of the page (None: the first page).
+
+        `page_size_field` (the chart is in full screen) puts a number field
+        beside the pager: the viewer's bars a page.
 
         `refresh` is where the grain and scale controls post: a chart's own view
         of its axis changes nothing for its neighbours, so they re-render just
@@ -714,8 +767,16 @@ class Bar:
         # of hairline bars nobody can read. Only inside a dashboard, where there's
         # an endpoint to move the window with; standalone there'd be no way back
         # to the hidden buckets, so the whole axis is drawn and scrolls.
+        # A category axis is paged instead (`pagination`): the first page has
+        # the biggest bars, and a pager under the plot steps through the rest.
         emitter = ctx.get("emitter")
-        window = _window(len(all_x), offset) if emitter else None
+        per = self.per_page()
+        if not emitter:
+            window = None
+        elif chosen:
+            window = _window(len(all_x), offset)
+        else:
+            window = _page_window(len(all_x), offset, per)
         x_vals = all_x[window[0] : window[1]] if window else all_x
         # label -> (start, end) for the click token; empty for a categorical axis,
         # which filters on the exact value instead — and so does the Unknown
@@ -772,11 +833,13 @@ class Bar:
             )
         else:
             # Scroll only when the whole axis is drawn *and* is too long to fit —
-            # standalone, where there's no scale to move a window with. Everything
-            # else is shown whole at the fixed FIT_PLOT_W aspect, so the drawing
-            # scales the same way at any bar count and a grain switch keeps the
-            # chart exactly the same size.
-            scrolls = not window and _plot_width(len(x_vals)) > FIT_PLOT_W
+            # standalone, where there's no scale to move a window with, or
+            # `pagination: 0`. A paged category axis never scrolls: a page is
+            # shown whole. Everything else is shown whole at the fixed
+            # FIT_PLOT_W aspect, so the drawing scales the same way at any bar
+            # count and a grain switch keeps the chart exactly the same size.
+            paged = bool(emitter) and not chosen and per > 0
+            scrolls = not window and not paged and _plot_width(len(x_vals)) > FIT_PLOT_W
             plot_w = _plot_width(len(x_vals)) if scrolls else FIT_PLOT_W
             chart_w = PLOT_X + plot_w + RIGHT_MARGIN
             chart_h = CHART_H
@@ -843,7 +906,9 @@ class Bar:
             axis=axis,
             sideways=sideways,
             scrolls=scrolls,
-            scale=_scale(len(all_x), window, grain, emitter, all_x),
+            scale=_scale(len(all_x), window, grain, emitter, all_x) if chosen else {},
+            pager={} if chosen else _pager(len(all_x), window, per, emitter),
+            per_page=per if page_size_field and not chosen and refresh else None,
             grain_options=grain_segments,
             refresh=refresh,
             has_selection=bool(selected),

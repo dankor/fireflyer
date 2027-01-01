@@ -1045,6 +1045,57 @@ def same_name(clip: Clip) -> None:
     clip.hold(2.6)                                          # the other
 
 
+def full_screen(clip: Clip) -> None:
+    """docs/use-cases.md → "Look at a chart in full screen" (local paths mode,
+    the `demo` path's "Orders overview"): "Sessions by channel" in full screen,
+    2 bars a page and the pager, Esc; then "All orders" with 20 rows a page.
+    Nothing is saved, so the file in git is untouched."""
+    page = clip.page
+    full = ".fireflyer-dashboard-cell.is-full"
+    def settled(seconds: float) -> None:
+        page.wait_for_selector(".htmx-request", state="detached", timeout=15000)
+        clip.hold(seconds)
+
+    def page_size(rows: str) -> None:
+        field = f"{full} input.fireflyer-per-page"
+        clip.click(field, settle=0.2)
+        page.locator(field).fill("")                                  # no `change` yet
+        clip.type(rows, per_key=0.15)
+        clip.press("Enter", settle=0.2)
+        settled(1.4)
+
+    clip.goto("/d/demo/orders-overview#Breakdowns")
+    cell = ".fireflyer-dashboard-cell[data-cid=sessions]"
+    page.locator(cell).evaluate("e => e.scrollIntoView({block: 'center'})")
+    clip.hold(1.0)
+    clip.move(cell)
+    clip.hold(0.6)                                                    # its button shows
+    clip.click(f"{cell} > .fireflyer-full-btn", settle=0.2)
+    settled(1.4)
+    page_size("2")                                                    # the pager shows
+    step = f'{full} button[aria-label="Next page"]:not([disabled])'
+    for _ in range(2):                                                # to the last page
+        if not page.locator(step).count():
+            break
+        clip.click(step, settle=0.2)
+        settled(1.2)
+    clip.press("Escape", settle=0.2)
+    settled(1.2)
+
+    clip.click(".fireflyer-tab >> text=Orders", settle=0.2)
+    page.wait_for_selector(".fireflyer-cell-loading", state="detached", timeout=15000)
+    clip.hold(0.8)
+    cell = ".fireflyer-dashboard-cell[data-cid=all_orders]"
+    clip.move(cell)
+    clip.hold(0.4)
+    clip.click(f"{cell} > .fireflyer-full-btn", settle=0.2)
+    settled(1.4)
+    page_size("20")
+    clip.hold(1.0)
+    clip.click(f"{full} > .fireflyer-full-btn", settle=0.2)           # closed: 8 rows again
+    settled(1.6)
+
+
 def switch(clip: Clip) -> None:
     """docs/use-cases.md → "Switch between charts" (local paths mode, the `demo`
     path's "Orders overview", its Breakdowns tab): the switch's tabs, a click
@@ -1203,7 +1254,7 @@ SCENES = {
     "dataset-query": dataset_query, "usage": usage,
     "dictionary-create": dictionary_create, "dictionary-lookup": dictionary_lookup,
     "filter-level": filter_level, "group-level": group_level, "heat": heat, "tree": tree, "filter-tree": filter_tree,
-    "same-name": same_name, "switch": switch, "column-names": column_names, "period": period,
+    "same-name": same_name, "switch": switch, "full-screen": full_screen, "column-names": column_names, "period": period,
     "filter-value": filter_value, "dataset-upload": dataset_upload, "dataset-edit": dataset_edit,
     "dataset-code": dataset_code, "dataset-compare": dataset_compare, "dataset-permissions": dataset_permissions,
     "column-tags": column_tags, "explore": explore,

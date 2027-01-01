@@ -120,8 +120,8 @@ hx-post="{{ switch_endpoint }}" hx-trigger="change" hx-vals='{"switch": {{ s.ind
     <button type="button" class="fireflyer-add-cell" data-row="{{ item.tracks[0].ordinal }}" title="Add a chart to this row">+</button>
     {%- endif %}
     {%- for cell in item.cells %}
-    <div class="fireflyer-dashboard-cell fireflyer-cell-loading{% if cell.filtering %} is-filtering{% endif %}" style="grid-column: {{ cell.grid_column }}; grid-row: {{ cell.grid_row }};" hx-post="/dashboard/cell" hx-trigger="load" hx-target="this" hx-swap="outerHTML" hx-include="#fireflyer-dashboard input[type=hidden]" hx-vals='{"cid": "{{ cell.cid }}", "col": "{{ cell.grid_column }}", "row": "{{ cell.grid_row }}"{% if cell.cid == open_filter %}, "open_filter": "1"{% endif %}}'>
-      <span class="fireflyer-loader" role="img" aria-label="Loading {{ cell.cid }}"><i></i><i></i><i></i></span>
+    <div class="fireflyer-dashboard-cell fireflyer-cell-loading{% if cell.filtering %} is-filtering{% endif %}{% if full and cell.cid == full %} is-full{% endif %}" style="grid-column: {{ cell.grid_column }}; grid-row: {{ cell.grid_row }};" hx-post="/dashboard/cell" hx-trigger="load" hx-target="this" hx-swap="outerHTML" hx-include="#fireflyer-dashboard input[type=hidden]" hx-vals='{"cid": "{{ cell.cid }}", "col": "{{ cell.grid_column }}", "row": "{{ cell.grid_row }}"{% if cell.cid == open_filter %}, "open_filter": "1"{% endif %}}'>
+      <span class="fireflyer-loader" role="img" aria-label="Loading {{ cell.cid }}"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
     </div>
     {%- endfor %}
     {%- if editing %}
@@ -166,6 +166,8 @@ hx-post="{{ switch_endpoint }}" hx-trigger="change" hx-vals='{"switch": {{ s.ind
     <input type="hidden" name="tree" value="{{ tok }}">
     {%- endfor %}
   </span>
+  {#- The chart in full screen, and the viewer's rows or bars a page there. -#}
+  <span id="ff-full-state"><input type="hidden" name="full" value="{{ full }}"><input type="hidden" name="per" value="{{ per }}"></span>
   {#- The open tabs of the dashboard and its switches, by name (`#Detail#Pie`). -#}
   <span id="ff-open-state"><input type="hidden" name="open" value="{{ open }}"></span>
   {%- for tok in cf_tokens %}

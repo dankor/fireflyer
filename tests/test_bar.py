@@ -1,4 +1,7 @@
+import html as html_mod
 import re
+
+import pytest
 
 import fireflyer as ff
 
@@ -583,6 +586,159 @@ def test_short_axis_has_no_scale(csv_to_parquet):
     assert 'class="fireflyer-bar-scale"' not in html
 
 
+def _cities_dashboard(csv_to_parquet, name, n=70, extra=""):
+    """A category axis of `n` cities, c00 the biggest (n orders) down to the
+    last (1 order), as a dashboard of one bar chart."""
+    rows = [f"c{i:02d},paid" for i in range(n) for _ in range(n - i)]
+    parquet = csv_to_parquet("city,status\n" + "\n".join(rows) + "\n", name)
+    return ff.Dashboard.from_yaml(f"""
+name: Cities
+charts:
+  by_city: {{type: bar, dataset: {parquet}, title: Cities, x: city{extra}}}
+layout:
+  - ["@40", "by_city"]
+""")
+
+
+def _bar_labels(html):
+    return re.findall(r'class="fireflyer-bar-label[^"]*"[^>]*>([^<]+)<', html)
+
+
+def _classes(html):
+    """The classes of the chart's <article> (the CSS names them all too)."""
+    return re.search(r'<article class="([^"]+)"', html).group(1).split()
+
+
+def _page_nav(html):
+    """The pager's label and its two step tokens (previous, next)."""
+    block = re.search(r'<div class="fireflyer-bar-pager".*?</div>', html, re.S)
+    if not block:
+        return None
+    label = re.search(r'fireflyer-bar-pager-count">([^<]+)<', block.group(0))
+    steps = re.findall(r'"set_grain": "([^"]+)"', block.group(0))
+    return (label.group(1) if label else None), steps
+
+
+def test_a_category_axis_opens_on_its_biggest_bars(csv_to_parquet):
+    """A category axis past a page shows the first page — the biggest bars —
+    with a pager `‹ 1 / 3 ›` under the plot, not the date axis's scale."""
+    from fireflyer.chart.bar.chart import PAGE_BARS
+
+    html = _cities_dashboard(csv_to_parquet, "pages").to_html()
+    labels = _bar_labels(html)
+    assert len(labels) == PAGE_BARS
+    assert labels[0] == "c00" and labels[-1] == "c29"
+    assert _page_nav(html) == ("1 / 3", ["by_city||0", "by_city||30"])
+    assert 'class="fireflyer-bar-scale"' not in html
+    assert "fireflyer-bar-scroll" not in _classes(html)
+
+
+def test_the_pager_steps_through_the_pages(csv_to_parquet):
+    """A step posts `<cid>||<first bar>`: the page rides the view token, as a
+    date window does. The last page holds the rest; an offset past the end
+    (a filter left fewer bars) is the last page."""
+    dash = _cities_dashboard(csv_to_parquet, "pages_step")
+    second = dash.to_html(grain_tokens=["by_city||30"])
+    assert _bar_labels(second)[0] == "c30"
+    assert _page_nav(second) == ("2 / 3", ["by_city||0", "by_city||60"])
+    last = dash.to_html(grain_tokens=["by_city||60"])
+    assert _bar_labels(last) == [f"c{i}" for i in range(60, 70)]
+    assert 'aria-label="Next page" disabled' in last
+    assert _bar_labels(dash.to_html(grain_tokens=["by_city||999"]))[0] == "c60"
+    # An offset inside a page draws that page.
+    assert _bar_labels(dash.to_html(grain_tokens=["by_city||45"]))[0] == "c30"
+
+
+def test_a_page_measures_its_bars_against_every_page(csv_to_parquet):
+    """The value axis is the biggest bar of all pages, so page 2's bars read
+    smaller than page 1's and the pages compare."""
+    dash = _cities_dashboard(csv_to_parquet, "pages_scale")
+    heights = lambda html: [float(h) for h in re.findall(r'<rect [^>]*height="([\d.]+)"', html)]
+    first, second = heights(dash.to_html()), heights(dash.to_html(grain_tokens=["by_city||30"]))
+    assert max(second) < min(first)
+    assert max(second) == pytest.approx(max(first) * 40 / 70, rel=1e-3)
+
+
+def test_pagination_sets_the_bars_a_page(csv_to_parquet):
+    """`pagination` is the bars a page; 0 draws every bar, and the axis
+    scrolls as before."""
+    paged = _cities_dashboard(csv_to_parquet, "per10", extra=", pagination: 10").to_html()
+    assert len(_bar_labels(paged)) == 10 and _page_nav(paged)[0] == "1 / 7"
+    every = _cities_dashboard(csv_to_parquet, "per0", extra=", pagination: 0").to_html()
+    assert len(_bar_labels(every)) == 70 and _page_nav(every) is None
+    assert "fireflyer-bar-scroll" in _classes(every)
+
+
+def test_a_short_category_axis_has_no_pager(csv_to_parquet):
+    """One page holds every bar: no pager, and the axis fits the cell."""
+    html = _cities_dashboard(csv_to_parquet, "pages_short", n=25).to_html()
+    assert len(_bar_labels(html)) == 25 and _page_nav(html) is None
+    assert "fireflyer-bar-scroll" not in _classes(html)
+
+
+def test_bars_down_have_a_shorter_page(csv_to_parquet):
+    """Bands down (`direction: vertical`) are a fixed height, so a page holds
+    fewer of them."""
+    from fireflyer.chart.bar.chart import PAGE_BANDS
+
+    html = _cities_dashboard(csv_to_parquet, "pages_down", extra=", direction: vertical").to_html()
+    assert len(_bar_labels(html)) == PAGE_BANDS and _page_nav(html)[0] == "1 / 4"
+
+
+def test_a_date_axis_ignores_pagination(csv_to_parquet):
+    """A date axis keeps its window of MAX_WINDOW_BARS and its scale."""
+    from fireflyer.chart.bar.chart import MAX_WINDOW_BARS
+
+    import datetime
+
+    start = datetime.date(2025, 11, 1)
+    rows = [f"{(start + datetime.timedelta(days=i)).isoformat()},paid,1" for i in range(400)]
+    parquet = csv_to_parquet("day,status,amount\n" + "\n".join(rows) + "\n", "date_per")
+    yaml = _date_axis_yaml(parquet).replace("calc: revenue", "calc: revenue\n    pagination: 5")
+    html = ff.Dashboard.from_yaml(yaml).to_html(grain_tokens=["by_day|day"])
+    assert len(_bar_labels(html)) == MAX_WINDOW_BARS
+    assert 'class="fireflyer-bar-scale"' in html and _page_nav(html) is None
+
+
+def test_a_filter_change_sends_the_other_charts_to_their_first_page():
+    """New filters change what each page holds: every chart goes back to its
+    first page (its grain kept), but the chart clicked keeps its page, so the
+    bar the viewer clicked stays in view."""
+    from fireflyer.dashboard import first_pages
+
+    tokens = ["by_city||30", "by_day|month|12", "other||60"]
+    assert first_pages(tokens) == ["by_day|month"]
+    assert first_pages(tokens, keep="other") == ["by_day|month", "other||60"]
+
+
+def test_the_dashboard_route_keeps_the_clicked_charts_page(csv_to_parquet):
+    """Through `/dashboard`: a click in a chart keeps that chart's page; a
+    filter from the panel sends it back to the first."""
+    from fastapi.testclient import TestClient
+
+    from fireflyer import filters as filters_mod
+    from fireflyer.web.app import app
+
+    rows = [f"c{i:02d},paid" for i in range(70) for _ in range(70 - i)]
+    parquet = csv_to_parquet("city,status\n" + "\n".join(rows) + "\n", "route_pages")
+    yaml = f"""
+name: Cities
+charts:
+  by_city: {{type: bar, dataset: {parquet}, title: Cities, x: city}}
+layout:
+  - ["@40", "by_city"]
+"""
+    client = TestClient(app)
+    own = client.post("/dashboard", data={"yaml_text": yaml, "grain": ["by_city||30"],
+                                          "toggle": "by_city|city=c31"})
+    assert '<input type="hidden" name="grain" value="by_city||30">' in own.text
+    panel = client.post("/dashboard", data={
+        "yaml_text": yaml, "grain": ["by_city||30"], "cid": "by_city",
+        "filter_column": "status", "filter_op": "in", "filter_value": "paid"})
+    assert 'name="grain"' not in panel.text
+    assert filters_mod.global_token("status", "in", ["paid"]) in html_mod.unescape(panel.text)
+
+
 def test_grain_and_scale_refresh_only_their_own_cell(csv_to_parquet):
     """A chart's view of its own axis changes nothing for its neighbours, so the
     grain and scale controls re-render just their cell. Crossfilter still goes
@@ -1148,7 +1304,7 @@ def test_vertical_lays_the_bars_sideways(csv_to_parquet):
 def test_vertical_canvas_grows_with_the_category_count(csv_to_parquet):
     """Bands are a fixed height, so the viewBox grows downward and the canvas
     scrolls rather than squeezing fifty categories into one screen."""
-    from fireflyer.chart.bar.chart import CHART_H, VERT_SLOT_H
+    from fireflyer.chart.bar.chart import CHART_H, PAGE_BANDS, VERT_SLOT_H
 
     rows = "\n".join(f"c{i:02d},x,{i + 1}" for i in range(40))
     parquet = csv_to_parquet("cat,grp,v\n" + rows + "\n", "dir_tall")
@@ -1164,7 +1320,7 @@ layout:
     start = html.index('class="fireflyer-bar-canvas"')
     height = float(re.search(r'viewBox="0 0 [\d.]+ ([\d.]+)"', html[start:]).group(1))
     assert height > CHART_H
-    assert height >= 30 * VERT_SLOT_H          # windowed to 30 bars
+    assert height >= PAGE_BANDS * VERT_SLOT_H  # a page of 20 bands
 
 
 def test_bar_tooltip_matches_the_pie_and_number_cards(csv_to_parquet):

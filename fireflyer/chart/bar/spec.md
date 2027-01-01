@@ -63,7 +63,22 @@ Display a calc distribution as **stacked** vertical bars, broken down by a secon
   about 400 bars at full width) the bars thin out rather than the canvas growing
   without bound. Deriving the gap from the slot is also what keeps widths
   positive: a fixed gap used to survive the cap and eat the whole plot.
-- **Windowed axis + scale.** Past `MAX_WINDOW_BARS` buckets the chart does not
+- **Pages of a category axis.** Inside a dashboard, a category axis (text, a
+  dictionary, a level) shows `pagination` bars a page — by default
+  `PAGE_BARS` (30) across and `PAGE_BANDS` (20) down, since a band is a fixed
+  height. The first page has the biggest bars. A **pager** `‹ 2 / 7 ›` under
+  the plot steps through the pages: a plain htmx post of the view token with
+  no grain, `<cid>||<first bar>`, that re-renders this cell alone. A page is
+  shown whole and never scrolls. A bar's height is measured against the
+  biggest bar of **all** pages, so the pages compare; the legend counts the
+  page. An offset past the end (a filter left fewer bars) is the last page.
+  `pagination: 0` draws every bar, and a long axis scrolls. A filter change
+  sends the chart back to its first page, but its own click keeps the page
+  (architecture.md → Charts section). In full screen, a number field beside the
+  pager sets the viewer's bars a page (architecture.md → Server-rendering, htmx-only → Full screen).
+  Standalone there is no pager: every bar is drawn.
+- **Windowed date axis + scale.** A date axis ignores `pagination`. Past
+  `MAX_WINDOW_BARS` buckets the chart does not
   draw the whole axis: it renders that many, defaulting to the **most recent**,
   and a **scale** underneath moves the window: the whole range as
   `SCALE_SEGMENTS` hoverable segments with the current window lit, flanked by
@@ -230,9 +245,13 @@ picker doesn't offer it. A filter on a period works as on any column.
   scrolls vertically rather than squeezing. *Note the naming describes the
   category axis, which is the opposite of the convention some chart libraries
   use.*
+- `pagination: int` — bars a page on a category axis, inside a dashboard.
+  Left out: 30 (`horizontal`) or 20 (`vertical`). `0`: every bar. A date
+  axis ignores it.
 - `filters: list = []` — declarative pre-filter applied before grouping.
 
 ## Editor params
 Edit-modal schema (`Bar.PARAMS`): dataset (dropdown), title (text), description (text), x (column dropdown),
-y (column dropdown), calc (calc dropdown), filters (filter builder). Widgets
+y (column dropdown), calc (calc dropdown), top (number), direction (dropdown),
+pagination (number, empty = the default), filters (filter builder). Widgets
 live in `fireflyer/params.py`.

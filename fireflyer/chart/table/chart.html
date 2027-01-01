@@ -97,8 +97,9 @@
         </tbody>
       </table>
     </div>
-    {%- if pagination > 0 and total_pages > 1 %}
+    {%- if (pagination > 0 and total_pages > 1) or per_page is not none %}
     <nav class="fireflyer-table-pagination" aria-label="pagination">
+      {%- if pagination > 0 and total_pages > 1 %}
       {%- set prev = page - 1 if page > 1 else 1 %}
       {%- set next = page + 1 if page < total_pages else total_pages %}
       <a class="page-link {{ 'disabled' if page == 1 else '' }}"{{ control(prev) }}>‹</a>
@@ -110,6 +111,11 @@
       {%- endif %}
       {%- endfor %}
       <a class="page-link {{ 'disabled' if page == total_pages else '' }}"{{ control(next) }}>›</a>
+      {%- endif %}
+      {%- if per_page is not none %}
+      {#- In full screen: the viewer's rows a page (`set_per`), back on page 1. -#}
+      <input class="fireflyer-per-page" type="number" name="set_per" min="0" max="1000" step="1" value="{{ per_page }}" title="Rows per page (0 = all)" aria-label="Rows per page" hx-post="{{ refresh.endpoint }}" hx-trigger="change" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-vals='{"cid": "{{ refresh.cid }}", "col": "{{ refresh.col }}", "row": "{{ refresh.row }}"}'>
+      {%- endif %}
     </nav>
     {%- endif %}
   </article>

@@ -52,6 +52,20 @@
         <button type="button" class="fireflyer-bar-scale-step" title="Later" aria-label="Later"{% if scale.at_end %} disabled{% endif %} hx-post="{{ refresh.endpoint }}" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-vals='{"cid": "{{ refresh.cid }}", "col": "{{ refresh.col }}", "row": "{{ refresh.row }}", "set_grain": "{{ scale.next }}"}'>&rsaquo;</button>
       </div>
       {%- endif %}
+      {%- if pager or per_page is not none %}
+      {#- A category axis's pages: the biggest bars first. In full screen, a
+          number field beside it sets the viewer's bars a page (`set_per`). -#}
+      <div class="fireflyer-bar-pager" role="group" aria-label="Pages">
+        {%- if pager %}
+        <button type="button" class="fireflyer-bar-scale-step" title="Previous page" aria-label="Previous page"{% if pager.at_start %} disabled{% endif %} hx-post="{{ refresh.endpoint }}" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-vals='{"cid": "{{ refresh.cid }}", "col": "{{ refresh.col }}", "row": "{{ refresh.row }}", "set_grain": "{{ pager.prev }}"}'>&lsaquo;</button>
+        <span class="fireflyer-bar-pager-count">{{ pager.label }}</span>
+        <button type="button" class="fireflyer-bar-scale-step" title="Next page" aria-label="Next page"{% if pager.at_end %} disabled{% endif %} hx-post="{{ refresh.endpoint }}" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-vals='{"cid": "{{ refresh.cid }}", "col": "{{ refresh.col }}", "row": "{{ refresh.row }}", "set_grain": "{{ pager.next }}"}'>&rsaquo;</button>
+        {%- endif %}
+        {%- if per_page is not none %}
+        <input class="fireflyer-per-page" type="number" name="set_per" min="0" max="1000" step="1" value="{{ per_page }}" title="Bars per page (0 = all)" aria-label="Bars per page" hx-post="{{ refresh.endpoint }}" hx-trigger="change" hx-target="{{ refresh.target }}" hx-swap="outerHTML" hx-include="{{ refresh.include }}" hx-vals='{"cid": "{{ refresh.cid }}", "col": "{{ refresh.col }}", "row": "{{ refresh.row }}"}'>
+        {%- endif %}
+      </div>
+      {%- endif %}
       {%- if grain_options %}
       <div class="fireflyer-bar-grain" role="group" aria-label="Time grain">
         {%- for g in grain_options %}

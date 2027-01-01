@@ -553,37 +553,49 @@
   border-radius: 4px;
 }
 
-/* The firefly loader: the logo's three columns of fireflies, rising. One <i>
-   is a column: the dot is its head, two box-shadows are its fading trail and
-   one is its glow. The heads start lower to the left (16 / 10 / 4 px), so with
-   reduced motion the loader stands still as the logo. */
+/* The firefly loader: the logo's three columns of fireflies, rising. A
+   column is three <i>: the head (larger, with a glow) and a trail of two
+   dimmer dots on the same path, 0.09 s later each. The columns start 0.3 s
+   apart. All rise 20 px from the bottom of the 32 px box and fade. */
 .fireflyer-loader {
   position: relative;
   flex: none;
   width: 32px;
-  height: 36px;
+  height: 32px;
 }
 .fireflyer-loader i {
   position: absolute;
-  top: 16px;
+  top: 24px;
   left: 3px;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--ff-firefly);
-  box-shadow:
-    0 0 6px 3px rgba(245, 197, 66, 0.55),
-    0 6px 0 -1px color-mix(in srgb, var(--ff-firefly) 55%, transparent),
-    0 12px 0 -1.5px color-mix(in srgb, var(--ff-firefly) 25%, transparent);
+  opacity: var(--ff-trail, 1);
   animation: fireflyer-rise 1.5s cubic-bezier(0.35, 0, 0.6, 1) infinite;
-  animation-delay: -1.2s;
 }
-.fireflyer-loader i:nth-child(2) { top: 10px; left: 13px; animation-delay: -0.9s; }
-.fireflyer-loader i:nth-child(3) { top: 4px; left: 23px; animation-delay: -0.6s; }
+.fireflyer-loader i:nth-child(3n+1) {
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 6px 3px rgba(245, 197, 66, 0.55);
+}
+.fireflyer-loader i:nth-child(3n+2) { --ff-trail: 0.55; }
+.fireflyer-loader i:nth-child(3n) { --ff-trail: 0.25; }
+.fireflyer-loader i:nth-child(n+4) { left: 13.5px; }
+.fireflyer-loader i:nth-child(n+7) { left: 24px; }
+.fireflyer-loader i:nth-child(1) { animation-delay: -1.2s; }
+.fireflyer-loader i:nth-child(2) { animation-delay: -1.11s; }
+.fireflyer-loader i:nth-child(3) { animation-delay: -1.02s; }
+.fireflyer-loader i:nth-child(4) { animation-delay: -0.9s; }
+.fireflyer-loader i:nth-child(5) { animation-delay: -0.81s; }
+.fireflyer-loader i:nth-child(6) { animation-delay: -0.72s; }
+.fireflyer-loader i:nth-child(7) { animation-delay: -0.6s; }
+.fireflyer-loader i:nth-child(8) { animation-delay: -0.51s; }
+.fireflyer-loader i:nth-child(9) { animation-delay: -0.42s; }
 @keyframes fireflyer-rise {
-  0% { transform: translateY(7px); opacity: 0; }
-  25%, 70% { opacity: 1; }
-  100% { transform: translateY(-7px); opacity: 0; }
+  0% { transform: translateY(0); opacity: 0; }
+  20%, 70% { opacity: var(--ff-trail, 1); }
+  100% { transform: translateY(-20px); opacity: 0; }
 }
 
 /* A cell drawn again: a table's page or search, a tree's + / −, a grain, a
@@ -600,16 +612,6 @@
   margin: auto;
   z-index: 2;
   pointer-events: none;
-}
-/* A disc of the panel's colour under the fireflies: over a faded chart's
-   marks they would be lost. It comes first, so the fireflies paint over it. */
-.fireflyer-cell-busy::before {
-  content: "";
-  position: absolute;
-  inset: -12px -14px;
-  border-radius: 50%;
-  background: var(--ff-panel);
-  box-shadow: 0 2px 10px var(--ff-shadow-strong);
 }
 .fireflyer-dashboard-cell:has(.htmx-request:is([hx-target="closest .fireflyer-dashboard-cell"], [hx-target="#fireflyer-dashboard"])) > .fireflyer-cell-busy {
   display: block;
@@ -871,6 +873,42 @@ body.fireflyer-resizing-col * {
 
 .fireflyer-move-btn { background: var(--ff-indigo); border-top-color: var(--ff-indigo-hover); }
 .fireflyer-move-btn:hover { background: var(--ff-indigo-hover); }
+
+/* Full screen: a button before the filter badge, with the badge's look. The
+   editor shows it in view mode only (editor.css); elsewhere it stays hidden.
+   `right` leaves room for a badge of two digits. */
+.fireflyer-full-btn {
+  display: none;
+  position: absolute;
+  top: 10px;
+  right: 50px;
+  z-index: 5;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 21px;
+  padding: 0;
+  border-radius: 10px;
+  background: var(--ff-panel);
+  border: 1px solid var(--ff-border-strong);
+  color: var(--ff-muted);
+  cursor: pointer;
+}
+.fireflyer-full-btn:hover { color: var(--ff-accent); border-color: var(--ff-accent); }
+.fireflyer-full-btn:focus-visible { box-shadow: 0 0 0 2px rgba(32,167,201,0.35); }
+/* A chart in full screen covers the window. The cell is drawn again for it
+   (`is-full`, kept in the page's hidden `full` input), so a page, a filter or
+   a new render keeps it there. It leaves the grid, and its slot stays empty. */
+.fireflyer-dashboard-cell.is-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--ff-subtle);
+}
+.fireflyer-dashboard-cell.is-full > .fireflyer-full-btn { top: 26px; right: 66px; }
+.fireflyer-dashboard-cell.is-full > .fireflyer-filter-indicator { top: 26px; right: 28px; }
 
 /* Filter indicator — top-right badge on every chart cell. Always rendered
    (even at 0) so a glance says whether anything is filtering. A `<details>`, so
@@ -1942,6 +1980,17 @@ layout:
 .fireflyer-table .fireflyer-table-pagination .page-link.disabled {
   opacity: 0.4;
   pointer-events: none;
+}
+/* The viewer's rows a page, in full screen only: the pager's look. */
+.fireflyer-table .fireflyer-table-pagination .fireflyer-per-page {
+  width: 5em;
+  margin-left: 8px;
+  padding: 3px 6px;
+  border: 1px solid var(--ff-border-strong);
+  border-radius: 4px;
+  background: var(--ff-panel);
+  color: var(--ff-ink);
+  font: inherit;
 }
 .fireflyer-table .fireflyer-table-pagination .page-ellipsis {
   min-width: 16px;

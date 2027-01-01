@@ -25,6 +25,7 @@ column of every type to filter.
   - [Arrange the layout with AI](#arrange-the-layout-with-ai)
   - [Switch between charts](#switch-between-charts)
   - [Show two dimensions in a heat map](#show-two-dimensions-in-a-heat-map)
+  - [Look at a chart in full screen](#look-at-a-chart-in-full-screen)
   - [Compare versions](#compare-versions)
 - [Filters](#filters)
   - [Filter with a built-in filter](#filter-with-a-built-in-filter)
@@ -215,6 +216,38 @@ that one. When the grid is bigger than the chart, it scrolls, and the names
 stay in view.
 
 ![A heat map: a cell's value and share, the weeks, then a channel picked](../media/heat.webp)
+
+### Look at a chart in full screen
+
+In view mode, move the pointer over a chart. Click the full-screen button
+before its filter badge. The chart then covers the window, and it stays
+there when you filter or go to another page of it. The link keeps it, so you
+can send a chart in full screen to a person. To close it, click the button
+again or press Esc.
+
+In full screen, a table and a bar chart have a number field beside the
+pager. Type how many rows or bars a page shows, and press Enter. The number
+is yours only: the dashboard does not save it, and it goes when you close
+full screen.
+
+A bar chart of many categories (cities, products) shows them one page at a
+time, the biggest first. Use **‹ ›** under the bars to go to the next page.
+A page measures its bars against the biggest bar of all pages, so the pages
+compare. A filter takes the charts back to their first page, but the chart
+you clicked keeps its page.
+
+```yaml
+by_city:
+  type: bar
+  dataset: orders
+  title: Orders by city
+  x: city
+  pagination: 20        # bars a page; left out: 30 (20 down); 0: every bar
+```
+
+A date axis has no pages: it keeps its scale.
+
+![A chart in full screen, 2 bars a page, the next pages, then a table of 20 rows](../media/full-screen.webp)
 
 ### Compare versions
 

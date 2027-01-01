@@ -198,6 +198,11 @@ Card, header, row stripes, hover highlight, borders, search input, and paginatio
   is a bug the old wiring already had. No other JavaScript.
 - The chart's outer container has a stable id; htmx swaps the whole container so search and pagination state both re-render together.
 - Search input fires on keyup (debounced) and resets to page 1.
+- **In full screen** (architecture.md → Server-rendering, htmx-only → Full
+  screen), a number field beside the pager sets the viewer's rows a page. It
+  replaces `pagination` there, goes back to page 1, is never saved, and goes
+  when full screen closes. It shows with one page too, so a viewer can ask
+  for fewer rows.
 - Search is applied before pagination — page count reflects filtered row count.
 - Pagination footer shows prev / numbered pages / next. Hidden when only one page after filtering.
 - When `to_html()` is invoked outside the Fireflyer web app, the controls render but htmx is absent, so they are inert. Acceptable for MVP.
