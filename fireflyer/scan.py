@@ -26,10 +26,40 @@ so a bar buckets by the viewer's days, and a table shows their times.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import polars as pl
 
 from fireflyer import filters as filters_mod
 from fireflyer import period
+
+
+# The Parquet files opened in this render (`one_render`), by uri and options.
+_opened: ContextVar[dict | None] = ContextVar("opened", default=None)
+
+
+@contextmanager
+def one_render():
+    """Inside it (also as a decorator), `scan` opens each Parquet file once.
+    A new scan reads the file's schema again — on S3 a request, some 40 ms —
+    while the scans made from one open file share it. Only for one render: a
+    build writes a new file under the same name."""
+    token = _opened.set({})
+    try:
+        yield
+    finally:
+        _opened.reset(token)
+
+
+def _parquet(uri, storage_options) -> pl.LazyFrame:
+    opened = _opened.get()
+    if opened is None:
+        return pl.scan_parquet(uri, storage_options=storage_options)
+    key = (str(uri), repr(sorted((storage_options or {}).items())))
+    if key not in opened:
+        opened[key] = pl.scan_parquet(uri, storage_options=storage_options)
+    return opened[key]
 
 
 class NoAccess(Exception):
@@ -44,7 +74,7 @@ def scan(dataset: str, resolve=None, calcs=None) -> pl.LazyFrame:
     rows. One on a column the data lacks can't be applied, so nothing is read."""
     resolved = resolve(dataset) if resolve else (dataset, None)
     uri, storage_options = resolved[:2]
-    lf = pl.scan_parquet(uri, storage_options=storage_options)
+    lf = _parquet(uri, storage_options)
     if len(resolved) > 2:
         lf = narrow(lf, resolved[2])
     # A period is built from its parts once they are in the viewer's zone —

@@ -1,5 +1,6 @@
+import copy
 import re
-from functools import cache
+from functools import cache, lru_cache
 from html import escape
 from urllib.parse import quote, unquote
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from fireflyer import inline_data
 from fireflyer import period
 from fireflyer import when
 from fireflyer.params import DICT_KIND, TREE_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
+from fireflyer import scan as scan_mod
 from fireflyer.scan import NoAccess, scan
 from fireflyer.chart.bar.chart import Bar
 from fireflyer.chart.heat.chart import Heat
@@ -373,7 +375,7 @@ class Dashboard:
         `name -> (uri, storage_options)` callable. Omitted (validation-only or
         standalone), a chart's `dataset` is taken as a Parquet path/URI."""
         try:
-            config = yaml.safe_load(text)
+            config, repeated_tab = _read(text)
         except yaml.YAMLError as exc:
             raise DashboardError(f"invalid YAML: {exc}") from exc
 
@@ -410,7 +412,8 @@ class Dashboard:
         calc_sets = _normal_refs(chart_configs, calc_sets, datasets, inline)
         _validate_calc_refs(chart_configs, calc_sets)
 
-        _check_repeated_tabs(text)
+        if repeated_tab is not None:
+            raise DashboardError(f"layout: the tab {repeated_tab!r} is there more than once")
         raw_layout = config["layout"]
         if isinstance(raw_layout, dict):
             tabs = _parse_tabs(raw_layout, chart_configs)
@@ -467,7 +470,7 @@ class Dashboard:
         """
         try:
             dash = Dashboard.from_yaml(text, datasets=_Normalizer(group) if group else None)
-            inline = inline_data.parse_block(yaml.safe_load(text).get("datasets"))
+            inline = inline_data.parse_block(_read(text)[0].get("datasets"))
         except (DashboardError, inline_data.InlineDataError, AttributeError,
                 yaml.YAMLError):
             return set()
@@ -710,6 +713,7 @@ class Dashboard:
             ff_theme=_normalize_theme(theme),
         )
 
+    @scan_mod.one_render()
     def render_cell(
         self,
         cid: str,
@@ -959,24 +963,25 @@ class Dashboard:
         metadata = self._dataset_meta if metadata is None else metadata
         return column_texts(dataset, calcs, dicts, metadata, self._inline_names)
 
-    def _dictionaries(self, dataset: str, calcs, metadata=None, needed=None) -> dict:
+    def _dictionaries(self, dataset: str, calcs, metadata=None, needed=None, resolve=None) -> dict:
         """Column -> its `Dictionary`, for each column of `dataset` that holds a
         dictionary's ids — with its items for the `needed` columns (None:
         every one), its details only for the rest. `NoAccess` when the reader
         can't read one of them (a role with no grant on it): the chart then
         shows a lock."""
         metadata = self._dataset_meta if metadata is None else metadata
+        resolve = self._resolve if resolve is None else resolve
         lookups = dictionaries.lookups_of(dataset, calcs, metadata, self._home,
                                           self._normalize, self._inline_names)
         if not lookups:
             return {}
         try:
-            schema = scan(dataset, self._resolve, calcs).collect_schema()
+            schema = scan(dataset, resolve, calcs).collect_schema()
         except calcs_mod.CalcError as exc:            # a `lookup()` in the order of before
             raise dictionaries.DictionaryError(str(exc)) from exc
         except Exception:
             schema = None
-        return dictionaries.load_all(lookups, self._resolve, metadata, self._inline_names,
+        return dictionaries.load_all(lookups, resolve, metadata, self._inline_names,
                                      may_read=lambda ref: self._role_filters(ref) is not None, schema=schema,
                                      needed=needed)
 
@@ -1015,11 +1020,12 @@ class Dashboard:
         cfg = self.chart_configs[cid]
         kwargs = dict(cfg.kwargs)
         calcs = self.calc_sets.get(kwargs["dataset"])
-        # A render asks for the same datasets' details several times (its own,
-        # each dictionary's): read each once. Only for this render, so the
-        # next one sees any change.
+        # A render asks for the same datasets' details and sources several
+        # times (its own, each dictionary's): find each once. Only for this
+        # render, so the next one sees any change.
         metadata = cache(self._dataset_meta) if self._dataset_meta is not None else None
-        types = _column_types_of(kwargs["dataset"], self._resolve, calcs)
+        resolve = cache(self._resolve) if self._resolve is not None else None
+        types = _column_types_of(kwargs["dataset"], resolve, calcs)
         role = self._role_filters(kwargs["dataset"])
         # A role filter on a column the data doesn't have would be skipped, as a
         # crossfilter is — which here would show everything. Refuse instead.
@@ -1030,7 +1036,7 @@ class Dashboard:
         merged = role + declared + cross
         try:
             every = self._dictionaries(kwargs["dataset"], calcs, metadata,
-                                       _dictionary_columns(cfg.cls, kwargs, merged, calcs))
+                                       _dictionary_columns(cfg.cls, kwargs, merged, calcs), resolve)
         except NoAccess:
             return {"html": _no_access_html(cid, self._role_name), "panel": ""}
         except dictionaries.DictionaryError as exc:
@@ -1048,7 +1054,7 @@ class Dashboard:
             return {"html": _chart_error_html(cid, exc), "panel": ""}
         kwargs["filters"] = [f.as_dict() for f in applied_filters]
         chart = cfg.cls(**kwargs)
-        chart._resolve = self._resolve  # name -> Parquet source at read time
+        chart._resolve = resolve  # name -> Parquet source at read time
         # Calcs for this chart's dataset, so a `calc:` key resolves.
         chart._calcs = chart_calcs
         # The dictionaries behind its columns: `scan_chart` reads their names.
@@ -1589,7 +1595,7 @@ def rename_column_refs(text: str, dataset: str, renames: dict[str, str]) -> str:
     name isn't about the managed one, so it's left alone."""
     if not renames or dataset not in Dashboard.dataset_names(text):
         return text
-    charts = (yaml.safe_load(text) or {}).get("charts") or {}
+    charts = (_read(text)[0] or {}).get("charts") or {}
     ids = [cid for cid, cfg in charts.items() if isinstance(cfg, dict) and cfg.get("dataset") == dataset]
     lines = text.split("\n")
     for top, key in [("charts", str(cid)) for cid in ids] + [("calcs", dataset)]:
@@ -1855,18 +1861,38 @@ def _parse_switch(raw: dict, index: int, chart_configs: dict[str, _ChartConfig],
     return switch
 
 
-def _check_repeated_tabs(text: str) -> None:
+# A text longer than this (a big inline `datasets:` block) isn't kept: it is
+# mostly one long string, which parses fast, and it would fill the memory.
+_KEPT_CHARS = 1024 * 1024
+
+
+@lru_cache(maxsize=32)
+def _parsed(text: str) -> tuple:
+    """`text` read once: its data, and the first tab name that is there twice
+    in one mapping of `layout:` (or None). Every request reads its dashboard's
+    YAML, and a big one takes long to parse, so this is memoized by the text:
+    a changed dashboard is a new text. `_read` gives each caller a copy."""
+    config, root = column_map.safe_read(text)
+    return config, _repeated_tab(root)
+
+
+def _read(text: str) -> tuple:
+    """`(config, repeated tab)` of `text`: a copy of `_parsed`'s data, which
+    the caller may change."""
+    if len(text) > _KEPT_CHARS:
+        return _parsed.__wrapped__(text)
+    config, repeated = _parsed(text)
+    return copy.deepcopy(config), repeated
+
+
+def _repeated_tab(root) -> str | None:
     """A tab name twice in one mapping of `layout:` — the dashboard's tabs or a
-    switch's — fails. YAML would keep the last one and drop the first one's
-    rows with no word."""
-    try:
-        root = yaml.compose(text)
-    except yaml.YAMLError:
-        return                                 # `safe_load` has already said why
-    layout = next(
-        (value for key, value in getattr(root, "value", []) if getattr(key, "value", None) == "layout"),
-        None,
-    )
+    switch's. YAML would keep the last one and drop the first one's rows with
+    no word, so only the node tree can tell. A text whose top isn't a
+    mapping has no layout: `from_yaml` says so."""
+    if not isinstance(root, yaml.MappingNode):
+        return None
+    layout = next((value for key, value in root.value if getattr(key, "value", None) == "layout"), None)
     stack = [layout] if layout is not None else []
     while stack:
         node = stack.pop()
@@ -1874,10 +1900,11 @@ def _check_repeated_tabs(text: str) -> None:
             names = [key.value for key, _ in node.value]
             repeated = next((n for n in names if names.count(n) > 1), None)
             if repeated is not None:
-                raise DashboardError(f"layout: the tab {repeated!r} is there more than once")
+                return repeated
             stack += [value for _, value in node.value]
         elif isinstance(node, yaml.SequenceNode):
             stack += node.value
+    return None
 
 
 def _parse_item(raw, index: int, chart_configs: dict[str, _ChartConfig]):

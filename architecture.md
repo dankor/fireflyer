@@ -103,7 +103,8 @@ Parquet in object storage with efficient (pushdown) scans — so "only CSV" and
 **calcs** (see **Calcs**) add named aggregations with a tiny arithmetic
 formula language — including per-calc row-level expressions, derived ratios and
 calculated columns. None relaxes the rest: no auth beyond the portal's simple
-login, no multi-user, no caching, no SQL/joins, and calcs stay an expression
+login, no multi-user, no cache of data or results (the memos keyed by a text
+or a build in **Charts are declarations** are owner-approved), no SQL/joins, and calcs stay an expression
 language — no `case`/string ops, and `str2dt()`, `to_number()`, `to_bool()` and
 `to_list()`, `greater()`, `lesser()`, `filter_value()` and
 `filter_operator()` are the only functions, with the whole formulas `lookup()`
@@ -162,15 +163,40 @@ charts:
 
 Charts are declarations.
 
-A chart does not cache data.
+A chart does not cache data or results. Each render scans the data again and
+computes the chart again, also when only the page of a table changes.
 
-One render reads the details of each dataset that it needs (the dataset's
-document) once, and each dictionary once, also when two columns use the same
-dictionary. It keeps them only for that render, so the next render sees a
-change. The YAML of a mapping is read with libyaml when PyYAML has it
-(`column_map.safe_load`). The store reads a dataset's document from its catalog
-on every call, and parses it once for each text (`datasets._parsed`): a changed
-document is a new text. Each caller gets its own copy.
+Some reads give the same result until their input changes. A render does
+them once, and keeps the result by what changes with the input:
+
+* **For one render.** `render_cell` reads the details of each dataset that it
+  needs (the dataset's document) once (`metadata`), finds the source of each
+  dataset once (`resolve`), and opens each Parquet file once
+  (`scan.one_render`). A new scan of a file reads its schema again, which on
+  S3 is a request; the scans made from one open file share it. The render
+  keeps these only while it runs, so the next render sees a new build.
+* **For one text.** A dashboard's YAML is parsed once for each text
+  (`dashboard._parsed`, 32 texts): one parse gives the data and the node tree,
+  on which the check of repeated tab names runs (`column_map.safe_read`). A
+  text longer than 1 MiB, such as a big inline `datasets:` block, is parsed
+  each time. A dataset's document is parsed once for each text
+  (`datasets._parsed`), and a mapping is upgraded once for each text
+  (`column_map.upgrade`). A changed dashboard or document is a new text. Each
+  caller gets its own copy, so a change to it changes nothing for the next
+  caller.
+* **For one build.** A managed dictionary is read and checked once for each
+  build (`dictionaries._checked_build`, 8 builds), keyed by its file and its
+  version: the version, the time of the build and the sizes of its data and
+  its uploads. See **Dictionaries**.
+
+No memo holds what depends on the viewer. The text's data does not hold the
+resolver, the group or the grants: `from_yaml` adds them to its copy for each
+request. Each request checks access before it uses a memo, and a role's rows
+apply after the file is opened. Each process keeps its own memos, so the
+replicas of a portal do not share them; each replica reads the version from
+the shared catalog. The YAML of a mapping and of a dashboard is read with
+libyaml when PyYAML has it (`column_map.safe_load`, `safe_read`), else with the
+safe Python loader. Both refuse Python tags.
 
 Whenever a chart is rendered:
 
@@ -979,7 +1005,15 @@ book icon). On the dataset page the icon links to the dictionary.
 **Each render.** `Dashboard._dictionaries` finds the chart's dataset's lookups
 (`dictionaries.lookups_of`: the mapping's, rebased to the dashboard's group,
 then the calcs') and reads each dictionary through the dashboard's resolver
-(`dictionaries.load_all`), so the reader's access applies.
+(`dictionaries.load_all`), so the reader's access applies. A managed
+dictionary's build is read and checked once (`dictionaries._checked_build`):
+each render still reads its details, checks access and the kind, and then
+uses the frame of that build. If the dictionary is built again, renamed,
+moved to another group or removed and made again, the key changes. A
+resolver that gives rows to narrow, and an inline dictionary, are read each
+time. A dictionary's keys are built by Polars (`dictionaries._KEY`, Series to
+`replace_strict`), and a filter's values find only their own items
+(`Dictionary.keys_of`): no render makes a Python map of every item.
 
 A chart reads the items of a dictionary only when it uses the column
 (`dashboard._dictionary_columns`): its params read it, or a filter names it or
@@ -993,7 +1027,7 @@ lists. Then:
 * the chart gets `chart._dicts` (column → `Dictionary`), and `scan_chart`
   reads each such column as the **keys** (`dictionaries.with_names`): the
   name, the separator `filters.KEY_SEP`, the id — `Mykolaiv<U+E000>8`
-  (`Dictionary.keys`). An id the dictionary doesn't have, or none, is null:
+  (`dictionaries._KEY`). An id the dictionary doesn't have, or none, is null:
   the chart's **Unknown** (see Filters → Unknown). So a chart has **no code
   for dictionaries**: it groups and sorts the keys as any text — by name,
   then by id — so two items with one name are two groups. What a chart shows
@@ -1750,7 +1784,7 @@ layout:
 * **One mapping, a key for each tab.** Two items `- A:` and `- B:` are two
   switches. A tab name is in its mapping once: a repeated key — of a switch or
   of the dashboard's tabs — fails, as YAML would keep only the last one
-  (`_check_repeated_tabs`).
+  (`dashboard._repeated_tab`, on the node tree of the one parse).
 * As with tabs, a chart is in **one place** of the layout, and a span cannot
   cross into a tab. Rows, switches and items are numbered in **document
   order** through every tab, the hidden ones too (`_parse_layout`'s `count`,
@@ -1961,7 +1995,7 @@ browse them from a gallery, instead of hand-editing one YAML file. It is an
 **owner-approved exception** to the "no persistence / no multiple dashboards"
 anti-goal, and — like the editor and the AI assistant — it is **editor-only**,
 scoped to `web/`. It is not part of the Fireflyer core. Its login, users and
-**groups** (below) are scoped to it too; caching stays out of scope.
+**groups** (below) are scoped to it too; a cache of data or results stays out of scope.
 
 ## Enabling it
 

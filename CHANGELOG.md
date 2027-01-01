@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.4] - 2027-01-01
+
+### Changed
+
+- **Big dashboards draw faster.** For a dashboard of 124 charts (73 KB of
+  YAML), page 2 of a table on a dictionary of 100,000 items took 285 ms on
+  S3, and now takes 23 ms. The first request took 372 ms, now 69 ms.
+  - The server parses a dashboard's YAML once for each text, with libyaml.
+    The check of repeated tab names uses the same parse. It took 200 ms, now
+    3 ms. A changed dashboard is parsed again, and a text over 1 MiB each
+    time.
+  - Polars builds a dictionary's names, not Python: a render makes no map of
+    every item. A filter finds only the items that it names.
+  - The server reads and checks a dictionary once for each build. It reads
+    it again when the dictionary is built again. Access is checked on each
+    request.
+  - One render opens each Parquet file once and finds each source once. On
+    S3, each new scan sent a request for the schema.
+  - No data or results are kept: a table's next page computes again, and the
+    next render reads a new build.
+
 ## [0.46.3] - 2026-12-31
 
 ### Changed
@@ -2189,7 +2210,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.3...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.46.4...HEAD
+[0.46.4]: https://github.com/dankor/fireflyer/compare/v0.46.3...v0.46.4
 [0.46.3]: https://github.com/dankor/fireflyer/compare/v0.46.2...v0.46.3
 [0.46.2]: https://github.com/dankor/fireflyer/compare/v0.46.1...v0.46.2
 [0.46.1]: https://github.com/dankor/fireflyer/compare/v0.46.0...v0.46.1

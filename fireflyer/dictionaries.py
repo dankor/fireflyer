@@ -43,6 +43,7 @@ one when it's read.
 from __future__ import annotations
 
 import copy
+import functools
 from dataclasses import dataclass, field, replace
 
 import polars as pl
@@ -58,6 +59,9 @@ LEVEL_SEPARATOR = "."
 # A tree path's items as one text (`with_names`): ids and names hold no such
 # character (`check`).
 _PATH_SEP = "\x1f"
+# The key a chart reads for an item: its name and its id, so two items with
+# one name are two groups (`filters.label_of` shows the name only).
+_KEY = pl.concat_str("name", pl.lit(KEY_SEP), "id").alias("key")
 
 
 class DictionaryError(ValueError):
@@ -110,27 +114,20 @@ class Dictionary:
     frame: pl.DataFrame | None
     path: str | None = None
     tree: bool = False
-    _names: dict = field(default=None, repr=False)
-    _keys: dict = field(default=None, repr=False)
     _levels: list = field(default=None, repr=False)
-
-    @property
-    def names(self) -> dict[str, str]:
-        """id -> name."""
-        if self._names is None:
-            self._names = dict(zip(self.frame["id"].to_list(), self.frame["name"].to_list()))
-        return self._names
-
-    @property
-    def keys(self) -> dict[str, str]:
-        """id -> the key a chart reads: `name KEY_SEP id`."""
-        if self._keys is None:
-            self._keys = {id_: f"{name}{KEY_SEP}{id_}" for id_, name in self.names.items()}
-        return self._keys
 
     @property
     def ids(self) -> list[str]:
         return self.frame["id"].to_list()
+
+    def keys_of(self, ids) -> dict[str, str]:
+        """id -> the key a chart reads (`name KEY_SEP id`), for `ids` only:
+        a filter names a few items, and a dictionary can hold 100 000."""
+        wanted = [str(i) for i in ids if i is not None]
+        if not wanted:
+            return {}
+        found = self.frame.filter(pl.col("id").is_in(wanted)).select("id", _KEY)
+        return dict(found.iter_rows())
 
     @property
     def levels(self) -> list[str]:
@@ -159,17 +156,13 @@ class Dictionary:
         if repeated.len():
             raise DictionaryError(f"dictionary {self.ref!r}: the id {repeated[0]!r} is in one {self.path} more than once")
 
-    def key_paths(self) -> list[str]:
+    def key_paths(self) -> pl.Series:
         """Each item's `path` as its keys, one text (`_PATH_SEP` between) —
         an id with no item as "", which no key is."""
-        keys = self.keys
-        return [_PATH_SEP.join(keys.get(i, "") for i in (p or ())) for p in self.frame[self.path].to_list()]
-
-    def label(self, value) -> str:
-        """The name of id `value`; Unknown for no id, or one with no item."""
-        if value is None:
-            return filters_mod.UNKNOWN
-        return self.names.get(str(value), filters_mod.UNKNOWN)
+        keys = self.frame.select(_KEY).to_series()
+        return self.frame.select(pl.col(self.path).list.eval(
+            pl.element().replace_strict(self.frame["id"], keys, default="", return_dtype=pl.String)
+        ).list.join(_PATH_SEP)).to_series()
 
     def ids_where(self, level: str, values) -> list[str]:
         """The ids whose `level` is one of `values` — what a filter on
@@ -212,17 +205,60 @@ def ids_in(lf: pl.LazyFrame, column: str, d: Dictionary) -> list[str]:
     return lf.select(items).unique().collect().to_series().drop_nulls().to_list()
 
 
-def load(ref: str, resolve, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Dictionary:
+def load(ref: str, resolve, row_limit: int | None = DEFAULT_ROW_LIMIT, version=None) -> Dictionary:
     """Dictionary `ref`, read through `resolve` (so the reader's access
     applies: `scan.NoAccess` when they can't read it) and checked — an inline
-    one is only checked here."""
-    from fireflyer.scan import NoAccess, scan
+    one is only checked here. `version` tells one build of a managed
+    dictionary from the next (`_version_of`): with it, a build read and
+    checked before is not read again."""
+    from fireflyer.scan import NoAccess
 
     try:
-        frame = scan(ref, resolve).collect()
+        resolved = resolve(ref) if resolve else (ref, None)
     except NoAccess:
         raise
-    except Exception as exc:                    # missing, still building, unreadable
+    except Exception as exc:                    # missing, still building
+        raise DictionaryError(f"dictionary {ref!r} can't be read: {str(exc).splitlines()[0]}") from exc
+    uri, options = resolved[:2]
+    # All of a dictionary or nothing, so no rows to narrow; if a resolver
+    # gives some, or options that can't be a key, read it again.
+    frozen = tuple(sorted((options or {}).items()))
+    if version is None or len(resolved) > 2 or not _hashable(frozen):
+        return Dictionary(ref, _checked(ref, resolved, row_limit))
+    return Dictionary(ref, _checked_build(ref, uri, frozen, version, row_limit))
+
+
+def _version_of(found) -> tuple:
+    """What changes when a managed dictionary is built again: its version,
+    when, and the sizes of its data and its uploads."""
+    return tuple(getattr(found, name, None) for name in ("version", "updated_at", "data_size", "size"))
+
+
+def _hashable(value) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
+# A dictionary is read for each render of each chart on its facts, and a big
+# one takes long to read and check. Its data changes only with a new build,
+# and `version` names the build, so a build is read once. Access is checked
+# on each render (`resolve`, `load_all`'s `may_read`) before this is asked.
+@functools.lru_cache(maxsize=8)
+def _checked_build(ref: str, uri: str, options: tuple, version: tuple, row_limit) -> pl.DataFrame:
+    return _checked(ref, (uri, dict(options) or None), row_limit)
+
+
+def _checked(ref: str, resolved: tuple, row_limit) -> pl.DataFrame:
+    """The frame at `resolved` (`(uri, options)`), every column as text,
+    checked."""
+    from fireflyer.scan import scan
+
+    try:
+        frame = scan(ref, lambda _: resolved).collect()
+    except Exception as exc:                    # missing, unreadable
         raise DictionaryError(f"dictionary {ref!r} can't be read: {str(exc).splitlines()[0]}") from exc
     frame = frame.with_columns(
         pl.col(c).cast(pl.List(pl.String)) if isinstance(t, pl.List) else pl.col(c).cast(pl.String)
@@ -231,7 +267,7 @@ def load(ref: str, resolve, row_limit: int | None = DEFAULT_ROW_LIMIT) -> Dictio
         check(frame, row_limit)
     except DictionaryError as exc:
         raise DictionaryError(f"dictionary {ref!r}: {exc}") from exc
-    return Dictionary(ref, frame)
+    return frame
 
 
 def lookups_of(dataset: str, calcs=None, meta=None, home: str = "", normalize=None,
@@ -276,7 +312,7 @@ def load_all(lookups: dict[str, tuple], resolve, meta=None, inline=frozenset(),
     for column, (ref, path) in lookups.items():
         if may_read is not None and not may_read(ref):
             raise NoAccess(f"no access to the dictionary {ref}")
-        row_limit = DEFAULT_ROW_LIMIT
+        row_limit, version = DEFAULT_ROW_LIMIT, None
         if ref not in inline and meta is not None:
             try:
                 found = meta(ref)
@@ -286,13 +322,13 @@ def load_all(lookups: dict[str, tuple], resolve, meta=None, inline=frozenset(),
                 raise DictionaryError(f"column {column!r}: there is no dictionary {ref!r}")
             if getattr(found, "kind", None) != DICTIONARY:
                 raise DictionaryError(f"column {column!r}: {ref!r} is not a dictionary")
-            row_limit = None
+            row_limit, version = None, _version_of(found)
             if needed is not None and column not in needed:
                 out[column] = Dictionary(ref, None, path, bool(path) or isinstance((schema or {}).get(column), pl.List),
                                          _levels=_levels_of(found))
                 continue
         if ref not in loaded:
-            loaded[ref] = load(ref, resolve, row_limit)
+            loaded[ref] = load(ref, resolve, row_limit, version)
         # The frame is shared; each column keeps its own path/tree state.
         # Access and path validation still run for every column.
         d = replace(loaded[ref], path=path, tree=bool(path) or isinstance((schema or {}).get(column), pl.List))
@@ -342,7 +378,7 @@ def split_level(column: str) -> tuple[str, str | None]:
 
 def with_names(lf: pl.LazyFrame, dicts: dict[str, Dictionary]) -> pl.LazyFrame:
     """Each column of `lf` that holds a dictionary's ids, as their keys
-    (`Dictionary.keys`) — an id with no item, or none, is null: the Unknown
+    (`_KEY`: `name KEY_SEP id`) — an id with no item, or none, is null: the Unknown
     group. A tree column as the list of the keys, from the row's own unit to
     the root."""
     schema = lf.collect_schema()
@@ -368,25 +404,29 @@ def with_levels(lf: pl.LazyFrame, dicts: dict[str, Dictionary], wanted) -> pl.La
         if level not in d.levels:
             raise DictionaryError(f"{name!r}: dictionary {d.ref!r} has no level {level!r} — "
                                   f"its levels: {', '.join(d.levels) or 'none'}")
-        values = [v if v else None for v in d.frame[level].to_list()]
+        # An item with "" there has no value: Unknown, as one with none.
+        values = d.frame.select(pl.when(pl.col(level) != "").then(pl.col(level))).to_series()
         added.append(pl.col(base).cast(pl.String)
-                     .replace_strict(d.ids, values, default=None, return_dtype=pl.String).alias(name))
+                     .replace_strict(d.frame["id"], values, default=None, return_dtype=pl.String).alias(name))
     return lf.with_columns(added) if added else lf
 
 
 def _names_expr(column: str, d: Dictionary, dtype) -> pl.Expr:
-    names = [d.keys[i] for i in d.ids]
+    # The ids and their keys as Series, built by Polars: no Python list of
+    # 100 000 items for each read.
+    ids = d.frame["id"]
     if d.path:
         # The item's path from the dictionary, as its keys in one text, then
         # split: no join for each read. An id with no item has no list.
-        joined = pl.col(column).cast(pl.String).replace_strict(d.ids, d.key_paths(), default=None,
+        joined = pl.col(column).cast(pl.String).replace_strict(ids, d.key_paths(), default=None,
                                                                return_dtype=pl.String)
         return joined.str.split(_PATH_SEP).list.eval(
             pl.when(pl.element() == "").then(None).otherwise(pl.element()))
+    keys = d.frame.select(_KEY).to_series()
     if isinstance(dtype, pl.List):
         return pl.col(column).list.eval(
-            pl.element().cast(pl.String).replace_strict(d.ids, names, default=None, return_dtype=pl.String))
-    return pl.col(column).cast(pl.String).replace_strict(d.ids, names, default=None, return_dtype=pl.String)
+            pl.element().cast(pl.String).replace_strict(ids, keys, default=None, return_dtype=pl.String))
+    return pl.col(column).cast(pl.String).replace_strict(ids, keys, default=None, return_dtype=pl.String)
 
 
 def first_level(lf: pl.LazyFrame, column: str, filters) -> pl.LazyFrame:
@@ -428,9 +468,10 @@ def to_names(filters: list, dicts: dict[str, Dictionary]) -> list:
         if level is None:
             # An id with no item is null in the chart, so it matches nothing:
             # "" is no key.
-            names = [None if v is None else d.keys.get(str(v), "") for v in f.values]
+            keys = d.keys_of(f.values)
+            names = [None if v is None else keys.get(str(v), "") for v in f.values]
         else:
-            names = [d.keys[i] for i in d.ids_where(level, f.values)]
+            names = list(d.keys_of(d.ids_where(level, f.values)).values())
             # Unknown on a level: an id with no item too, which is null.
             names = names + [None] if None in f.values else names or [""]
         out.append(Filter(base, f.op, tuple(names)))
@@ -451,13 +492,14 @@ def names_of(values, d: Dictionary | None) -> set:
     """Values from tokens (ids, null as None) as the chart's values: keys."""
     if d is None:
         return set(values or ())
-    return {None if v is None else d.keys.get(str(v), "") for v in values or ()}
+    keys = d.keys_of(values or ())
+    return {None if v is None else keys.get(str(v), "") for v in values or ()}
 
 
 def token_names(token: str, dicts: dict[str, Dictionary]) -> str:
     """A kept token (ids) as the chart that emitted it writes it (keys)."""
     return filters_mod.map_values(
-        token, lambda c, v: v if v is None or c not in dicts else dicts[c].keys.get(v, ""))
+        token, lambda c, v: v if v is None or c not in dicts else dicts[c].keys_of([v]).get(v, ""))
 
 
 def token_ids(token: str, dicts: dict[str, Dictionary]) -> str:
@@ -473,4 +515,6 @@ def values_text(f, dicts: dict[str, Dictionary]) -> str:
     d = dicts.get(f.column)
     if d is None or f.op == "between":
         return f.values_text
-    return ", ".join(d.label(v) for v in f.values)
+    names = {i: key.partition(KEY_SEP)[0] for i, key in d.keys_of(f.values).items()}
+    return ", ".join(filters_mod.UNKNOWN if v is None else names.get(str(v), filters_mod.UNKNOWN)
+                     for v in f.values)

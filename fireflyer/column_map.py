@@ -210,6 +210,18 @@ def safe_load(text):
     return yaml.load(text, Loader=_LOADER)
 
 
+def safe_read(text):
+    """`(data, node)` from one parse: the data as `safe_load` gives it, and
+    the node tree as `yaml.compose` gives it — for a check that needs what
+    the data loses, such as a key that is there twice."""
+    loader = _LOADER(text)
+    try:
+        node = loader.get_single_node()
+        return (loader.construct_document(node) if node is not None else None), node
+    finally:
+        loader.dispose()
+
+
 def typed_formula(name: str, dtype: str, zone: str = "") -> str:
     """The formula that reads `name`, a `dtype` column turned to text, back
     as that type: numbers `to_number()`, yes / no `to_bool()`, dates and times
