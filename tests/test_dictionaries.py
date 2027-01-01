@@ -391,6 +391,47 @@ def test_a_role_filter_names_ids_only(store):
     assert "city.region" not in fields
 
 
+def test_a_filter_field_list_reads_no_managed_dictionary_items(store, monkeypatch):
+    reads = []
+    original = dictionaries.load
+    monkeypatch.setattr(dictionaries, "load", lambda ref, *a, **kw: (reads.append(ref), original(ref, *a, **kw))[1])
+    fields = config_edit.filter_fields_for("name: Test", "orders", resolve=store.source)
+    assert 'data-column="city.region"' in fields
+    assert reads == []
+
+
+def test_a_value_picker_reads_only_its_own_dictionary(store, monkeypatch):
+    store.create("categories", b"id,name\na,First\nb,Second\n", dictionary=column_map.DEFAULT_ROW_LIMIT)
+    store.remap("orders", "columns:\n  city: lookup(city_id, cities)\n  category: lookup(city_id, categories)\n  amount: to_number(amount)\n")
+    reads = []
+    original = dictionaries.load
+    monkeypatch.setattr(dictionaries, "load", lambda ref, *a, **kw: (reads.append(ref), original(ref, *a, **kw))[1])
+    fields = config_edit.filter_fields_for("name: Test", "orders", column="city", values=["1"], resolve=store.source)
+    assert "Kyiv" in fields and 'value="1" checked' in fields
+    assert set(reads) == {"cities"}
+    assert 'data-column="category"' in fields
+
+
+def test_a_filter_field_list_checks_dictionary_access_before_offering_levels(store):
+    from fireflyer.scan import NoAccess
+
+    class Reader:
+        def rows(self, ref):
+            return None if ref == "cities" else []
+
+        def get(self, ref):
+            return store.get(ref)
+
+        def source(self, ref):
+            if self.rows(ref) is None:
+                raise NoAccess("no dictionary access")
+            return store.source(ref)
+
+    fields = config_edit.filter_fields_for("name: Test", "orders", resolve=Reader().source)
+    assert 'data-column="city"' in fields
+    assert 'data-column="city.region"' not in fields
+
+
 def test_the_panel_lists_a_level_under_its_column():
     html = Dashboard.from_yaml(INLINE).render_cell("t", open_filter=True)
     assert "ff-colpick-levels" in html and 'data-column="city.region"' in html

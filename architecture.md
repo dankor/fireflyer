@@ -1907,6 +1907,7 @@ Interactivity that needs to re-read data (search, pagination, change of facet) i
 * The endpoint takes the chart's identifying parameters plus display state (e.g. `?q=foo&page=2`) as query params, constructs the chart, and returns an HTML fragment.
 * The fragment replaces the chart's outer container in place. No iframe, no full-page navigation.
 * **Inside a dashboard the control posts to `/dashboard/cell` instead**, which re-parses the YAML and re-renders that one cell. A standalone endpoint rebuilds a chart from URL params alone, and some of what a chart needs isn't in them — the `calcs:` block above all, so a table's `measures` (and its column calcs) simply vanish on the round trip. Re-rendering the cell also keeps the blast radius to one chart: the bar's grain and legend controls use the same route for that reason. The display state rides in `hx-vals` alongside the chart id (`table_page`, `table_q`, `set_grain`, `legend_page`) and is **ephemeral** — a full re-render resets it, which is the intended trade for not threading it through every request.
+* **While a cell loads, the firefly loader shows** (`.fireflyer-loader`: the logo's three columns of fireflies, rising; gold on dark, amber on light, `--ff-firefly`). A cell's placeholder in the skeleton holds one. A drawn cell (`cell.html`) holds a hidden one, `.fireflyer-cell-busy`. htmx marks the element that sent a request with `htmx-request` until the answer comes. If that element is in the cell and its `hx-target` is the cell (`CELL_TARGET`: a table's page or search, a tree's + / −, a grain, a legend page) or the dashboard (`CROSSFILTER_TARGET`: a filter click), `:has()` fades the chart and shows the loader over it, on a disc of the panel's colour. Both wait 150 ms, so a quick answer shows nothing. A request that draws only a part of the filter panel (a value list, the date picker) has another target and changes nothing. There is no script. With reduced motion, the fireflies stand still as the logo. `tests/test_dashboard.py` holds the CSS to the two targets.
 
 This is reserved for display state intrinsic to the chart (which page, which filter). Anything that changes the chart's *definition* is still a code edit handled by the web editor's execute button.
 
@@ -2024,13 +2025,33 @@ beside the package.
 Both are open without a session (`app._OPEN`), because a platform asks them
 with no cookie, and a redirect to `/login` would look like an answer.
 
+**No route blocks the event loop.** While the loop waits for one request, every
+other request waits too, the probes also. So a route that reads the database,
+S3 or a dataset, or hashes a password, is a plain `def`: FastAPI runs it in its
+thread pool. A route that must read the form or the body itself gets it from a
+dependency (`app._form`, `app._body`), because a plain `def` can't `await`. The
+login check's query for each request (`_session_valid`) runs in the thread pool
+too. Only five routes are `async def`, and each of them waits on something:
+`/healthz` (nothing, so it answers when the pool is full), `/ready`, `/chat`,
+and the two below. `tests/test_routes_block_no_loop.py` holds the list.
+
 `POST /dashboard/cell` and the chart form's `POST /chart/config/preview` load,
-validate and render on one worker (`_RENDER_THREADS`, `app._on_render_thread`).
-The event loop stays available while a cell reads storage or computes a chart.
-One cell render at a time keeps peak memory from growing with the number of
-cells in a dashboard; Polars uses all cores inside it. The worker gets a copy of
-the request's context, with its time zone. A slow cell still delays the cells
-after it in the queue.
+validate and render on the render workers (`_RENDER_THREADS`,
+`app._on_render_thread`), at most `_RENDER_WORKERS` (4) at once. A render waits
+on S3 about as much as it computes, so a few renders overlap well. The limit
+keeps the memory of the renders in flight bounded, whatever the number of cells
+or viewers. On S3 with 2 CPUs, a dashboard of 12 charts took 416 ms with one
+worker, 296 ms with two, and no less with more. Polars uses all cores inside a
+render. A worker gets a copy of the request's context, with its time zone.
+
+The filter panel's requests (`/filter/fields`, `/filter/edit`,
+`/filter/values`) are plain routes, so they don't wait behind the cells. Each
+reads the dataset once (`scan.one_render` on `config_edit`'s reads, the chart
+forms too) and reads only the dictionary it shows: the field list reads the
+dictionaries' details, and checks the viewer's access to each
+(`load_all(may_read=, needed=)`). On S3, a date column's fields (the calendar)
+took 38 ms, now 10 ms. With 12 cells and 4 calendars at once, `/healthz` took
+226 ms, now 11 ms.
 
 - **`/healthz`** answers `{"status": "ok"}` while the process answers. It asks
   nothing else, so a database outage never makes the platform restart the pod.

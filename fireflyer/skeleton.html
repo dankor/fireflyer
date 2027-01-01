@@ -121,7 +121,7 @@ hx-post="{{ switch_endpoint }}" hx-trigger="change" hx-vals='{"switch": {{ s.ind
     {%- endif %}
     {%- for cell in item.cells %}
     <div class="fireflyer-dashboard-cell fireflyer-cell-loading{% if cell.filtering %} is-filtering{% endif %}" style="grid-column: {{ cell.grid_column }}; grid-row: {{ cell.grid_row }};" hx-post="/dashboard/cell" hx-trigger="load" hx-target="this" hx-swap="outerHTML" hx-include="#fireflyer-dashboard input[type=hidden]" hx-vals='{"cid": "{{ cell.cid }}", "col": "{{ cell.grid_column }}", "row": "{{ cell.grid_row }}"{% if cell.cid == open_filter %}, "open_filter": "1"{% endif %}}'>
-      <div class="fireflyer-cell-spinner" aria-label="Loading {{ cell.cid }}"></div>
+      <span class="fireflyer-loader" role="img" aria-label="Loading {{ cell.cid }}"><i></i><i></i><i></i></span>
     </div>
     {%- endfor %}
     {%- if editing %}

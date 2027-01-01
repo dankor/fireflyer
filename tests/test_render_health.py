@@ -1,5 +1,7 @@
-"""Slow chart work must leave health probes responsive without overlapping
-renders: a dashboard's cell, and the chart form's preview."""
+"""Slow work must leave the health probes responsive, and each request its own
+time zone: a dashboard's cell and the chart form's preview, which run on the
+render workers (at most `_RENDER_WORKERS` at once, to bound their memory), and
+the filter panel's requests, which are plain routes in FastAPI's thread pool."""
 
 import asyncio
 import threading
@@ -27,7 +29,7 @@ datasets:
 _FORM = {"cid": "n", "type": "number", "dataset": "d", "title": "Count"}
 
 
-@pytest.mark.parametrize("phase", ["load", "prepare", "render", "preview"])
+@pytest.mark.parametrize("phase", ["load", "prepare", "render", "preview", "filter_edit", "filter_fields", "filter_values"])
 def test_slow_cells_leave_probes_responsive_and_keep_request_context(
     phase, monkeypatch, app_state,
 ):
@@ -38,8 +40,16 @@ def test_slow_cells_leave_probes_responsive_and_keep_request_context(
         "prepare": (app_mod, "_dashboard_for"),
         "render": (app_mod.Dashboard, "render_cell"),
         "preview": (app_mod.Dashboard, "render_cell"),
+        "filter_edit": (app_mod.config_edit, "filter_fields_for"),
+        "filter_fields": (app_mod.config_edit, "filter_fields_for"),
+        "filter_values": (app_mod.config_edit, "filter_values_for"),
     }[phase]
     path, form = ("/chart/config/preview", _FORM) if phase == "preview" else ("/dashboard/cell", {"cid": "n"})
+    expected = "fireflyer-number"
+    if phase.startswith("filter_"):
+        path = "/filter/" + phase.removeprefix("filter_")
+        form = {"filter_dataset": "d", "cid": "n", "filter_column": "value"}
+        expected = "filter_value" if phase == "filter_values" else "ff-filter"
     original = getattr(target, name)
     started, release = threading.Event(), threading.Event()
     lock = threading.Lock()
@@ -61,7 +71,8 @@ def test_slow_cells_leave_probes_responsive_and_keep_request_context(
                 active -= 1
 
     monkeypatch.setattr(target, name, blocked)
-    zones = {"Europe/Kyiv", "America/New_York", "UTC"}
+    # More requests than render workers, so the limit is reached.
+    zones = {"Europe/Kyiv", "America/New_York", "UTC", "Asia/Tokyo", "Europe/Lisbon", "Australia/Sydney"}
 
     async def exercise():
         transport = httpx.ASGITransport(app=app_mod.app)
@@ -80,7 +91,7 @@ def test_slow_cells_leave_probes_responsive_and_keep_request_context(
                 release.set()
                 responses = await asyncio.gather(*cells)
             assert all(response.status_code == 200 for response in responses)
-            assert all("fireflyer-number" in response.text for response in responses)
+            assert all(expected in response.text for response in responses)
 
     # An independent thread releases a broken event-loop implementation too,
     # so the regression fails instead of hanging the suite.
@@ -91,5 +102,6 @@ def test_slow_cells_leave_probes_responsive_and_keep_request_context(
     finally:
         release.set()
         watchdog.cancel()
-    assert peak == 1, "cell renders overlapped and increased peak memory"
+    if not phase.startswith("filter_"):
+        assert peak == app_mod._RENDER_WORKERS, "more renders ran at once than the render workers"
     assert zones_seen == zones, "a cell lost or inherited another request's time zone"

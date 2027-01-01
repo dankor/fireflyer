@@ -59,6 +59,35 @@ def test_build_form_lists_params(orders_parquet):
     assert 'data-cid="revenue"' in html
 
 
+def test_filter_field_scans_share_one_open_only_for_one_request(orders_parquet, monkeypatch):
+    import polars as pl
+    opens = []
+    original = pl.scan_parquet
+    monkeypatch.setattr(pl, "scan_parquet", lambda *a, **kw: (opens.append(a[0]), original(*a, **kw))[1])
+    for _ in range(2):
+        before = len(opens)
+        html = ce.filter_fields_for(_doc(orders_parquet), orders_parquet, column="amount", op="between")
+        assert "ff-numrange" in html
+        assert len(opens) - before == 1
+
+
+def test_a_chart_form_opens_its_dataset_once(orders_parquet, monkeypatch):
+    import polars as pl
+    opens = []
+    original = pl.scan_parquet
+    monkeypatch.setattr(pl, "scan_parquet", lambda *a, **kw: (opens.append(a[0]), original(*a, **kw))[1])
+    ce.build_form(_doc(orders_parquet), "revenue")
+    assert opens == [orders_parquet]
+
+
+def test_editor_yaml_cache_isolated_and_invalidated_by_edits():
+    first = ce._load("name: Original\ncalcs: {orders: {amount: {formula: price}}}")
+    first["calcs"]["orders"]["amount"]["formula"] = "changed"
+    again = ce._load("name: Original\ncalcs: {orders: {amount: {formula: price}}}")
+    assert again["calcs"]["orders"]["amount"]["formula"] == "price"
+    assert ce._load("name: Edited")["name"] == "Edited"
+
+
 def test_build_form_lists_dataset_calcs(orders_parquet):
     """The calc dropdown lists the keys defined for the chart's dataset in
     the top-level `calcs:` block."""
