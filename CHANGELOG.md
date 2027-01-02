@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2027-01-02
+
+### Added
+
+- **A dictionary column shows names on the dataset page.** Its bars of the
+  most frequent values and its first values show the name of each id. Move
+  the pointer on a name to see its id (`#7`). An id the dictionary does not
+  have shows as **Unknown**. A viewer who can't read the dictionary sees the
+  ids.
+
+### Fixed
+
+- **A dictionary a role can't read locks only the charts that use it.** It
+  locked every chart of the dataset that looks it up, a total too. Now a
+  chart locks only when it shows the dictionary's column or filters on it. A
+  raw table shows every column, so it still locks.
+- **A lock says what access is missing.** Under the chart's id it shows, for
+  example, "no access to the dictionary common:zones" or "no access to the
+  dataset orders". A permission that filters on a column the dataset does not
+  have names that column.
+
 ## [0.48.0] - 2027-01-02
 
 ### Added
@@ -2278,7 +2299,8 @@ production-ready.
   definition with the exact expected HTML in `tests/snapshots/`.
 - **Source-available license.** Apache-2.0 with the Commons Clause.
 
-[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.48.0...HEAD
+[Unreleased]: https://github.com/dankor/fireflyer/compare/v0.49.0...HEAD
+[0.49.0]: https://github.com/dankor/fireflyer/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/dankor/fireflyer/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/dankor/fireflyer/compare/v0.46.4...v0.47.0
 [0.46.4]: https://github.com/dankor/fireflyer/compare/v0.46.3...v0.46.4

@@ -22,7 +22,7 @@ from fireflyer import period
 from fireflyer import when
 from fireflyer.params import DICT_KIND, TREE_KIND, FILTER_OPS, OP_WORDS, column_type, filter_fields, type_glyph
 from fireflyer import scan as scan_mod
-from fireflyer.scan import NoAccess, scan
+from fireflyer.scan import NoAccess, missing_column_text, scan
 from fireflyer.chart.bar.chart import Bar
 from fireflyer.chart.heat.chart import Heat
 from fireflyer.chart.map.chart import Map
@@ -1029,8 +1029,9 @@ class Dashboard:
         """Column -> its `Dictionary`, for each column of `dataset` that holds a
         dictionary's ids — with its items for the `needed` columns (None:
         every one), its details only for the rest. `NoAccess` when the reader
-        can't read one of them (a role with no grant on it): the chart then
-        shows a lock."""
+        can't read one of the `needed` ones (a role with no grant on it): the
+        chart then shows a lock. One of another column it can't read is left
+        out."""
         metadata = self._dataset_meta if metadata is None else metadata
         resolve = self._resolve if resolve is None else resolve
         lookups = dictionaries.lookups_of(dataset, calcs, metadata, self._home,
@@ -1057,7 +1058,8 @@ class Dashboard:
             return token
         dataset = cfg.kwargs["dataset"]
         try:
-            dicts = self._dictionaries(dataset, self.calc_sets.get(dataset))
+            # Which columns hold ids is in the details: no items are read.
+            dicts = self._dictionaries(dataset, self.calc_sets.get(dataset), needed=set())
         except (NoAccess, dictionaries.DictionaryError):
             return token
         return dictionaries.token_ids(token, dicts)
@@ -1094,18 +1096,22 @@ class Dashboard:
         resolve = cache(self._resolve) if self._resolve is not None else None
         types = _column_types_of(kwargs["dataset"], resolve, calcs)
         role = self._role_filters(kwargs["dataset"])
+        if role is None:
+            return {"html": _no_access_html(cid, self._role_name,
+                                            f"no access to the dataset {kwargs['dataset']}"), "panel": ""}
         # A role filter on a column the data doesn't have would be skipped, as a
         # crossfilter is — which here would show everything. Refuse instead.
-        if role is None or (types is not None and any(f.column not in types for f in role)):
-            return {"html": _no_access_html(cid, self._role_name), "panel": ""}
+        missing = [f.column for f in role if types is not None and f.column not in types]
+        if missing:
+            return {"html": _no_access_html(cid, self._role_name, missing_column_text(missing[0])), "panel": ""}
         declared = filters_mod.normalize(kwargs.pop("filters", None))
         cross = filters_mod.decode_tokens(cf_tokens, exclude_emitter=cid)
         merged = role + declared + cross
         try:
             every = self._dictionaries(kwargs["dataset"], calcs, metadata,
                                        _dictionary_columns(cfg.cls, kwargs, merged, calcs), resolve)
-        except NoAccess:
-            return {"html": _no_access_html(cid, self._role_name), "panel": ""}
+        except NoAccess as exc:
+            return {"html": _no_access_html(cid, self._role_name, str(exc)), "panel": ""}
         except dictionaries.DictionaryError as exc:
             return {"html": _chart_error_html(cid, exc), "panel": ""}
         # The panel's + lists every column, a dictionary's levels too (from its
@@ -1210,9 +1216,9 @@ class Dashboard:
                 )
             else:
                 chart_html = chart.to_html()
-        except NoAccess:
+        except NoAccess as exc:
             # The reader's own check (the resolver): what `as_role` didn't catch.
-            return {"html": _no_access_html(cid, self._role_name), "panel": ""}
+            return {"html": _no_access_html(cid, self._role_name, str(exc)), "panel": ""}
         except Exception as exc:
             # A chart that cannot read its data must not take the page down with
             # it. The cell arrives by htmx, which only swaps a 2xx response, so an
@@ -1307,16 +1313,18 @@ def _chart_error_html(cid: str, exc: Exception) -> str:
     )
 
 
-def _no_access_html(cid: str, role: str) -> str:
-    """A chart whose dataset the role being viewed as can't read: a lock in
-    place of the data, the role named on hover."""
-    tip = escape(f"{role}: no access", quote=True)
+def _no_access_html(cid: str, role: str, why: str = "") -> str:
+    """A chart the role being viewed as can't read: a lock in place of the
+    data, the chart's id and what access is missing under it ("no access to
+    the dictionary common:zones"), the role named on hover."""
+    tip = escape(f"{role}: {why or 'no access'}" if role else why or "no access", quote=True)
+    need = f'<span class="fireflyer-no-access-why">{escape(why)}</span>' if why else ""
     return (
         f'<article class="fireflyer-no-access" role="note" title="{tip}" aria-label="{tip}">'
         '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"'
         ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
         '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
-        f'<span class="fireflyer-no-access-id">{escape(cid)}</span>'
+        f'<span class="fireflyer-no-access-id">{escape(cid)}</span>{need}'
         "</article>"
     )
 

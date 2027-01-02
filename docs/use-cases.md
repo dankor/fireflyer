@@ -676,7 +676,8 @@ The check under the formula says "dictionary". After the build, the column has
 the book icon, and its type chip is a link to the dictionary. Pie, bar
 and table charts on `channel` now show the names. The ids that the dictionary
 doesn't have show as one item, **Unknown**. A filter on `channel` lists the
-names and keeps the ids.
+names and keeps the ids. On the page of the dataset, the values of the
+column show the names too. Move the pointer on a name to see its id.
 
 For inline data, write the lookup as a calc of the dashboard:
 `channel: {formula: 'lookup(channel, channels)'}`.

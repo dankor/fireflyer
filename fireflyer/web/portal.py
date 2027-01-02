@@ -2310,6 +2310,7 @@ def render_dataset_detail(
     selected: str = "",
     tags: dict[str, int] | None = None,
     explore: dict | None = None,
+    names: dict[str, dict[str, str]] | None = None,
 ) -> str:
     """Group `group`'s dataset `ds`. `used_by`: (href, label) of the dashboards
     in its own group that read it — while there are any it can't be removed;
@@ -2324,10 +2325,11 @@ def render_dataset_detail(
     its values are like (`DatasetStore.profile`). `selected`: the column whose
     inspector shows (`?column=`). `tags`: the group's tags, for the tag field.
     `explore`: the explore mode's page data (`explore_data`); None: no
-    assistant, no explore mode."""
+    assistant, no explore mode. `names`: column -> id -> name, for the
+    values shown of a dictionary column (`dataset_view.items`)."""
     if readonly:
         return _dataset_read_only(ds, title, user_menu, group_label, mapping, versions or [], distinct or {},
-                                  examples or {}, used_in or {}, group, selected, explore)
+                                  examples or {}, used_in or {}, group, selected, explore, names)
     url = groups.dataset_url(group, ds.name)
     # The trash button: when the dataset is in use in its group it shows a count
     # badge and opens the list of dashboards (open in a new tab) instead of
@@ -2420,7 +2422,7 @@ def render_dataset_detail(
               if unreadable else _build_status(ds))
     body = f"""
   {status}
-  <section class="ds-columns" id="ds-columns" data-mode="view">{columns_page(ds, mapping, versions, examples or {}, used_in or {}, group=group, distinct=distinct or {}, profile=profile or {}, used_by=used_by + (elsewhere or []), selected=selected)}</section>
+  <section class="ds-columns" id="ds-columns" data-mode="view">{columns_page(ds, mapping, versions, examples or {}, used_in or {}, group=group, distinct=distinct or {}, profile=profile or {}, used_by=used_by + (elsewhere or []), selected=selected, names=names)}</section>
   <div class="ds-toast" id="ds-toast" role="status" hidden></div>
   <script type="application/json" id="ds-data">{_page_data(ds, mapping, versions, examples or {}, used_in or {}, group, ref, sources, distinct, tags, profile)}</script>{_explore_data(explore)}"""
     replace = _upload_dialog(f"{url}/replace", "Upload a new version", "Upload", "replace-dialog", False)
@@ -2443,7 +2445,7 @@ def render_dataset_detail(
 def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str, mapping: str,
                        versions: list[Version], distinct: dict[str, int], examples: dict[str, list[str]],
                        used_in: dict[str, list[tuple[str, str]]], group: str, selected: str = "",
-                       explore: dict | None = None) -> str:
+                       explore: dict | None = None, names: dict[str, dict[str, str]] | None = None) -> str:
     """Someone else's dataset: back, its name and description, and its columns
     — no service column — with the examples the viewer's role lets them see
     (no profile: its counts are of rows the role may not see). With
@@ -2462,7 +2464,7 @@ def _dataset_read_only(ds: Dataset, title: str, user_menu: str, group_label: str
     seen = Dataset(**{**ds.__dict__, "service": []})
     body = (f'<section class="ds-columns" id="ds-columns" data-mode="view" data-readonly="1">'
             + columns_page(seen, mapping, versions, examples, used_in, service=False, group=group,
-                           distinct=distinct, selected=selected, editable=False) + "</section>"
+                           distinct=distinct, selected=selected, editable=False, names=names) + "</section>"
             + _explore_data(explore))
     head = assets.stylesheets("dataset-view.css") + assets.module("dataset-view.js")
     if explore is not None:
@@ -2538,15 +2540,16 @@ def columns_page(ds: Dataset, mapping: str, versions: list[Version], examples: d
                  used_in: dict[str, list[tuple[str, str]]], service: bool = True,
                  group: str = groups.LOCAL_GROUP, distinct: dict[str, int] | None = None,
                  profile: dict[str, dict] | None = None, used_by: list[tuple[str, str]] | None = None,
-                 selected: str = "", editable: bool = True) -> str:
+                 selected: str = "", editable: bool = True, names: dict[str, dict[str, str]] | None = None) -> str:
     """The columns in view mode: the list and an inspector each, the dataset's
     own first (`dataset_view`). `used_in`: column -> (href, label) of the
     dashboards reading it; `used_by`: those reading the dataset. `service`:
-    whether service columns are shown (to its group, not others)."""
+    whether service columns are shown (to its group, not others). `names`:
+    column -> id -> name, for a dictionary column's values."""
     kinds = dataset_view.column_kinds(ds.columns + ds.service, ds.lookups, ds.paths)
     dictionaries = {column: (groups.dataset_url(*groups.split(ref, group)), ref) for column, ref in ds.lookups.items()}
     found = dataset_view.items(_mapping_rules(ds, mapping, versions), kinds, used_in, profile or {},
-                               examples, distinct or {}, ds.rows, service, dictionaries)
+                               examples, distinct or {}, ds.rows, service, dictionaries, names)
     return dataset_view.render(found, dataset=_dataset_entry(ds, mapping, versions, used_by or []),
                                selected=selected, base=groups.dataset_url(group, ds.name), editable=editable)
 

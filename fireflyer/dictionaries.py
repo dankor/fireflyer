@@ -302,8 +302,11 @@ def load_all(lookups: dict[str, tuple], resolve, meta=None, inline=frozenset(),
     `scan.NoAccess`. `schema` is the fact's: a column that is a list there is
     a tree column, as is one with a `path`. `needed`: the columns whose
     items are read (None: every one); a managed dictionary of another column
-    is checked (access, kind) but read from its details only — its levels,
-    for the filter panel — so a chart reads no dictionary it doesn't use."""
+    is checked (kind) but read from its details only — its levels, for the
+    filter panel — so a chart reads no dictionary it doesn't use. Access
+    counts only for the `needed` columns: the reader can't read the
+    dictionary of another column, and that column is left out (its ids stay
+    plain values), so a chart locks only for a dictionary it uses."""
     from fireflyer.column_map import DICTIONARY
     from fireflyer.scan import NoAccess
 
@@ -311,7 +314,9 @@ def load_all(lookups: dict[str, tuple], resolve, meta=None, inline=frozenset(),
     loaded = {}
     for column, (ref, path) in lookups.items():
         if may_read is not None and not may_read(ref):
-            raise NoAccess(f"no access to the dictionary {ref}")
+            if needed is None or column in needed:
+                raise NoAccess(f"no access to the dictionary {ref}")
+            continue
         row_limit, version = DEFAULT_ROW_LIMIT, None
         if ref not in inline and meta is not None:
             try:
