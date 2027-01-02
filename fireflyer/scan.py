@@ -64,7 +64,9 @@ def _parquet(uri, storage_options) -> pl.LazyFrame:
 
 class NoAccess(Exception):
     """The reader may not see this dataset — a resolver says so, and a
-    dashboard shows a lock in place of the chart."""
+    dashboard shows a lock in place of the chart. Its text says what access
+    is missing ("no access to the dictionary common:zones"): the lock shows
+    it."""
 
 
 def scan(dataset: str, resolve=None, calcs=None) -> pl.LazyFrame:
@@ -105,13 +107,20 @@ def in_zone(lf: pl.LazyFrame, zone: str = "") -> pl.LazyFrame:
     return lf.with_columns(changed) if changed else lf
 
 
+def missing_column_text(column: str) -> str:
+    """Why a role with a filter on a column the data lacks sees a lock: the
+    filter would be skipped, and the role would see every row."""
+    return f"a permission filters on the column {column}, which the dataset does not have"
+
+
 def narrow(lf: pl.LazyFrame, rows: list[dict]) -> pl.LazyFrame:
     from fireflyer import filters as filters_mod
 
     wanted = filters_mod.normalize(rows)
     schema = lf.collect_schema()
-    if any(f.column not in schema for f in wanted):
-        raise NoAccess("a permission names a column the data lacks")
+    missing = [f.column for f in wanted if f.column not in schema]
+    if missing:
+        raise NoAccess(missing_column_text(missing[0]))
     preds = filters_mod.predicates(wanted, schema)
     return lf.filter(*preds) if preds else lf
 

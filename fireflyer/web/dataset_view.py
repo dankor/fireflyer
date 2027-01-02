@@ -19,6 +19,7 @@ import jinja2
 from markupsafe import Markup
 
 from fireflyer import column_map
+from fireflyer.filters import UNKNOWN
 from fireflyer.params import COLUMN_TYPES, DICT_KIND, TREE_KIND, column_type, type_icon_svg
 
 _TEMPLATE = jinja2.Template((Path(__file__).parent / "dataset_view.html").read_text(), autoescape=True)
@@ -108,10 +109,12 @@ class Item:
 
 def items(rules: list[column_map.Rule], kinds: dict[str, tuple[str, str]], used_in: dict[str, list[tuple[str, str]]],
           profile: dict[str, dict], examples: dict[str, list[str]], distinct: dict[str, int], rows: int,
-          service: bool = True, dictionaries: dict[str, tuple[str, str]] | None = None) -> list[Item]:
+          service: bool = True, dictionaries: dict[str, tuple[str, str]] | None = None,
+          names: dict[str, dict[str, str]] | None = None) -> list[Item]:
     """The columns of `rules`, A–Z by the name shown, each with its place in
     the dataset (`order`). `service`: whether hidden columns are listed.
-    `dictionaries`: column -> (href, name) of the dictionary it holds ids of."""
+    `dictionaries`: column -> (href, name) of the dictionary it holds ids of;
+    `names`: column -> id -> name, what its values show in place of the ids."""
     out = []
     for i, r in enumerate(rules):
         if r.service and not service:
@@ -124,7 +127,7 @@ def items(rules: list[column_map.Rule], kinds: dict[str, tuple[str, str]], used_
             key=r.name, shown=r.label or r.name, kind=kind, kind_word=word, kind_icon=_kind_icon(kind),
             order=i, formula=formula_html(r.formula), label=r.label, description=r.description,
             tags=r.tags, hidden=r.service, auto=auto, used=used_in.get(r.name, []),
-            values=_values(found, examples.get(r.name, []), distinct.get(r.name), rows),
+            values=_values(found, examples.get(r.name, []), distinct.get(r.name), rows, (names or {}).get(r.name)),
             dictionary=(dictionaries or {}).get(r.name),
         ))
     return sorted(out, key=lambda it: (it.shown.lower(), it.key))
@@ -154,23 +157,34 @@ def _kind_icon(kind: str) -> Markup:
     return Markup(type_icon_svg(kind if kind in COLUMN_TYPES else "other"))
 
 
-def _values(profile: dict, examples: list[str], distinct: int | None, rows: int) -> dict:
+def _values(profile: dict, examples: list[str], distinct: int | None, rows: int,
+            names: dict[str, str] | None = None) -> dict:
     """What the inspector shows of a column's values: bars for its most
     frequent ones (a share of the rows each), a number's or a date's range,
     and the counts — or, with neither (built before profiles, or no value
-    there twice), its first values."""
+    there twice), its first values. With `names` (a dictionary column's, id
+    -> name) a value shows its name, and its id on hover (`#7`), as a chart
+    does; an id with no item is Unknown."""
     top = profile.get("top") or []
     most = max((n for _, n in top), default=0)
-    bars = [{"value": v, "count": n, "width": round(n / most * 100) if most else 0,
+    bars = [{**_shown(v, names), "count": n, "width": round(n / most * 100) if most else 0,
              "share": f"{n / rows:.0%}" if rows else ""} for v, n in top[:_BARS]]
     more = (distinct - len(bars)) if distinct is not None and bars else 0
     return {
         "bars": bars, "more": max(more, 0),
         "min": profile.get("min"), "max": profile.get("max"),
         # No value there twice and no range (text of unique values): its first values.
-        "examples": examples if not bars and profile.get("min") is None else [],
+        "examples": [_shown(e, names) for e in examples] if not bars and profile.get("min") is None else [],
         "distinct": distinct, "empty": profile.get("empty"), "rows": rows,
     }
+
+
+def _shown(value, names: dict[str, str] | None) -> dict:
+    """A value as the inspector shows it: `value` the text, `title` its
+    hover. A dictionary column's id shows its item's name."""
+    if names is None or value is None:
+        return {"value": value, "title": value}
+    return {"value": names.get(str(value), UNKNOWN), "title": f"#{value}"}
 
 
 def checks(found: list[Item]) -> list[dict]:

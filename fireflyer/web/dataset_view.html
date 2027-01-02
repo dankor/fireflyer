@@ -97,7 +97,7 @@
         {%- if v.bars %}
         <div class="ds-bars">
           {%- for b in v.bars %}
-          <span class="ds-bar-label" title="{{ b.value }}">{{ b.value }}</span><span class="ds-bar"><span style="width:{{ b.width }}%"></span></span>
+          <span class="ds-bar-label" title="{{ b.title }}">{{ b.value }}</span><span class="ds-bar"><span style="width:{{ b.width }}%"></span></span>
           <span class="ds-bar-n">{{ "{:,}".format(b.count) }}</span><span class="ds-bar-share">{{ b.share }}</span>
           {%- endfor %}
         </div>
@@ -107,7 +107,7 @@
         <div class="ds-range"><span>{{ v.min }}</span><span class="ds-range-line"></span><span>{{ v.max }}</span></div>
         {%- endif %}
         {%- if v.examples %}
-        <span class="col-examples">{% for e in v.examples %}<span class="col-example" style="--n:{{ e|length }}" title="{{ e }}" data-value="{{ e }}">{{ e }}</span>{% endfor %}</span>
+        <span class="col-examples">{% for e in v.examples %}<span class="col-example" style="--n:{{ e.value|length }}" title="{{ e.title }}" data-value="{{ e.value }}">{{ e.value }}</span>{% endfor %}</span>
         {%- endif %}
         <div class="ds-stats">
           {%- if v.distinct is not none %}<span><b>{{ "{:,}".format(v.distinct) }}</b> values</span>{% endif %}

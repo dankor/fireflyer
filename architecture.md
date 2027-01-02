@@ -892,8 +892,10 @@ and compare treat a permission change as one more mapping edit.
 topbar renders the dashboard as that role would see it — each chart's filters
 start with the role's on its dataset, listed first in the filter panel under a
 role icon and not removable; a chart on a dataset the role can't read, or whose
-role filter names a column the data lacks, shows a lock instead of data (never
-the unfiltered rows). Inline data is the dashboard's own and never restricted.
+role filter names a column the data lacks, or that uses a dictionary the role
+can't read, shows a lock instead of data (never the unfiltered rows). Under the
+lock are the chart's id and what access is missing ("no access to the
+dictionary common:zones"): the text of `NoAccess`. Inline data is the dashboard's own and never restricted.
 It can view as a **user** too (portal mode): the picker's menu leads with a
 roles | users switch (people for roles, a person for users), one list at a time,
 and a search that narrows it (Enter picks the first match). A user is viewed
@@ -1047,8 +1049,13 @@ lists. Then:
   tree row. A table's search reads the name only, never the id;
 * the filter panel shows names for ids (`dictionaries.values_text`).
 
-A dictionary the reader can't read locks the chart (`NoAccess`). A missing
-dictionary, or a managed dataset that isn't one, is the chart's error.
+A dictionary the reader can't read locks only the charts that read its
+column: to show it, or to filter on it (`_dictionary_columns`; a raw table
+reads every column). Another chart of the dataset draws, and that column is
+left out of it (`load_all`). A click reads only which columns hold ids
+(`kept_token`, `needed=set()`), so a locked dictionary does not stop it. A
+missing dictionary, or a managed dataset that isn't one, is the chart's
+error.
 
 **Filters.** A saved filter keeps **ids** (the YAML, the URL state, click
 tokens); Unknown is `null`. The value list shows names, sorted by name, then
@@ -2424,6 +2431,12 @@ View and edit mode are a **list** of the columns on the left and an
   no read of the data. A reader who can't edit the dataset gets **no
   profile** (it is of all the rows): the first values their grant lets
   through and their count only.
+* **A dictionary column shows names.** Its bars and its first values show the
+  name of each id, and the id on hover (`#7`), as a chart does; an id the
+  dictionary does not have is **Unknown** (`app._lookup_names` →
+  `dataset_view.items(names=)`). The page reads only the items of the ids it
+  shows (`Dictionary.keys_of`), through the viewer's access: a dictionary they
+  can't read keeps its ids. A tree column keeps its ids.
 * **The link.** `?column=<key>` opens the page on that column; picking
   another writes it. ↑ / ↓ go to the next column of the list, **E** opens
   edit mode.

@@ -848,7 +848,7 @@ class _Reader:
         group, name = groups.split(ref, self.home)
         rows = self.rows(ref)
         if rows is None:
-            raise NoAccess(f"no access to {ref}")
+            raise NoAccess(f"no access to the dataset {ref}")
         uri, options = self._store(group).source(name)
         return (uri, options, rows) if rows else (uri, options)
 
@@ -2097,6 +2097,29 @@ def dataset_refresh(group: str, ds: str, request: Request, background: Backgroun
     return RedirectResponse(_ds_url(request, name), status_code=303)
 
 
+def _lookup_names(request: Request, group: str, found, profile: dict, examples: dict) -> dict[str, dict[str, str]]:
+    """Column -> id -> name: the items of the ids the dataset page shows of
+    each dictionary column (its most frequent values, its first values), read
+    through the viewer's access. A dictionary they can't read, or that can't
+    be read, keeps its ids; so does a tree column (a list of ids)."""
+    reader = _Reader(group, _grants_of(request)) if _groups_on() else _dataset_store(request)
+    dtypes = {c.name: c.dtype for c in found.columns + found.service}
+    out = {}
+    for column, ref in found.lookups.items():
+        if column in found.paths or column_type(dtypes.get(column, "")) == params_mod.LIST_KIND:
+            continue
+        shown = [v for v, _ in (profile.get(column) or {}).get("top") or []] + list(examples.get(column) or [])
+        ids = [str(v) for v in shown if v not in (None, "")]
+        if not ids:
+            continue
+        try:
+            d = dictionaries.load_all({column: (ref, None)}, reader.source, reader.get)[column]
+        except (NoAccess, DatasetError, dictionaries.DictionaryError):
+            continue
+        out[column] = {i: key.partition(filters_mod.KEY_SEP)[0] for i, key in d.keys_of(ids).items()}
+    return out
+
+
 @app.get("/datasets/{group}/{ds}", response_class=HTMLResponse)
 def dataset_detail(group: str, ds: str, request: Request):
     name = groups.from_url(ds)
@@ -2129,6 +2152,7 @@ def dataset_detail(group: str, ds: str, request: Request):
             examples=examples,
             distinct=distinct,
             profile=profile,
+            names=_lookup_names(request, group, found, profile, examples),
             selected=request.query_params.get("column", ""),
             tags=datasets.tags() if writer else None,
             used_in=_columns_used_in(group, name, [c.name for c in found.columns]),
@@ -2296,11 +2320,13 @@ def dataset_view(group: str, ds: str, request: Request, mapping: str = Form(""),
         found = dataclasses.replace(found, lookups={c: look.dictionary for c, look in column_map.lookups(mapping).items()})
     except column_map.MappingError:
         pass
+    examples, profile = datasets.examples(name), datasets.profile(name)
     return HTMLResponse(portal_mod.columns_page(
-        found, mapping, versions, datasets.examples(name),
+        found, mapping, versions, examples,
         _columns_used_in(group, name, [c.name for c in found.columns]), group=group,
-        distinct=datasets.distinct(name), profile=datasets.profile(name),
+        distinct=datasets.distinct(name), profile=profile,
         used_by=list(dict.fromkeys(_use_link(u, group) for u in readers)), selected=column,
+        names=_lookup_names(request, group, found, profile, examples),
     ))
 
 

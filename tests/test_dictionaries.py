@@ -349,6 +349,54 @@ def test_a_role_without_the_dictionary_sees_a_lock(store):
     assert "Kyiv" in seen.render_cell("p")
     locked = Dashboard.from_yaml(yaml_text, datasets=store).as_role("viewer", {"orders": []}).render_cell("p")
     assert "fireflyer-no-access" in locked and "Kyiv" not in locked
+    assert '<span class="fireflyer-no-access-why">no access to the dictionary cities</span>' in locked
+    assert 'title="viewer: no access to the dictionary cities"' in locked
+
+
+def _two_dictionaries(store):
+    store.create("kinds", b"kind_id,kind\na,Retail\nb,Online\n")
+    store.remap("kinds", "type: dictionary\ncolumns:\n  id: kind_id\n  name: kind\n")
+    store.create("sales", b"city_id,kind_id,amount\n1,a,10\n2,b,20\n")
+    store.remap("sales", "columns:\n  city: lookup(city_id, cities)\n  kind: lookup(kind_id, kinds)\n"
+                         "  amount: to_number(amount)\n")
+    yaml_text = ("name: D\ncalcs:\n  sales:\n    total: {agg: sum, formula: amount}\n"
+                 "charts:\n  n: {type: number, dataset: sales, title: N, calc: total}\n"
+                 "  k: {type: pie, dataset: sales, title: K, column: kind, calc: total}\n"
+                 "  c: {type: pie, dataset: sales, title: C, column: city, calc: total}\n"
+                 "layout:\n  - ['@40', n, k, c]\n")
+    # The role reads the dataset and `kinds`, not `cities`.
+    return Dashboard.from_yaml(yaml_text, datasets=store).as_role("viewer", {"sales": [], "kinds": []})
+
+
+def test_only_a_chart_that_uses_the_dictionary_locks(store):
+    """A dictionary the role can't read locks the charts that read its column
+    (to show it, or to filter on it), not every chart of the dataset."""
+    dash = _two_dictionaries(store)
+    assert "fireflyer-no-access" not in dash.render_cell("n")                 # no dictionary column
+    kinds = dash.render_cell("k")
+    assert "fireflyer-no-access" not in kinds and "Retail" in kinds            # a dictionary it reads
+    assert "no access to the dictionary cities" in dash.render_cell("c")
+    # A filter on the column reads the dictionary too.
+    assert "no access to the dictionary cities" in dash.render_cell("n", cf_tokens=["c|city=1"])
+
+
+def test_a_click_keeps_ids_with_a_dictionary_it_cant_read(store):
+    """A click on `kind` keeps its id, though the dataset's other dictionary is
+    locked: the click reads only which columns hold ids."""
+    from fireflyer.dictionaries import KEY_SEP
+
+    assert _two_dictionaries(store).kept_token(f"k|kind=Retail{KEY_SEP}a") == "k|kind=a"
+
+
+def test_a_lock_names_the_dataset_it_needs(store):
+    yaml_text = ("name: D\ncalcs:\n  orders:\n    total: {agg: sum, formula: amount}\n"
+                 "charts:\n  n: {type: number, dataset: orders, title: N, calc: total}\n"
+                 "layout:\n  - ['@40', n]\n")
+    locked = Dashboard.from_yaml(yaml_text, datasets=store).as_role("viewer", {}).render_cell("n")
+    assert "no access to the dataset orders" in locked
+    wrong = Dashboard.from_yaml(yaml_text, datasets=store).as_role(
+        "viewer", {"orders": [{"column": "shop", "op": "in", "values": ["x"]}]}).render_cell("n")
+    assert "a permission filters on the column shop, which the dataset does not have" in wrong
 
 
 # --- filters ---------------------------------------------------------------------------
@@ -506,6 +554,30 @@ def test_a_fact_page_links_its_dictionary(client):
     listed = client.get("/datasets/local").text
     assert '<span class="ds-type-mark ds-dictionary" title="Dictionary">' in listed
     assert '<span class="ds-type-mark" title="Regular dataset">' in listed
+
+
+def _inspector(page: str, column: str) -> str:
+    start = page.index(f'<section class="ds-card" data-key="{column}"')
+    return page[start:page.index("</section>", start)]
+
+
+def test_a_fact_page_shows_names_not_ids(client, store):
+    """The values of a dictionary column show its items' names, the id on
+    hover; an id with no item is Unknown."""
+    city = _inspector(client.get("/datasets/local/orders").text, "city")
+    # Each id once: its first values.
+    assert re.findall(r'class="col-example"[^>]*title="([^"]*)" data-value="([^"]*)"', city) == [
+        ("#1", "Kyiv"), ("#2", "Lviv"), ("#7", "Unknown")]
+    # An id there twice: the bars of the most frequent.
+    store.replace("orders", b"city_id,amount\n1,10\n1,5\n2,20\n7,1\n7,2\n7,3\n")
+    city = _inspector(client.get("/datasets/local/orders").text, "city")
+    assert re.findall(r'class="ds-bar-label" title="([^"]*)">([^<]*)<', city) == [
+        ("#7", "Unknown"), ("#1", "Kyiv"), ("#2", "Lviv")]
+    # The view drawn again for an unsaved mapping shows them too.
+    drawn = client.post("/datasets/local/orders/view", data={"mapping": store.mapping("orders"), "column": "city"})
+    assert 'class="ds-bar-label" title="#1">Kyiv<' in drawn.text
+    # Another column keeps its values.
+    assert 'class="ds-bar-label" title="#' not in _inspector(client.get("/datasets/local/orders").text, "amount")
 
 
 def test_the_edit_form_knows_whether_a_dataset_is_a_dictionary(client):
